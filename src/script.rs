@@ -1,8 +1,11 @@
-//! Sandboxed Rhai scripting engine for user-defined clipboard text transformations.
+//! Sandboxed Rhai scripting engine for user-defined clipboard text and image transformations.
 //!
 //! Scripts live as `*.rhai` files inside `<app_data>/transforms/` (owner-only permissions).
-//! Each script defines `fn transform(text)` and optionally `fn applies_to(text)`, plus
-//! optional header comments:
+//!
+//! - **Text scripts** define `fn transform(text)` and optionally `fn applies_to(text)`.
+//! - **Image scripts** define `fn transform_image(img)` and optionally `fn applies_to(width, height)`.
+//!
+//! Optional header comments customize menu presentation:
 //!
 //! ```rhai
 //! // @name: Filter Errors (±2 lines)
@@ -11,20 +14,26 @@
 //! ```
 //!
 //! Execution is strictly sandboxed: no filesystem, network, or environment access,
-//! bounded operation count, bounded call/expression depth, and bounded string/collection sizes.
+//! bounded operation count, bounded call/expression depth, bounded string/collection sizes,
+//! and bounded image dimensions (`<= MAX_IMAGE_PIXELS`).
 
 use crate::db::{ClipboardItem, ItemKind};
 use crate::icons;
+use crate::media;
 use crate::transform::TransformCategory;
-use rhai::{Dynamic, Engine, EvalAltResult, OptimizationLevel, Scope, AST};
+use image::{ImageBuffer, RgbaImage};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, OptimizationLevel, Scope, AST};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Subdirectory under the app data directory where user `.rhai` scripts are stored.
 pub(crate) const TRANSFORMS_SUBDIR: &str = "transforms";
 
-/// Filename of the bundled demo script seeded on first run.
+/// Filename of the bundled text demo script seeded on first run.
 pub(crate) const DEMO_SCRIPT_FILENAME: &str = "filter_errors.rhai";
+
+/// Filename of the bundled image demo script seeded on first run.
+pub(crate) const DEMO_IMAGE_SCRIPT_FILENAME: &str = "black_and_white.rhai";
 
 /// Maximum byte size of a single `.rhai` script file loaded from disk.
 const MAX_SCRIPT_FILE_BYTES: u64 = 64 * 1024;
@@ -41,7 +50,7 @@ const MAX_RHAI_STRING_BYTES: usize = 1_048_576;
 const MAX_RHAI_COLLECTION_LEN: usize = 10_000;
 const MAX_RHAI_CALL_LEVELS: usize = 32;
 
-/// Bundled demo Rhai script: extracts ERROR / WARN / PANIC / EXCEPTION lines with ±2 lines of context.
+/// Bundled text demo Rhai script: extracts ERROR / WARN / PANIC / EXCEPTION lines with ±2 lines of context.
 pub(crate) const DEMO_FILTER_ERRORS_SCRIPT: &str = r#"// @name: Filter Errors (±2 lines)
 // @category: AI & Prompt
 // @tooltip: Keep only ERROR/WARN/PANIC lines with 2 lines of surrounding context
@@ -91,12 +100,54 @@ fn transform(text) {
 }
 "#;
 
+/// Bundled image demo Rhai script: converts a copied image to black & white (grayscale).
+pub(crate) const DEMO_BLACK_AND_WHITE_SCRIPT: &str = r"// @name: Black & White
+// @category: Custom
+// @tooltip: Convert a copied image to black & white (grayscale)
+
+fn transform_image(img) {
+    img.grayscale()
+}
+";
+
+/// Whether a custom Rhai script transforms clipboard text or clipboard images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptTarget {
+    Text,
+    Image,
+}
+
+/// Sandboxed RGBA image handle exposed to Rhai image scripts.
+#[derive(Debug, Clone)]
+pub(crate) struct ScriptImage {
+    inner: RgbaImage,
+}
+
+impl ScriptImage {
+    fn from_png(png_bytes: &[u8]) -> Result<Self, String> {
+        let (width, height, rgba) =
+            media::png_to_rgba(png_bytes).map_err(|e| format!("Failed to decode image: {e}"))?;
+        let w = u32::try_from(width).map_err(|_| "Image width exceeds u32".to_string())?;
+        let h = u32::try_from(height).map_err(|_| "Image height exceeds u32".to_string())?;
+        let inner = ImageBuffer::from_raw(w, h, rgba)
+            .ok_or_else(|| "Invalid RGBA buffer dimensions".to_string())?;
+        Ok(Self { inner })
+    }
+
+    fn into_rgba_parts(self) -> (usize, usize, Vec<u8>) {
+        let width = self.inner.width() as usize;
+        let height = self.inner.height() as usize;
+        (width, height, self.inner.into_raw())
+    }
+}
+
 /// A compiled user-defined Rhai transformation script.
 pub(crate) struct CustomScript {
     pub(crate) filename: String,
     pub(crate) name: String,
     pub(crate) category: TransformCategory,
     pub(crate) tooltip: String,
+    pub(crate) target: ScriptTarget,
     has_applies_to: bool,
     ast: AST,
 }
@@ -107,6 +158,7 @@ impl std::fmt::Debug for CustomScript {
             .field("filename", &self.filename)
             .field("name", &self.name)
             .field("category", &self.category)
+            .field("target", &self.target)
             .field("has_applies_to", &self.has_applies_to)
             .finish_non_exhaustive()
     }
@@ -199,15 +251,21 @@ impl ScriptRegistry {
         &self.errors
     }
 
-    /// Writes (or restores) the bundled demo script `filter_errors.rhai` and reloads scripts.
+    /// Writes (or restores) the bundled demo scripts (`filter_errors.rhai` and
+    /// `black_and_white.rhai`) and reloads scripts.
     pub(crate) fn restore_demo_script(&mut self) -> Result<PathBuf, std::io::Error> {
         fs::create_dir_all(&self.scripts_dir)?;
         crate::platform::fs_security::set_restricted_dir_permissions(&self.scripts_dir);
-        let demo_path = self.scripts_dir.join(DEMO_SCRIPT_FILENAME);
-        fs::write(&demo_path, DEMO_FILTER_ERRORS_SCRIPT)?;
-        crate::platform::fs_security::set_restricted_permissions(&demo_path);
+        for (filename, content) in [
+            (DEMO_SCRIPT_FILENAME, DEMO_FILTER_ERRORS_SCRIPT),
+            (DEMO_IMAGE_SCRIPT_FILENAME, DEMO_BLACK_AND_WHITE_SCRIPT),
+        ] {
+            let path = self.scripts_dir.join(filename);
+            fs::write(&path, content)?;
+            crate::platform::fs_security::set_restricted_permissions(&path);
+        }
         self.reload();
-        Ok(demo_path)
+        Ok(self.scripts_dir.join(DEMO_SCRIPT_FILENAME))
     }
 
     /// Re-scans `<data_dir>/transforms/*.rhai` and recompiles all scripts.
@@ -257,28 +315,71 @@ impl ScriptRegistry {
         self.scripts.sort_by_key(|a| a.name.to_lowercase());
     }
 
-    /// Evaluates whether `script` applies to `item` (returns `false` for images or empty text).
+    /// Evaluates whether `script` applies to `item`.
+    ///
+    /// Image scripts never decode image BLOBs here — optional `applies_to(width, height)`
+    /// receives only the stored dimension metadata.
     #[must_use]
     pub(crate) fn applies_to(&self, script: &CustomScript, item: &ClipboardItem) -> bool {
-        if item.kind == ItemKind::Image || item.content.trim().is_empty() {
-            return false;
+        match script.target {
+            ScriptTarget::Text => {
+                if item.kind == ItemKind::Image || item.content.trim().is_empty() {
+                    return false;
+                }
+                if !script.has_applies_to {
+                    return true;
+                }
+                let sample = truncate_utf8(&item.content, MAX_APPLIES_TO_INPUT_BYTES);
+                let mut scope = Scope::new();
+                self.engine
+                    .call_fn::<bool>(&mut scope, &script.ast, "applies_to", (sample.to_string(),))
+                    .unwrap_or(false)
+            }
+            ScriptTarget::Image => {
+                if item.kind != ItemKind::Image {
+                    return false;
+                }
+                if !script.has_applies_to {
+                    return true;
+                }
+                let w = i64::from(item.width.unwrap_or(0));
+                let h = i64::from(item.height.unwrap_or(0));
+                let mut scope = Scope::new();
+                self.engine
+                    .call_fn::<bool>(&mut scope, &script.ast, "applies_to", (w, h))
+                    .unwrap_or(false)
+            }
         }
-        if !script.has_applies_to {
-            return true;
-        }
-        let sample = truncate_utf8(&item.content, MAX_APPLIES_TO_INPUT_BYTES);
-        let mut scope = Scope::new();
-        self.engine
-            .call_fn::<bool>(&mut scope, &script.ast, "applies_to", (sample.to_string(),))
-            .unwrap_or(false)
     }
 
-    /// Executes `script`'s `transform(text)` function inside the sandbox.
+    /// Executes a text `script`'s `transform(text)` function inside the sandbox.
     pub(crate) fn execute(&self, script: &CustomScript, input: &str) -> Result<String, String> {
+        if script.target != ScriptTarget::Text {
+            return Err("Script targets images, not text".to_string());
+        }
         let mut scope = Scope::new();
         self.engine
             .call_fn::<String>(&mut scope, &script.ast, "transform", (input.to_string(),))
             .map_err(|e| format_rhai_error(&e))
+    }
+
+    /// Executes an image `script`'s `transform_image(img)` function inside the sandbox,
+    /// returning `(width, height, rgba_bytes)` ready to copy to the clipboard.
+    pub(crate) fn execute_image_rgba(
+        &self,
+        script: &CustomScript,
+        png_bytes: &[u8],
+    ) -> Result<(usize, usize, Vec<u8>), String> {
+        if script.target != ScriptTarget::Image {
+            return Err("Script targets text, not images".to_string());
+        }
+        let img = ScriptImage::from_png(png_bytes)?;
+        let mut scope = Scope::new();
+        let out = self
+            .engine
+            .call_fn::<ScriptImage>(&mut scope, &script.ast, "transform_image", (img,))
+            .map_err(|e| format_rhai_error(&e))?;
+        Ok(out.into_rgba_parts())
     }
 
     fn ensure_dir_and_seed_demo(&self) {
@@ -287,9 +388,14 @@ impl ScriptRegistry {
         }
         if fs::create_dir_all(&self.scripts_dir).is_ok() {
             crate::platform::fs_security::set_restricted_dir_permissions(&self.scripts_dir);
-            let demo_path = self.scripts_dir.join(DEMO_SCRIPT_FILENAME);
-            if fs::write(&demo_path, DEMO_FILTER_ERRORS_SCRIPT).is_ok() {
-                crate::platform::fs_security::set_restricted_permissions(&demo_path);
+            for (filename, content) in [
+                (DEMO_SCRIPT_FILENAME, DEMO_FILTER_ERRORS_SCRIPT),
+                (DEMO_IMAGE_SCRIPT_FILENAME, DEMO_BLACK_AND_WHITE_SCRIPT),
+            ] {
+                let demo_path = self.scripts_dir.join(filename);
+                if fs::write(&demo_path, content).is_ok() {
+                    crate::platform::fs_security::set_restricted_permissions(&demo_path);
+                }
             }
         }
     }
@@ -308,16 +414,29 @@ impl ScriptRegistry {
             .compile(&source)
             .map_err(|e| format!("Compile error: {e}"))?;
 
-        let has_transform = ast
+        let has_transform_image = ast
+            .iter_functions()
+            .any(|f| f.name == "transform_image" && f.params.len() == 1);
+        let has_transform_text = ast
             .iter_functions()
             .any(|f| f.name == "transform" && f.params.len() == 1);
-        if !has_transform {
-            return Err("Missing required `fn transform(text)` function".to_string());
-        }
 
-        let has_applies_to = ast
-            .iter_functions()
-            .any(|f| f.name == "applies_to" && f.params.len() == 1);
+        let (target, has_applies_to) = if has_transform_image {
+            let applies = ast
+                .iter_functions()
+                .any(|f| f.name == "applies_to" && f.params.len() == 2);
+            (ScriptTarget::Image, applies)
+        } else if has_transform_text {
+            let applies = ast
+                .iter_functions()
+                .any(|f| f.name == "applies_to" && f.params.len() == 1);
+            (ScriptTarget::Text, applies)
+        } else {
+            return Err(
+                "Missing required `fn transform(text)` or `fn transform_image(img)` function"
+                    .to_string(),
+            );
+        };
 
         let headers = parse_script_headers(&source, filename);
         Ok(CustomScript {
@@ -325,13 +444,14 @@ impl ScriptRegistry {
             name: headers.name,
             category: headers.category,
             tooltip: headers.tooltip,
+            target,
             has_applies_to,
             ast,
         })
     }
 }
 
-/// Builds a strictly sandboxed Rhai engine with `CipherClipboard` text helpers registered.
+/// Builds a strictly sandboxed Rhai engine with `CipherClipboard` text and image helpers registered.
 fn build_sandboxed_engine() -> Engine {
     let mut engine = Engine::new();
     engine.set_max_operations(MAX_RHAI_OPERATIONS);
@@ -394,7 +514,348 @@ fn build_sandboxed_engine() -> Engine {
         },
     );
 
+    register_image_api(&mut engine);
+
     engine
+}
+
+/// Registers the sandboxed `Image` custom type and native pixel/geometry operations.
+fn register_image_api(engine: &mut Engine) {
+    engine.register_type_with_name::<ScriptImage>("Image");
+    engine.register_fn("width", |img: &mut ScriptImage| {
+        i64::from(img.inner.width())
+    });
+    engine.register_fn("height", |img: &mut ScriptImage| {
+        i64::from(img.inner.height())
+    });
+
+    register_image_color_api(engine);
+    register_image_geometry_api(engine);
+    register_image_filter_api(engine);
+}
+
+fn register_image_color_api(engine: &mut Engine) {
+    engine.register_fn("grayscale", |mut img: ScriptImage| {
+        apply_grayscale(&mut img.inner);
+        img
+    });
+    engine.register_fn("threshold", |mut img: ScriptImage, level: i64| {
+        apply_threshold(&mut img.inner, level);
+        img
+    });
+    engine.register_fn("invert", |mut img: ScriptImage| {
+        for px in img.inner.pixels_mut() {
+            px[0] = 255 - px[0];
+            px[1] = 255 - px[1];
+            px[2] = 255 - px[2];
+        }
+        img
+    });
+    engine.register_fn("brighten", |img: ScriptImage, value: i64| {
+        let clamped = i32::try_from(value.clamp(-255, 255)).unwrap_or(0);
+        ScriptImage {
+            inner: image::imageops::brighten(&img.inner, clamped),
+        }
+    });
+    engine.register_fn("contrast", |img: ScriptImage, value: f64| {
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "value is clamped to [-100.0, 100.0] before casting to f32"
+        )]
+        let clamped = value.clamp(-100.0, 100.0) as f32;
+        ScriptImage {
+            inner: image::imageops::contrast(&img.inner, clamped),
+        }
+    });
+    engine.register_fn("hue_rotate", |img: ScriptImage, degrees: i64| {
+        let deg = i32::try_from(degrees.rem_euclid(360)).unwrap_or(0);
+        ScriptImage {
+            inner: image::imageops::huerotate(&img.inner, deg),
+        }
+    });
+    engine.register_fn(
+        "color_matrix",
+        |mut img: ScriptImage, matrix: Array| -> Result<ScriptImage, Box<EvalAltResult>> {
+            apply_color_matrix(&mut img.inner, &matrix)?;
+            Ok(img)
+        },
+    );
+}
+
+fn register_image_geometry_api(engine: &mut Engine) {
+    engine.register_fn("flip_horizontal", |img: ScriptImage| ScriptImage {
+        inner: image::imageops::flip_horizontal(&img.inner),
+    });
+    engine.register_fn("flip_vertical", |img: ScriptImage| ScriptImage {
+        inner: image::imageops::flip_vertical(&img.inner),
+    });
+    engine.register_fn("rotate90", |img: ScriptImage| ScriptImage {
+        inner: image::imageops::rotate90(&img.inner),
+    });
+    engine.register_fn("rotate180", |img: ScriptImage| ScriptImage {
+        inner: image::imageops::rotate180(&img.inner),
+    });
+    engine.register_fn("rotate270", |img: ScriptImage| ScriptImage {
+        inner: image::imageops::rotate270(&img.inner),
+    });
+
+    engine.register_fn(
+        "resize",
+        |img: ScriptImage, width: i64, height: i64| -> Result<ScriptImage, Box<EvalAltResult>> {
+            let (w, h) = validate_target_dimensions(width, height)?;
+            Ok(ScriptImage {
+                inner: image::imageops::resize(
+                    &img.inner,
+                    w,
+                    h,
+                    image::imageops::FilterType::Triangle,
+                ),
+            })
+        },
+    );
+    engine.register_fn(
+        "scale",
+        |img: ScriptImage, factor: f64| -> Result<ScriptImage, Box<EvalAltResult>> {
+            if !factor.is_finite() || factor <= 0.0 {
+                return Err(Box::new(EvalAltResult::from(
+                    "scale factor must be a positive finite number",
+                )));
+            }
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "factor is validated positive/finite and resulting dimensions are checked against MAX_IMAGE_PIXELS"
+            )]
+            let target_w = (f64::from(img.inner.width()) * factor).round().max(1.0) as i64;
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "factor is validated positive/finite and resulting dimensions are checked against MAX_IMAGE_PIXELS"
+            )]
+            let target_h = (f64::from(img.inner.height()) * factor).round().max(1.0) as i64;
+            let (w, h) = validate_target_dimensions(target_w, target_h)?;
+            Ok(ScriptImage {
+                inner: image::imageops::resize(
+                    &img.inner,
+                    w,
+                    h,
+                    image::imageops::FilterType::Triangle,
+                ),
+            })
+        },
+    );
+    engine.register_fn(
+        "crop",
+        |img: ScriptImage,
+         x: i64,
+         y: i64,
+         width: i64,
+         height: i64|
+         -> Result<ScriptImage, Box<EvalAltResult>> {
+            let ux = u32::try_from(x)
+                .map_err(|_| Box::new(EvalAltResult::from("crop x must be non-negative")))?;
+            let uy = u32::try_from(y)
+                .map_err(|_| Box::new(EvalAltResult::from("crop y must be non-negative")))?;
+            let (uw, uh) = validate_target_dimensions(width, height)?;
+            if ux >= img.inner.width() || uy >= img.inner.height() {
+                return Err(Box::new(EvalAltResult::from(
+                    "crop origin is outside image bounds",
+                )));
+            }
+            let clamped_w = uw.min(img.inner.width() - ux);
+            let clamped_h = uh.min(img.inner.height() - uy);
+            Ok(ScriptImage {
+                inner: image::imageops::crop_imm(&img.inner, ux, uy, clamped_w, clamped_h)
+                    .to_image(),
+            })
+        },
+    );
+}
+
+fn register_image_filter_api(engine: &mut Engine) {
+    engine.register_fn(
+        "blur",
+        |img: ScriptImage, sigma: f64| -> Result<ScriptImage, Box<EvalAltResult>> {
+            if !sigma.is_finite() || sigma < 0.0 {
+                return Err(Box::new(EvalAltResult::from(
+                    "blur sigma must be a non-negative finite number",
+                )));
+            }
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "sigma is clamped to [0.0, 25.0] before casting to f32"
+            )]
+            let clamped = sigma.clamp(0.0, 25.0) as f32;
+            Ok(ScriptImage {
+                inner: image::imageops::fast_blur(&img.inner, clamped),
+            })
+        },
+    );
+    engine.register_fn("pixelate", |mut img: ScriptImage, block_size: i64| {
+        let block = u32::try_from(block_size.clamp(2, 256)).unwrap_or(8);
+        apply_pixelate(&mut img.inner, block);
+        img
+    });
+}
+
+fn validate_target_dimensions(width: i64, height: i64) -> Result<(u32, u32), Box<EvalAltResult>> {
+    let w = u32::try_from(width)
+        .ok()
+        .filter(|&v| v > 0)
+        .ok_or_else(|| Box::new(EvalAltResult::from("image width must be positive")))?;
+    let h = u32::try_from(height)
+        .ok()
+        .filter(|&v| v > 0)
+        .ok_or_else(|| Box::new(EvalAltResult::from("image height must be positive")))?;
+    if (w as usize).saturating_mul(h as usize) > media::MAX_IMAGE_PIXELS {
+        return Err(Box::new(EvalAltResult::from(format!(
+            "target image dimensions ({w}x{h}) exceed maximum safe limit"
+        ))));
+    }
+    Ok((w, h))
+}
+
+fn apply_grayscale(img: &mut RgbaImage) {
+    for px in img.pixels_mut() {
+        let r = u32::from(px[0]);
+        let g = u32::from(px[1]);
+        let b = u32::from(px[2]);
+        // ITU-R BT.709 luminance preserving alpha.
+        let luma = (2126 * r + 7152 * g + 722 * b + 5000) / 10_000;
+        let y = u8::try_from(luma).unwrap_or(255);
+        px[0] = y;
+        px[1] = y;
+        px[2] = y;
+    }
+}
+
+fn apply_threshold(img: &mut RgbaImage, level: i64) {
+    let threshold = u8::try_from(level.clamp(0, 255)).unwrap_or(128);
+    for px in img.pixels_mut() {
+        let r = u32::from(px[0]);
+        let g = u32::from(px[1]);
+        let b = u32::from(px[2]);
+        let luma = u8::try_from((2126 * r + 7152 * g + 722 * b + 5000) / 10_000).unwrap_or(255);
+        let v = if luma >= threshold { 255 } else { 0 };
+        px[0] = v;
+        px[1] = v;
+        px[2] = v;
+    }
+}
+
+fn apply_color_matrix(img: &mut RgbaImage, matrix: &Array) -> Result<(), Box<EvalAltResult>> {
+    if matrix.len() != 9 && matrix.len() != 12 {
+        return Err(Box::new(EvalAltResult::from(
+            "color_matrix expects an array of 9 (3x3) or 12 (3x4) numbers",
+        )));
+    }
+    let mut m = [0.0_f64; 12];
+    for (idx, val) in matrix.iter().enumerate() {
+        let n = if let Some(f) = val.clone().try_cast::<f64>() {
+            f
+        } else if let Some(i) = val.clone().try_cast::<i64>() {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "color matrix coefficients are small numbers"
+            )]
+            {
+                i as f64
+            }
+        } else {
+            return Err(Box::new(EvalAltResult::from(
+                "color_matrix elements must be numbers",
+            )));
+        };
+        if !n.is_finite() {
+            return Err(Box::new(EvalAltResult::from(
+                "color_matrix elements must be finite numbers",
+            )));
+        }
+        m[idx] = n;
+    }
+
+    let (r_row, g_row, b_row) = if matrix.len() == 9 {
+        (
+            [m[0], m[1], m[2], 0.0],
+            [m[3], m[4], m[5], 0.0],
+            [m[6], m[7], m[8], 0.0],
+        )
+    } else {
+        (
+            [m[0], m[1], m[2], m[3]],
+            [m[4], m[5], m[6], m[7]],
+            [m[8], m[9], m[10], m[11]],
+        )
+    };
+
+    for px in img.pixels_mut() {
+        let r = f64::from(px[0]);
+        let g = f64::from(px[1]);
+        let b = f64::from(px[2]);
+        px[0] = dot_channel(r_row, r, g, b);
+        px[1] = dot_channel(g_row, r, g, b);
+        px[2] = dot_channel(b_row, r, g, b);
+    }
+    Ok(())
+}
+
+const fn dot_channel(row: [f64; 4], r: f64, g: f64, b: f64) -> u8 {
+    let v = row[2].mul_add(b, row[1].mul_add(g, row[0].mul_add(r, row[3])));
+    clamp_u8(v)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "value is rounded and clamped to [0.0, 255.0]"
+)]
+const fn clamp_u8(v: f64) -> u8 {
+    v.round().clamp(0.0, 255.0) as u8
+}
+
+fn apply_pixelate(img: &mut RgbaImage, block: u32) {
+    let w = img.width();
+    let h = img.height();
+    let mut by = 0;
+    while by < h {
+        let y_end = (by + block).min(h);
+        let mut bx = 0;
+        while bx < w {
+            let x_end = (bx + block).min(w);
+            let mut sum = [0_u64; 4];
+            let mut count = 0_u64;
+            for y in by..y_end {
+                for x in bx..x_end {
+                    let px = img.get_pixel(x, y);
+                    sum[0] += u64::from(px[0]);
+                    sum[1] += u64::from(px[1]);
+                    sum[2] += u64::from(px[2]);
+                    sum[3] += u64::from(px[3]);
+                    count += 1;
+                }
+            }
+            if let (Some(r), Some(g), Some(b), Some(a)) = (
+                sum[0].checked_div(count),
+                sum[1].checked_div(count),
+                sum[2].checked_div(count),
+                sum[3].checked_div(count),
+            ) {
+                let avg = image::Rgba([
+                    u8::try_from(r).unwrap_or(255),
+                    u8::try_from(g).unwrap_or(255),
+                    u8::try_from(b).unwrap_or(255),
+                    u8::try_from(a).unwrap_or(255),
+                ]);
+                for y in by..y_end {
+                    for x in bx..x_end {
+                        img.put_pixel(x, y, avg);
+                    }
+                }
+            }
+            bx = x_end;
+        }
+        by = y_end;
+    }
 }
 
 struct ParsedHeaders {
@@ -498,16 +959,37 @@ mod tests {
         }
     }
 
+    fn make_image_item(width: u32, height: u32) -> ClipboardItem {
+        ClipboardItem {
+            id: 2,
+            kind: ItemKind::Image,
+            content: format!("[Image {width}x{height}]"),
+            width: Some(width),
+            height: Some(height),
+            created_at: "2026-01-01".to_string(),
+            embedded_colors: vec![],
+            label: None,
+            notes: None,
+            is_pinned: false,
+        }
+    }
+
     #[test]
-    fn test_demo_filter_errors_script_seeds_and_executes() {
+    fn test_demo_scripts_seed_and_execute() {
         let tmp = tempfile::tempdir().unwrap();
         let registry = ScriptRegistry::load_from_data_dir(tmp.path());
 
         assert!(registry.errors().is_empty(), "{:?}", registry.errors());
-        assert_eq!(registry.scripts().len(), 1);
-        let demo = &registry.scripts()[0];
+        assert_eq!(registry.scripts().len(), 2);
+
+        let demo = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == DEMO_SCRIPT_FILENAME)
+            .expect("filter_errors.rhai should be seeded");
         assert_eq!(demo.name, "Filter Errors (±2 lines)");
         assert_eq!(demo.category, TransformCategory::AiPrompt);
+        assert_eq!(demo.target, ScriptTarget::Text);
 
         let log = "\
 INFO boot 1
@@ -544,6 +1026,96 @@ INFO done";
 
         let plain_item = make_text_item("just two normal lines\nnothing wrong here");
         assert!(!registry.applies_to(demo, &plain_item));
+
+        let bw = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == DEMO_IMAGE_SCRIPT_FILENAME)
+            .expect("black_and_white.rhai should be seeded");
+        assert_eq!(bw.name, "Black & White");
+        assert_eq!(bw.target, ScriptTarget::Image);
+
+        let img_item = make_image_item(2, 1);
+        assert!(registry.applies_to(bw, &img_item));
+        assert!(!registry.applies_to(bw, &item));
+        assert!(!registry.applies_to(demo, &img_item));
+
+        // 2x1 image: pure red (255, 0, 0, 128) and pure green (0, 255, 0, 255).
+        let png = media::rgba_to_png(2, 1, &[255, 0, 0, 128, 0, 255, 0, 255]).unwrap();
+        let (w, h, rgba) = registry.execute_image_rgba(bw, &png).unwrap();
+        assert_eq!((w, h), (2, 1));
+        // Red luma ~= 54, alpha preserved = 128; Green luma ~= 182, alpha preserved = 255.
+        assert_eq!(rgba[0], rgba[1]);
+        assert_eq!(rgba[1], rgba[2]);
+        assert_eq!(rgba[0], 54);
+        assert_eq!(rgba[3], 128);
+        assert_eq!(rgba[4], rgba[5]);
+        assert_eq!(rgba[5], rgba[6]);
+        assert_eq!(rgba[4], 182);
+        assert_eq!(rgba[7], 255);
+    }
+
+    #[test]
+    fn test_rhai_image_color_matrix_geometry_and_bounds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(TRANSFORMS_SUBDIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("color_and_rotate.rhai"),
+            r"
+// @name: Swap RB & Rotate
+fn applies_to(w, h) {
+    w >= 2 && h >= 1
+}
+fn transform_image(img) {
+    img.color_matrix([
+        0.0, 0.0, 1.0,
+        0.0, 1.0, 0.0,
+        1.0, 0.0, 0.0
+    ]).rotate90()
+}
+",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("oversized.rhai"),
+            r"
+// @name: Oversized Resize
+fn transform_image(img) {
+    img.resize(10000, 10000)
+}
+",
+        )
+        .unwrap();
+
+        let registry = ScriptRegistry::load_from_data_dir(tmp.path());
+        assert!(registry.errors().is_empty(), "{:?}", registry.errors());
+
+        let swap = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "color_and_rotate.rhai")
+            .unwrap();
+        assert!(registry.applies_to(swap, &make_image_item(2, 1)));
+        assert!(!registry.applies_to(swap, &make_image_item(1, 1)));
+
+        let png = media::rgba_to_png(2, 1, &[200, 50, 10, 255, 10, 20, 30, 255]).unwrap();
+        let (w, h, rgba) = registry.execute_image_rgba(swap, &png).unwrap();
+        // 2x1 rotated 90 degrees clockwise becomes 1x2, with R and B swapped.
+        assert_eq!((w, h), (1, 2));
+        assert_eq!(&rgba[0..4], &[10, 50, 200, 255]);
+        assert_eq!(&rgba[4..8], &[30, 20, 10, 255]);
+
+        let oversized = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "oversized.rhai")
+            .unwrap();
+        let err = registry.execute_image_rgba(oversized, &png).unwrap_err();
+        assert!(
+            err.contains("exceed maximum safe limit"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]

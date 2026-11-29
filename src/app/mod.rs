@@ -1075,27 +1075,10 @@ impl ClipboardApp {
     }
 
     fn copy_image_to_clipboard(&mut self, png_bytes: &[u8], ctx: &egui::Context) {
-        let Some(cb) = self.ensure_clipboard_writer() else {
-            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
-            return;
-        };
         match media::png_to_rgba(png_bytes) {
             Ok((width, height, rgba)) => {
-                let img_data = arboard::ImageData {
-                    width,
-                    height,
-                    bytes: std::borrow::Cow::Borrowed(&rgba),
-                };
-                if let Err(e) = cb.set_image(img_data) {
-                    eprintln!("Failed to write image to clipboard: {e}");
-                    self.show_error_toast(&format!(
-                        "{} Failed to copy image to clipboard",
-                        icons::WARNING
-                    ));
-                } else {
-                    let msg = format!("{} Copied image to clipboard!", icons::CHECK);
-                    self.finish_copy(ctx, &msg, self.settings.hide_on_copy);
-                }
+                let msg = format!("{} Copied image to clipboard!", icons::CHECK);
+                self.copy_rgba_to_clipboard(width, height, &rgba, &msg, ctx);
             }
             Err(e) => {
                 eprintln!("Failed to decode PNG image for clipboard copy: {e}");
@@ -1104,6 +1087,34 @@ impl ClipboardApp {
                     icons::WARNING
                 ));
             }
+        }
+    }
+
+    fn copy_rgba_to_clipboard(
+        &mut self,
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+        toast: &str,
+        ctx: &egui::Context,
+    ) {
+        let Some(cb) = self.ensure_clipboard_writer() else {
+            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
+            return;
+        };
+        let img_data = arboard::ImageData {
+            width,
+            height,
+            bytes: std::borrow::Cow::Borrowed(rgba),
+        };
+        if let Err(e) = cb.set_image(img_data) {
+            eprintln!("Failed to write image to clipboard: {e}");
+            self.show_error_toast(&format!(
+                "{} Failed to copy image to clipboard",
+                icons::WARNING
+            ));
+        } else {
+            self.finish_copy(ctx, toast, self.settings.hide_on_copy);
         }
     }
 
@@ -1340,6 +1351,56 @@ impl ClipboardApp {
             )),
             Err(error) => {
                 self.show_error_toast(&format!("{} Failed to load image: {error}", icons::WARNING));
+            }
+        }
+    }
+
+    fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
+        let png_bytes = match self.db.get_image_data(id) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                self.show_warning_toast(&format!(
+                    "{} Image data is no longer available.",
+                    icons::WARNING
+                ));
+                return;
+            }
+            Err(err) => {
+                self.show_error_toast(&format!("{} Failed to load image: {err}", icons::WARNING));
+                return;
+            }
+        };
+
+        let result = {
+            let Some(script) = self
+                .script_registry
+                .scripts()
+                .iter()
+                .find(|s| s.filename == script_filename)
+            else {
+                self.show_warning_toast(&format!(
+                    "{} Script '{script_filename}' is no longer loaded.",
+                    icons::WARNING
+                ));
+                return;
+            };
+            let toast = script.toast_success();
+            let name = script.name.clone();
+            self.script_registry
+                .execute_image_rgba(script, &png_bytes)
+                .map(|rgba| (rgba, toast))
+                .map_err(|err| (name, err))
+        };
+
+        match result {
+            Ok(((width, height, rgba), toast)) => {
+                self.copy_rgba_to_clipboard(width, height, &rgba, &toast, ctx);
+            }
+            Err((name, err)) => {
+                self.show_warning_toast(&format!(
+                    "{} Script '{name}' failed: {err}",
+                    icons::WARNING
+                ));
             }
         }
     }

@@ -16,6 +16,10 @@ pub(super) enum ItemAction {
     CopyColor(String, String),
     CopyImage(i64),
     ExtractTextFromImage(i64),
+    RunImageScript {
+        item_id: i64,
+        script_filename: String,
+    },
     OpenBrowser(String),
     ToggleSecret(i64, bool),
     ToggleRevealSecret(i64),
@@ -302,6 +306,10 @@ impl ClipboardApp {
             }
             ItemAction::CopyImage(id) => self.copy_image_by_id(id, ctx),
             ItemAction::ExtractTextFromImage(id) => self.start_image_ocr(id, ctx),
+            ItemAction::RunImageScript {
+                item_id,
+                script_filename,
+            } => self.run_image_script(item_id, &script_filename, ctx),
             ItemAction::OpenBrowser(url) => self.open_url_in_browser(&url),
             ItemAction::ToggleSecret(id, make_secret) => {
                 let operation = if make_secret {
@@ -1103,7 +1111,7 @@ impl ClipboardApp {
     ) -> ItemAction {
         let mut action = ItemAction::None;
 
-        let image_action = Self::render_transform_menu_image_section(ui, item);
+        let image_action = Self::render_transform_menu_image_section(ui, item, scripts);
         if !matches!(image_action, ItemAction::None) {
             action = image_action;
         }
@@ -1127,22 +1135,70 @@ impl ClipboardApp {
         action
     }
 
-    fn render_transform_menu_image_section(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
-        if item.kind != ItemKind::Image || !crate::platform::supports_image_ocr() {
+    fn render_transform_menu_image_section(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+    ) -> ItemAction {
+        if item.kind != ItemKind::Image {
             return ItemAction::None;
         }
 
-        let action = if ui
-            .button(format!("{} Extract Text", icons::FILE_TEXT))
-            .on_hover_text("Extract text from image using on-device OCR")
-            .clicked()
-        {
-            ui.close();
-            ItemAction::ExtractTextFromImage(item.id)
-        } else {
-            ItemAction::None
-        };
-        ui.separator();
+        let mut action = ItemAction::None;
+        let mut rendered_any = false;
+
+        if crate::platform::supports_image_ocr() {
+            rendered_any = true;
+            if ui
+                .button(format!("{} Extract Text", icons::FILE_TEXT))
+                .on_hover_text("Extract text from image using on-device OCR")
+                .clicked()
+            {
+                ui.close();
+                action = ItemAction::ExtractTextFromImage(item.id);
+            }
+        }
+
+        let image_scripts: Vec<&crate::script::CustomScript> = scripts
+            .map(|reg| {
+                reg.scripts()
+                    .iter()
+                    .filter(|s| {
+                        s.target == crate::script::ScriptTarget::Image && reg.applies_to(s, item)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !image_scripts.is_empty() {
+            rendered_any = true;
+            ui.menu_button("Image Scripts", |ui| {
+                for script in image_scripts {
+                    let resp = ui.button(format!("{} {}", icons::CODE, script.name));
+                    let clicked = resp.clicked();
+                    resp.on_hover_ui(|ui| {
+                        ui.set_max_width(320.0);
+                        ui.label(&script.tooltip);
+                        ui.label(
+                            egui::RichText::new(format!("Rhai image script · {}", script.filename))
+                                .small()
+                                .weak(),
+                        );
+                    });
+                    if clicked {
+                        ui.close();
+                        action = ItemAction::RunImageScript {
+                            item_id: item.id,
+                            script_filename: script.filename.clone(),
+                        };
+                    }
+                }
+            });
+        }
+
+        if rendered_any {
+            ui.separator();
+        }
         action
     }
 

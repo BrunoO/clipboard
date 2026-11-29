@@ -1248,12 +1248,14 @@ impl ClipboardApp {
             );
 
             for script in self.script_registry.scripts() {
+                let badge = match script.target {
+                    crate::script::ScriptTarget::Text => script.category.label(),
+                    crate::script::ScriptTarget::Image => "Image",
+                };
                 ui.label(
                     egui::RichText::new(format!(
                         "• {} [{}] ({})",
-                        script.name,
-                        script.category.label(),
-                        script.filename
+                        script.name, badge, script.filename
                     ))
                     .size(10.5)
                     .color(crate::theme::text_primary(is_dark)),
@@ -1302,17 +1304,19 @@ impl ClipboardApp {
             }
 
             if ui
-                .button("Restore Demo Script")
-                .on_hover_text("Write the bundled filter_errors.rhai demo script and reload")
+                .button("Restore Demo Scripts")
+                .on_hover_text(
+                    "Write the bundled demo scripts (filter_errors.rhai, black_and_white.rhai) and reload",
+                )
                 .clicked()
             {
                 match self.script_registry.restore_demo_script() {
                     Ok(_) => self.show_toast(&format!(
-                        "{} Restored filter_errors.rhai demo script!",
+                        "{} Restored bundled demo scripts!",
                         icons::CHECK
                     )),
                     Err(e) => self.show_warning_toast(&format!(
-                        "{} Failed to restore demo script: {e}",
+                        "{} Failed to restore demo scripts: {e}",
                         icons::WARNING
                     )),
                 }
