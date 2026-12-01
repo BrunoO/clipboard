@@ -2,6 +2,59 @@ use super::{ActiveView, ClipboardApp};
 use crate::icons;
 use eframe::egui;
 
+const SIDEBAR_MIN_WIDTH: f32 = 520.0;
+const SIDEBAR_WIDTH: f32 = 162.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub(crate) enum SettingsSection {
+    #[default]
+    General,
+    Shortcuts,
+    Security,
+    Developer,
+    Diagnostics,
+}
+
+impl SettingsSection {
+    const ALL: [Self; 5] = [
+        Self::General,
+        Self::Shortcuts,
+        Self::Security,
+        Self::Developer,
+        Self::Diagnostics,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Shortcuts => "Shortcuts",
+            Self::Security => "Vault & Security",
+            Self::Developer => "Developer Tools",
+            Self::Diagnostics => "Logs & About",
+        }
+    }
+
+    const fn short_label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Shortcuts => "Shortcuts",
+            Self::Security => "Security",
+            Self::Developer => "Tools",
+            Self::Diagnostics => "About",
+        }
+    }
+
+    const fn icon(self) -> &'static str {
+        match self {
+            Self::General => icons::SLIDERS,
+            Self::Shortcuts => icons::KEYBOARD,
+            Self::Security => icons::SHIELD_CHECK,
+            Self::Developer => icons::CODE,
+            Self::Diagnostics => icons::INFO,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum HotkeyRowAction {
     None,
@@ -27,20 +80,136 @@ impl ClipboardApp {
             .fill(fill)
             .stroke(stroke)
             .shadow(shadow)
-            .inner_margin(12)
-            .show(ui, add_contents)
+            .inner_margin(egui::Margin::symmetric(14, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add_contents(ui)
+            })
             .inner
     }
 
-    pub(super) fn render_settings_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.horizontal(|ui| {
+    fn settings_card_header(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        icon: &str,
+        title: &str,
+        subtitle: Option<&str>,
+    ) {
+        ui.label(icons::label_job(
+            icon,
+            false,
+            title,
+            13.0,
+            crate::theme::text_primary(is_dark),
+        ));
+        if let Some(sub) = subtitle {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(sub)
+                    .color(crate::theme::text_secondary(is_dark))
+                    .size(11.0),
+            );
+        }
+        ui.add_space(8.0);
+    }
+
+    fn settings_row(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        title: &str,
+        subtitle: Option<&str>,
+        control_reserve: f32,
+        add_control: impl FnOnce(&mut egui::Ui),
+    ) {
+        ui.horizontal(|ui| {
+            let text_width = (ui.available_width() - control_reserve).max(120.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(text_width, 0.0),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
                     ui.label(
-                        egui::RichText::new(format!("{} Preferences", icons::GEAR))
-                            .size(16.0)
-                            .color(crate::theme::text_primary(is_dark))
-                            .strong(),
+                        egui::RichText::new(title)
+                            .size(12.0)
+                            .color(crate::theme::text_primary(is_dark)),
+                    );
+                    if let Some(sub) = subtitle {
+                        ui.label(
+                            egui::RichText::new(sub)
+                                .size(10.5)
+                                .color(crate::theme::text_secondary(is_dark)),
+                        );
+                    }
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                add_control(ui);
+            });
+        });
+    }
+
+    fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, is_dark: bool) -> egui::Response {
+        let desired_size = egui::vec2(36.0, 20.0);
+        let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
+        if response.clicked() {
+            *on = !*on;
+            response.mark_changed();
+        }
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        if ui.is_rect_visible(rect) {
+            let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+            let radius = rect.height() * 0.5;
+            let off_fill = if is_dark {
+                egui::Color32::from_rgb(66, 66, 72)
+            } else {
+                egui::Color32::from_rgb(198, 198, 206)
+            };
+            let on_fill = crate::theme::accent_color(is_dark);
+            let bg_fill = off_fill.lerp_to_gamma(on_fill, how_on);
+
+            ui.painter().rect_filled(rect, radius, bg_fill);
+            let knob_margin = 2.5;
+            let knob_radius = radius - knob_margin;
+            let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+            ui.painter().circle_filled(
+                egui::pos2(knob_x, rect.center().y),
+                knob_radius,
+                egui::Color32::WHITE,
+            );
+        }
+        response
+    }
+
+    pub(super) fn render_settings_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let use_sidebar = ui.available_width() >= SIDEBAR_MIN_WIDTH;
+
+        // Sticky top header so Back (ESC) is always reachable regardless of scroll position.
+        egui::Panel::top("settings_sticky_header")
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::panel_background(is_dark))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        crate::theme::bottom_panel_stroke(is_dark),
+                    ))
+                    .inner_margin(egui::Margin::symmetric(14, 10)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(icons::label_job(
+                        icons::GEAR,
+                        false,
+                        "Preferences",
+                        15.0,
+                        crate::theme::text_primary(is_dark),
+                    ));
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "·  {}",
+                            self.dialogs.settings_section.label()
+                        ))
+                        .size(12.5)
+                        .color(crate::theme::text_secondary(is_dark)),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -52,87 +221,214 @@ impl ClipboardApp {
                         }
                     });
                 });
-                ui.add_space(10.0);
-
-                self.render_appearance_settings_group(ui, is_dark);
-                ui.add_space(10.0);
-
-                self.render_hotkey_settings_group(ui, is_dark);
-                ui.add_space(10.0);
-
-                self.render_behavior_settings_group(ui, is_dark);
-                ui.add_space(10.0);
-
-                self.render_security_settings_group(ui, is_dark);
-                ui.add_space(10.0);
-
-                self.render_scripts_settings_group(ui, is_dark);
-                ui.add_space(10.0);
-
-                if crate::platform::shell_history_import_supported() {
-                    self.render_shell_history_settings_group(ui, is_dark);
-                    ui.add_space(10.0);
-                }
-
-                self.render_logging_settings_group(ui, is_dark);
-                ui.add_space(10.0);
-
-                Self::render_about_settings_group(ui, is_dark);
-                ui.add_space(8.0);
             });
-        });
+
+        if use_sidebar {
+            self.render_settings_sidebar(ui, is_dark);
+        } else {
+            self.render_settings_narrow_nav(ui, is_dark);
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::panel_background(is_dark))
+                    .inner_margin(egui::Margin::symmetric(14, 12)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(("settings_content_scroll", self.dialogs.settings_section))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        match self.dialogs.settings_section {
+                            SettingsSection::General => {
+                                self.render_appearance_settings_group(ui, is_dark);
+                                ui.add_space(10.0);
+                                self.render_behavior_settings_group(ui, is_dark);
+                            }
+                            SettingsSection::Shortcuts => {
+                                self.render_hotkey_settings_group(ui, is_dark);
+                            }
+                            SettingsSection::Security => {
+                                self.render_security_settings_group(ui, is_dark);
+                            }
+                            SettingsSection::Developer => {
+                                self.render_scripts_settings_group(ui, is_dark);
+                                if crate::platform::shell_history_import_supported() {
+                                    ui.add_space(10.0);
+                                    self.render_shell_history_settings_group(ui, is_dark);
+                                }
+                            }
+                            SettingsSection::Diagnostics => {
+                                self.render_logging_settings_group(ui, is_dark);
+                                ui.add_space(10.0);
+                                Self::render_about_settings_group(ui, is_dark);
+                            }
+                        }
+                        ui.add_space(8.0);
+                    });
+            });
+    }
+
+    fn render_settings_sidebar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let sidebar_bg = if is_dark {
+            egui::Color32::from_rgb(26, 26, 29)
+        } else {
+            egui::Color32::from_rgb(235, 235, 242)
+        };
+        egui::Panel::left("settings_sidebar")
+            .exact_size(SIDEBAR_WIDTH)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(sidebar_bg)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        crate::theme::bottom_panel_stroke(is_dark),
+                    ))
+                    .inner_margin(egui::Margin::symmetric(8, 10)),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let accent = crate::theme::accent_color(is_dark);
+                for section in SettingsSection::ALL {
+                    let selected = self.dialogs.settings_section == section;
+                    let fill = if selected {
+                        accent.gamma_multiply(if is_dark { 0.22 } else { 0.14 })
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                    let text_color = if selected {
+                        accent
+                    } else {
+                        crate::theme::text_primary(is_dark)
+                    };
+                    let button = egui::Button::new(icons::label_job(
+                        section.icon(),
+                        selected,
+                        section.label(),
+                        12.0,
+                        text_color,
+                    ))
+                    .fill(fill)
+                    .stroke(if selected {
+                        egui::Stroke::new(1.0, accent.gamma_multiply(0.4))
+                    } else {
+                        egui::Stroke::NONE
+                    })
+                    .corner_radius(crate::theme::button_rounding())
+                    .min_size(egui::vec2(ui.available_width(), 30.0));
+
+                    if ui
+                        .with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                            ui.add(button)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.dialogs.settings_section = section;
+                    }
+                }
+            });
+    }
+
+    fn render_settings_narrow_nav(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        egui::Panel::top("settings_narrow_nav")
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::panel_background(is_dark))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        crate::theme::bottom_panel_stroke(is_dark),
+                    ))
+                    .inner_margin(egui::Margin::symmetric(10, 6)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                    let accent = crate::theme::accent_color(is_dark);
+                    for section in SettingsSection::ALL {
+                        let selected = self.dialogs.settings_section == section;
+                        let (fill, text_color) = if selected {
+                            (accent, egui::Color32::WHITE)
+                        } else {
+                            (
+                                crate::theme::card_fill(is_dark, false),
+                                crate::theme::text_primary(is_dark),
+                            )
+                        };
+                        let btn = egui::Button::new(icons::label_job(
+                            section.icon(),
+                            selected,
+                            section.short_label(),
+                            11.0,
+                            text_color,
+                        ))
+                        .fill(fill)
+                        .stroke(crate::theme::card_stroke(is_dark, selected))
+                        .corner_radius(crate::theme::pill_rounding());
+                        if ui.add(btn).clicked() {
+                            self.dialogs.settings_section = section;
+                        }
+                    }
+                });
+            });
     }
 
     fn render_appearance_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         Self::settings_card(ui, is_dark, |ui| {
-            ui.label(
-                egui::RichText::new(format!("{} Appearance & Theme", icons::PALETTE))
-                    .color(crate::theme::text_primary(is_dark))
-                    .strong(),
-            );
-            ui.label(
-                egui::RichText::new(
-                    "Choose between Light Mode, Dark Mode, or follow your operating system appearance.",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
-            );
-            ui.add_space(6.0);
+            Self::settings_card_header(ui, is_dark, icons::PALETTE, "Appearance", None);
 
             let current_theme = self.settings.theme;
             let mut selected_theme = current_theme;
-            ui.horizontal(|ui| {
-                ui.label("Theme:");
-                egui::ComboBox::from_id_salt("appearance_theme_combo")
-                    .selected_text(selected_theme.display_name())
-                    .show_ui(ui, |ui| {
-                        for mode in [
-                            crate::settings::AppThemeMode::System,
-                            crate::settings::AppThemeMode::Dark,
-                            crate::settings::AppThemeMode::Light,
-                        ] {
-                            if ui
-                                .selectable_value(&mut selected_theme, mode, mode.display_name())
-                                .clicked()
-                                && selected_theme != current_theme
-                            {
-                                self.settings.theme = selected_theme;
-                                let saved = self.persist_settings();
-                                let new_is_dark = selected_theme.resolve(ui.ctx());
-                                crate::theme::setup_theme(ui.ctx(), new_is_dark);
-                                self.current_is_dark = Some(new_is_dark);
-                                ui.ctx().request_repaint();
-                                if saved {
-                                    self.show_toast(&format!(
-                                        "{} Theme changed to {}",
-                                        icons::CHECK,
-                                        selected_theme.display_name()
-                                    ));
+            let mut changed = false;
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Theme",
+                Some("Light, Dark, or follow your operating system appearance"),
+                110.0,
+                |ui| {
+                    egui::ComboBox::from_id_salt("appearance_theme_combo")
+                        .selected_text(selected_theme.display_name())
+                        .width(96.0)
+                        .show_ui(ui, |ui| {
+                            for mode in [
+                                crate::settings::AppThemeMode::System,
+                                crate::settings::AppThemeMode::Dark,
+                                crate::settings::AppThemeMode::Light,
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut selected_theme,
+                                        mode,
+                                        mode.display_name(),
+                                    )
+                                    .clicked()
+                                    && selected_theme != current_theme
+                                {
+                                    changed = true;
                                 }
                             }
-                        }
-                    });
-            });
+                        });
+                },
+            );
+
+            if changed {
+                self.settings.theme = selected_theme;
+                let saved = self.persist_settings();
+                let new_is_dark = selected_theme.resolve(ui.ctx());
+                crate::theme::setup_theme(ui.ctx(), new_is_dark);
+                self.current_is_dark = Some(new_is_dark);
+                ui.ctx().request_repaint();
+                if saved {
+                    self.show_toast(&format!(
+                        "{} Theme changed to {}",
+                        icons::CHECK,
+                        selected_theme.display_name()
+                    ));
+                }
+            }
         });
     }
 
@@ -811,77 +1107,87 @@ impl ClipboardApp {
         self.cancel_recording_paste_next_hotkey();
     }
 
+    fn settings_toggle_row(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        title: &str,
+        subtitle: &str,
+        value: &mut bool,
+    ) -> bool {
+        let mut changed = false;
+        Self::settings_row(ui, is_dark, title, Some(subtitle), 48.0, |ui| {
+            changed = Self::toggle_switch(ui, value, is_dark).changed();
+        });
+        changed
+    }
+
     fn render_behavior_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         Self::settings_card(ui, is_dark, |ui| {
-            ui.label(
-                egui::RichText::new(format!("{} General Behavior", icons::SLIDERS))
-                    .color(crate::theme::text_primary(is_dark))
-                    .strong(),
+            Self::settings_card_header(
+                ui,
+                is_dark,
+                icons::SLIDERS,
+                "Window & Clipboard Behavior",
+                None,
             );
-            ui.add_space(4.0);
 
-            let mut hide_on_copy = self.settings.hide_on_copy;
-            if ui
-                .checkbox(&mut hide_on_copy, "Close window immediately after copying")
-                .changed()
-            {
-                self.settings.hide_on_copy = hide_on_copy;
-                self.persist_settings();
-            }
+            let mut changed = false;
+            changed |= Self::settings_toggle_row(
+                ui,
+                is_dark,
+                "Close after copying",
+                "Hide CipherClipboard immediately after selecting an entry",
+                &mut self.settings.hide_on_copy,
+            );
 
-            let mut hide_on_blur = self.settings.hide_on_blur;
-            if ui
-                .checkbox(&mut hide_on_blur, "Dismiss window when clicking outside")
-                .changed()
-            {
-                self.settings.hide_on_blur = hide_on_blur;
-                self.persist_settings();
-            }
+            ui.separator();
+            changed |= Self::settings_toggle_row(
+                ui,
+                is_dark,
+                "Dismiss on click outside",
+                "Automatically hide when switching to another app",
+                &mut self.settings.hide_on_blur,
+            );
 
             if crate::platform::supports_minimize_to_taskbar() {
-                let mut minimize_to_taskbar = self.settings.minimize_to_taskbar;
-                if ui
-                    .checkbox(
-                        &mut minimize_to_taskbar,
-                        "Keep in Taskbar & Alt+Tab when dismissed (minimize instead of hide)",
-                    )
-                    .changed()
-                {
-                    self.settings.minimize_to_taskbar = minimize_to_taskbar;
-                    self.persist_settings();
-                }
+                ui.separator();
+                changed |= Self::settings_toggle_row(
+                    ui,
+                    is_dark,
+                    "Keep in Taskbar & Alt+Tab",
+                    "Minimize to taskbar instead of hiding to the system tray",
+                    &mut self.settings.minimize_to_taskbar,
+                );
             }
 
-            let mut restore_focus = self.settings.restore_focus;
-            if ui
-                .checkbox(
-                    &mut restore_focus,
-                    "Restore focus to initial window after copying or hiding",
-                )
-                .changed()
-            {
-                self.settings.restore_focus = restore_focus;
+            ui.separator();
+            changed |= Self::settings_toggle_row(
+                ui,
+                is_dark,
+                "Restore previous window focus",
+                "Return focus to the app you were using after copying or hiding",
+                &mut self.settings.restore_focus,
+            );
+
+            ui.separator();
+            changed |= Self::settings_toggle_row(
+                ui,
+                is_dark,
+                "Auto-paste on selection",
+                "Paste the selected entry directly into the previous window",
+                &mut self.settings.auto_paste,
+            );
+
+            if changed {
                 self.persist_settings();
             }
 
-            let mut auto_paste = self.settings.auto_paste;
-            if ui
-                .checkbox(
-                    &mut auto_paste,
-                    "Auto-paste selected entry directly into initial window",
-                )
-                .changed()
-            {
-                self.settings.auto_paste = auto_paste;
-                self.persist_settings();
-            }
-
-            if auto_paste {
+            if self.settings.auto_paste {
                 Self::render_auto_paste_accessibility_notice(ui, is_dark);
             }
 
-            ui.add_space(6.0);
-            self.render_max_history_selector(ui);
+            ui.separator();
+            self.render_max_history_selector(ui, is_dark);
         });
     }
 
@@ -889,7 +1195,7 @@ impl ClipboardApp {
         if !crate::platform::auto_paste_permission_missing() {
             return;
         }
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         ui.label(
             egui::RichText::new(format!(
                 "{} macOS note: Direct auto-paste requires Accessibility permissions in System Settings > Privacy & Security > Accessibility.\nNote: When running via terminal, grant permission to your terminal app as well.",
@@ -898,7 +1204,7 @@ impl ClipboardApp {
             .size(11.0)
             .color(crate::theme::warning_color(is_dark)),
         );
-        ui.add_space(2.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
                 .small_button(format!("{} Prompt Permission", icons::SHIELD_CHECK))
@@ -915,106 +1221,178 @@ impl ClipboardApp {
         });
     }
 
-    fn render_max_history_selector(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("History size limit:");
-            let mut max_hist = self.settings.max_history;
-            egui::ComboBox::from_id_salt("max_history_combo")
-                .selected_text(format!("{max_hist} items"))
-                .show_ui(ui, |ui| {
-                    for limit in [50, 100, 200, 500, 1000] {
-                        if ui
-                            .selectable_value(&mut max_hist, limit, format!("{limit} items"))
-                            .clicked()
-                        {
-                            self.settings.max_history = limit;
-                            self.db.set_max_history(limit);
-                            self.persist_settings();
-                            if let Err(err) = self.db.prune_history(limit) {
-                                self.report_db_write_failure("prune history", &err);
+    fn render_max_history_selector(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let mut max_hist = self.settings.max_history;
+        let mut new_limit = None;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "History size limit",
+            Some("Maximum unpinned items kept before automatic pruning (pinned items are never pruned)"),
+            116.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("max_history_combo")
+                    .selected_text(format!("{max_hist} items"))
+                    .width(104.0)
+                    .show_ui(ui, |ui| {
+                        for limit in [50, 100, 200, 500, 1000] {
+                            if ui
+                                .selectable_value(&mut max_hist, limit, format!("{limit} items"))
+                                .clicked()
+                            {
+                                new_limit = Some(limit);
                             }
-                            self.refresh_items();
                         }
-                    }
-                });
-        });
+                    });
+            },
+        );
+        if let Some(limit) = new_limit {
+            self.settings.max_history = limit;
+            self.db.set_max_history(limit);
+            self.persist_settings();
+            if let Err(err) = self.db.prune_history(limit) {
+                self.report_db_write_failure("prune history", &err);
+            }
+            self.refresh_items();
+        }
     }
 
     fn render_security_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         Self::settings_card(ui, is_dark, |ui| {
-            ui.label(
-                egui::RichText::new(format!("{} Security & Privacy", icons::SHIELD_CHECK))
-                    .color(crate::theme::text_primary(is_dark))
-                    .strong(),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(
-                    "Your clipboard history is encrypted at rest using SQLCipher (AES-256-CBC with HMAC-SHA512).\nSettings and history are strictly stored on your local machine.",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
+            Self::settings_card_header(
+                ui,
+                is_dark,
+                icons::SHIELD_CHECK,
+                "Privacy & Secret Protection",
+                Some("All data stays local and is encrypted at rest with SQLCipher (AES-256-CBC + HMAC-SHA512)."),
             );
             Self::render_keyring_fallback_notice(ui, self.key_storage_mode, is_dark);
 
-            ui.add_space(6.0);
-            if ui
-                .checkbox(
-                    &mut self.settings.ignore_concealed,
-                    "Ignore passwords & concealed items (1Password, Bitwarden, KeePass)",
-                )
-                .on_hover_text(
-                    "Detects OS privacy flags and prevents sensitive credentials from being recorded into history.",
-                )
-                .changed()
-            {
-                self.db.set_ignore_concealed(self.settings.ignore_concealed);
+            let mut ignore_concealed = self.settings.ignore_concealed;
+            let mut changed_concealed = false;
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Ignore concealed password manager items",
+                Some("Respects OS privacy flags from 1Password, Bitwarden, KeePass, and Keychain"),
+                48.0,
+                |ui| {
+                    changed_concealed =
+                        Self::toggle_switch(ui, &mut ignore_concealed, is_dark).changed();
+                },
+            );
+            if changed_concealed {
+                self.settings.ignore_concealed = ignore_concealed;
+                self.db.set_ignore_concealed(ignore_concealed);
                 self.persist_settings();
             }
 
             if let Some(limitation) = crate::platform::concealed_marker_limitation() {
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new(limitation)
                         .color(crate::theme::text_secondary(is_dark))
-                        .size(11.0),
+                        .size(10.5),
                 );
             }
 
-            ui.add_space(4.0);
-            if ui
-                .checkbox(
-                    &mut self.settings.auto_detect_secrets,
-                    "Automatically detect & mask API keys, tokens, and secrets",
-                )
-                .on_hover_text(
-                    "Automatically classifies copied API keys, JWTs, private keys, and high-entropy passwords as Secrets so they are masked by default.",
-                )
-                .changed()
-            {
-                self.db
-                    .set_auto_detect_secrets(self.settings.auto_detect_secrets);
+            ui.separator();
+
+            let mut auto_detect = self.settings.auto_detect_secrets;
+            let mut changed_detect = false;
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Auto-detect & mask secrets",
+                Some("Automatically mask API keys, JWTs, private keys, and high-entropy passwords"),
+                48.0,
+                |ui| {
+                    changed_detect = Self::toggle_switch(ui, &mut auto_detect, is_dark).changed();
+                },
+            );
+            if changed_detect {
+                self.settings.auto_detect_secrets = auto_detect;
+                self.db.set_auto_detect_secrets(auto_detect);
                 self.persist_settings();
             }
 
-            ui.add_space(6.0);
-            self.render_auto_clear_secret_selector(ui);
+            ui.separator();
+            self.render_auto_clear_secret_selector(ui, is_dark);
+        });
 
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
+        ui.add_space(10.0);
+
+        Self::settings_card(ui, is_dark, |ui| {
+            Self::settings_card_header(
+                ui,
+                is_dark,
+                icons::DATABASE,
+                "Vault Storage & Backup",
+                Some("Export or restore encrypted SQLCipher backups, inspect keyring storage, or clear unpinned history."),
+            );
+            self.render_backup_restore_group(ui, is_dark);
+        });
+    }
+
+    fn render_backup_restore_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let mut do_export = false;
+        let key_hint = crate::platform::KEYRING_RECOVERY_HINT;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Export encrypted backup",
+            Some("Creates an encrypted copy of clipboard_history.db (requires the original key to restore)"),
+            128.0,
+            |ui| {
                 if ui
-                    .button(format!("{} Clear All History", icons::TRASH))
+                    .button(format!("{} Export…", icons::DATABASE))
+                    .on_hover_text(format!(
+                        "Export a consistent encrypted SQLCipher backup.\nRestore requires the original encryption key on the target machine.\n{key_hint}"
+                    ))
                     .clicked()
                 {
-                    self.dialogs.show_clear_confirm_dialog = true;
+                    do_export = true;
                 }
-            });
+            },
+        );
+        if do_export {
+            self.export_encrypted_backup();
+        }
 
-            ui.add_space(6.0);
-            self.render_backup_restore_group(ui, is_dark);
+        ui.separator();
 
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
+        let mut do_restore = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Restore encrypted backup",
+            Some("Replaces current history on next restart after backing up your current DB first"),
+            128.0,
+            |ui| {
+                if ui
+                    .button(format!("{} Restore…", icons::ARROWS_CLOCKWISE))
+                    .on_hover_text(
+                        "Replace current history from an encrypted backup on next restart. A pre-restore backup is created automatically before applying.",
+                    )
+                    .clicked()
+                {
+                    do_restore = true;
+                }
+            },
+        );
+        if do_restore {
+            self.stage_restore_backup();
+        }
+
+        ui.separator();
+
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Encryption key & keyring",
+            Some("Service `cipherclipboard`, account `db_encryption_key`"),
+            128.0,
+            |ui| {
                 if ui
                     .button(format!("{} Keyring Info", icons::SHIELD_CHECK))
                     .clicked()
@@ -1022,49 +1400,22 @@ impl ClipboardApp {
                     self.settings.keyring_explanation_shown = false;
                     self.dialogs.show_keyring_explanation = true;
                 }
-            });
-        });
-    }
-
-    fn render_backup_restore_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        ui.horizontal(|ui| {
-            let key_hint = crate::platform::KEYRING_RECOVERY_HINT;
-            if ui
-                .button(format!("{} Export Encrypted Backup…", icons::DATABASE))
-                .on_hover_text(format!(
-                    "Export a consistent encrypted SQLCipher backup.\nRestore requires the original encryption key on the target machine.\n{key_hint}"
-                ))
-                .clicked()
-            {
-                self.export_encrypted_backup();
-            }
-        });
-        ui.label(
-            egui::RichText::new(
-                "Backup stays encrypted with the same key. Restoring on another machine requires the original OS keyring key or local key file (service `cipherclipboard`, account `db_encryption_key`).",
-            )
-            .color(crate::theme::text_secondary(is_dark))
-            .size(11.0),
+            },
         );
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui
-                .button(format!("{} Restore Backup…", icons::ARROWS_CLOCKWISE))
-                .on_hover_text(
-                    "Replace current history from an encrypted backup on next restart. A pre-restore backup is created automatically before applying.",
-                )
-                .clicked()
-            {
-                self.stage_restore_backup();
-            }
-        });
-        ui.label(
-            egui::RichText::new(
-                "Restore is replace-only and applies on next restart. The selected backup must decrypt with the current encryption key; current DB is backed up first.",
-            )
-            .color(crate::theme::text_secondary(is_dark))
-            .size(11.0),
+        ui.separator();
+
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Clear unpinned history",
+            Some("Permanently removes unpinned items; pinned snippets and secrets are preserved"),
+            128.0,
+            |ui| {
+                if ui.button(format!("{} Clear All…", icons::TRASH)).clicked() {
+                    self.dialogs.show_clear_confirm_dialog = true;
+                }
+            },
         );
     }
 
@@ -1090,32 +1441,43 @@ impl ClipboardApp {
             } else {
                 crate::theme::warning_color(is_dark)
             };
-            ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!("{} {warning}", icons::WARNING))
                     .color(color)
                     .size(11.0),
             );
+            ui.add_space(6.0);
         }
     }
 
-    fn render_auto_clear_secret_selector(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Auto-clear copied secrets after:");
-            let mut clear_secs = self.settings.auto_clear_secret_secs;
-            let selected_label = format_secret_clear_secs(clear_secs);
-            egui::ComboBox::from_id_salt("auto_clear_secret_combo")
-                .selected_text(selected_label)
-                .show_ui(ui, |ui| {
-                    for secs in [0_u64, 15, 30, 45, 60, 120] {
-                        let label = format_secret_clear_secs(secs);
-                        if ui.selectable_value(&mut clear_secs, secs, label).clicked() {
-                            self.settings.auto_clear_secret_secs = secs;
-                            self.persist_settings();
+    fn render_auto_clear_secret_selector(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let mut clear_secs = self.settings.auto_clear_secret_secs;
+        let mut changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Auto-clear copied secrets",
+            Some("Automatically wipe the OS clipboard after copying a masked secret"),
+            92.0,
+            |ui| {
+                let selected_label = format_secret_clear_secs(clear_secs);
+                egui::ComboBox::from_id_salt("auto_clear_secret_combo")
+                    .selected_text(selected_label)
+                    .width(78.0)
+                    .show_ui(ui, |ui| {
+                        for secs in [0_u64, 15, 30, 45, 60, 120] {
+                            let label = format_secret_clear_secs(secs);
+                            if ui.selectable_value(&mut clear_secs, secs, label).clicked() {
+                                changed = true;
+                            }
                         }
-                    }
-                });
-        });
+                    });
+            },
+        );
+        if changed {
+            self.settings.auto_clear_secret_secs = clear_secs;
+            self.persist_settings();
+        }
     }
 
     fn render_logging_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -1360,26 +1722,31 @@ impl ClipboardApp {
     fn render_shell_history_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let mut open_picker = false;
         Self::settings_card(ui, is_dark, |ui| {
-            ui.label(
-                egui::RichText::new(format!("{} Shell History", icons::TERMINAL))
-                    .color(crate::theme::text_primary(is_dark))
-                    .strong(),
+            Self::settings_card_header(
+                ui,
+                is_dark,
+                icons::TERMINAL,
+                "Shell History Curation",
+                None,
             );
-            ui.label(
-                egui::RichText::new(
-                    "Search your local Bash or Zsh history and pin useful commands into your encrypted vault. History files are read-only and commands are never executed.",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Pin from Bash or Zsh history",
+                Some("Search local history files read-only (commands are never executed) and pin reusable commands"),
+                154.0,
+                |ui| {
+                    if ui
+                        .button(format!("{} Open Picker…", icons::TERMINAL))
+                        .on_hover_text(
+                            "Open the shell history picker to search and pin reusable commands.",
+                        )
+                        .clicked()
+                    {
+                        open_picker = true;
+                    }
+                },
             );
-            ui.add_space(8.0);
-            if ui
-                .button(format!("{} Pin from Shell History…", icons::TERMINAL))
-                .on_hover_text("Open the shell history picker to search and pin reusable commands.")
-                .clicked()
-            {
-                open_picker = true;
-            }
         });
         if open_picker {
             self.open_shell_history_import();
@@ -1388,30 +1755,32 @@ impl ClipboardApp {
 
     fn render_about_settings_group(ui: &mut egui::Ui, is_dark: bool) {
         Self::settings_card(ui, is_dark, |ui| {
-            ui.label(
-                egui::RichText::new(format!("{} About CipherClipboard", icons::INFO))
-                    .color(crate::theme::text_primary(is_dark))
-                    .strong(),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(concat!(
-                    "CipherClipboard v",
+            Self::settings_card_header(
+                ui,
+                is_dark,
+                icons::INFO,
+                "About CipherClipboard",
+                Some(concat!(
+                    "Version ",
                     env!("CARGO_PKG_VERSION"),
-                    "\nA developer-centric encrypted clipboard & snippet vault with SQLCipher 256-bit AES encryption."
-                ))
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
+                    " · Developer-centric encrypted clipboard & snippet vault (SQLCipher AES-256)."
+                )),
             );
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .small_button(format!("{} GitHub Repository", icons::ARROW_SQUARE_OUT))
-                    .clicked()
-                {
-                    let _ = webbrowser::open("https://github.com/BrunoO/clipboard");
-                }
-            });
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Source code & releases",
+                Some("github.com/BrunoO/clipboard"),
+                138.0,
+                |ui| {
+                    if ui
+                        .button(format!("{} GitHub", icons::ARROW_SQUARE_OUT))
+                        .clicked()
+                    {
+                        let _ = webbrowser::open("https://github.com/BrunoO/clipboard");
+                    }
+                },
+            );
         });
     }
 }

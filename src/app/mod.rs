@@ -299,6 +299,7 @@ pub(crate) struct DialogState {
     pub(crate) annotation_label_input: String,
     pub(crate) annotation_notes_input: String,
     pub(crate) shell_history_import: shell_history_import::ShellHistoryImportState,
+    pub(crate) settings_section: settings_view::SettingsSection,
 }
 
 /// Stack stepping direction for Paste Next (§7).
