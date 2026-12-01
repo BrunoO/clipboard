@@ -26,6 +26,7 @@ pub(crate) struct ShellHistoryImportState {
     page: usize,
     preview_loaded: bool,
     skipped_invalid_encoding: usize,
+    show_parser_options: bool,
     confirm_import: bool,
     confirm_sensitive: bool,
     error: Option<String>,
@@ -57,6 +58,7 @@ impl std::fmt::Debug for ShellHistoryImportState {
             .field("page", &self.page)
             .field("preview_loaded", &self.preview_loaded)
             .field("skipped_invalid_encoding", &self.skipped_invalid_encoding)
+            .field("show_parser_options", &self.show_parser_options)
             .field("confirm_import", &self.confirm_import)
             .field("confirm_sensitive", &self.confirm_sensitive)
             .field("error", &self.error)
@@ -67,6 +69,7 @@ impl std::fmt::Debug for ShellHistoryImportState {
 enum ImportAction {
     Browse,
     Preview,
+    ChangeSource,
     ReviewImport,
     ConfirmImport,
     BackToSelection,
@@ -167,6 +170,19 @@ impl ClipboardApp {
         match action {
             Some(ImportAction::Browse) => self.browse_shell_history_file(),
             Some(ImportAction::Preview) => self.preview_shell_history_file(),
+            Some(ImportAction::ChangeSource) => {
+                let state = &mut self.dialogs.shell_history_import;
+                state.preview_loaded = false;
+                state.commands.clear();
+                state.selected_commands.clear();
+                state.search.clear();
+                state.page = 0;
+                state.skipped_invalid_encoding = 0;
+                state.show_parser_options = false;
+                state.confirm_import = false;
+                state.confirm_sensitive = false;
+                state.error = None;
+            }
             Some(ImportAction::ReviewImport) => {
                 self.dialogs.shell_history_import.confirm_import = true;
             }
@@ -259,6 +275,7 @@ impl ClipboardApp {
         state.format = HistoryFormat::inferred_from_path(&path);
         state.preview_loaded = false;
         state.skipped_invalid_encoding = 0;
+        state.show_parser_options = false;
         state.confirm_import = false;
         state.commands.clear();
         state.selected_commands.clear();
@@ -315,7 +332,7 @@ fn render_source_picker(
 ) {
     ui.label(
         egui::RichText::new(
-            "Choose a detected shell history file, or browse to a custom file. Nothing is imported until you select commands and confirm.",
+            "Choose a history file to review. Only commands you select will be saved.",
         )
         .color(crate::theme::text_secondary(is_dark)),
     );
@@ -351,6 +368,7 @@ fn render_source_picker(
                         state.selected_source = Some(index);
                         state.custom_path = None;
                         state.format = source.format;
+                        state.show_parser_options = false;
                         state.error = None;
                     }
                 }
@@ -359,26 +377,45 @@ fn render_source_picker(
 
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.button("Browse…").clicked() {
+        if ui.button("Browse file…").clicked() {
             *action = Some(ImportAction::Browse);
         }
-        ui.label(format!("Parser: {}", state.format.display_name()));
-        egui::ComboBox::from_id_salt("shell_history_format")
-            .selected_text(state.format.display_name())
-            .show_ui(ui, |ui| {
-                for format in [HistoryFormat::Zsh, HistoryFormat::Bash] {
-                    ui.selectable_value(&mut state.format, format, format.display_name());
-                }
-            });
+        if state.show_parser_options {
+            ui.label("Parser");
+            egui::ComboBox::from_id_salt("shell_history_format")
+                .selected_text(state.format.display_name())
+                .show_ui(ui, |ui| {
+                    for format in [HistoryFormat::Zsh, HistoryFormat::Bash] {
+                        ui.selectable_value(&mut state.format, format, format.display_name());
+                    }
+                });
+            if ui.small_button("Done").clicked() {
+                state.show_parser_options = false;
+            }
+        } else {
+            let parser_label = if state.custom_path.is_some() {
+                "Suggested format"
+            } else {
+                "Detected format"
+            };
+            ui.label(format!("{parser_label}: {}", state.format.display_name()));
+            if ui.small_button("Change…").clicked() {
+                state.show_parser_options = true;
+            }
+        }
     });
 
     if let Some(path) = state.custom_path.as_deref() {
         ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(path.display().to_string())
-                .small()
-                .color(crate::theme::text_secondary(is_dark)),
-        );
+        let path_label = path.display().to_string();
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(path_label.as_str())
+                    .color(crate::theme::text_secondary(is_dark)),
+            )
+            .truncate(),
+        )
+        .on_hover_text(path_label);
     }
     render_error(ui, state.error.as_deref(), is_dark);
     ui.add_space(12.0);
@@ -388,7 +425,7 @@ fn render_source_picker(
             *action = Some(ImportAction::Cancel);
         }
         ui.add_enabled_ui(has_source, |ui| {
-            if ui.button("Preview Commands").clicked() {
+            if ui.button("Review commands").clicked() {
                 *action = Some(ImportAction::Preview);
             }
         });
@@ -412,10 +449,14 @@ fn render_command_preview(
         .iter()
         .map(|command| command.occurrences)
         .sum();
-    ui.label(format!(
-        "{} unique commands · {valid_history_entries} valid history entries",
-        state.commands.len()
-    ));
+    ui.label(
+        egui::RichText::new(format!(
+            "{} unique commands · {valid_history_entries} valid history entries",
+            state.commands.len()
+        ))
+        .strong(),
+    );
+    ui.add_space(4.0);
     if state.skipped_invalid_encoding > 0 {
         let entry_word = if state.skipped_invalid_encoding == 1 {
             "entry"
@@ -424,13 +465,21 @@ fn render_command_preview(
         };
         ui.colored_label(
             crate::theme::warning_color(is_dark),
-            format!(
-                "{} Skipped {} {entry_word} with invalid text encoding; they were not altered or imported.",
+            egui::RichText::new(format!(
+                "{} {} {entry_word} skipped: invalid text encoding.",
                 icons::WARNING,
                 state.skipped_invalid_encoding
-            ),
+            ))
+            .strong(),
         );
+        ui.indent("invalid_encoding_details", |ui| {
+            ui.label(
+                egui::RichText::new("These entries were left unchanged and were not imported.")
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        });
     }
+    ui.add_space(6.0);
     render_preview_search(ui, state);
     let (matching_indices, visible_indices, page_count) = preview_page_indices(state);
     render_preview_selection_controls(ui, state, &matching_indices, &visible_indices, page_count);
@@ -440,41 +489,53 @@ fn render_command_preview(
 
 fn render_preview_source_header(
     ui: &mut egui::Ui,
-    state: &mut ShellHistoryImportState,
+    state: &ShellHistoryImportState,
     is_dark: bool,
     action: &mut Option<ImportAction>,
 ) {
-    let path_label = selected_source(state).map_or_else(
-        || "Selected shell history".to_string(),
-        |(path, format)| format!("{} · {}", format.display_name(), path.display()),
+    let (source_title, path_label) = selected_source(state).map_or_else(
+        || {
+            (
+                "Shell history".to_string(),
+                "Select a history source to continue.".to_string(),
+            )
+        },
+        |(path, format)| {
+            (
+                format!("{} history", format.display_name()),
+                path.display().to_string(),
+            )
+        },
     );
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(path_label)
-                .small()
-                .color(crate::theme::text_secondary(is_dark)),
-        );
-        if ui.button("Choose another file…").clicked() {
-            *action = Some(ImportAction::Browse);
-        }
-        if ui.button("Back").clicked() {
-            state.preview_loaded = false;
-            state.commands.clear();
-            state.selected_commands.clear();
-            state.confirm_sensitive = false;
-            state.skipped_invalid_encoding = 0;
-            state.error = None;
-        }
+        ui.vertical(|ui| {
+            ui.heading(source_title);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(path_label.as_str())
+                        .color(crate::theme::text_secondary(is_dark)),
+                )
+                .truncate(),
+            )
+            .on_hover_text(path_label);
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !state.confirm_import && ui.button("Change source…").clicked() {
+                *action = Some(ImportAction::ChangeSource);
+            }
+        });
     });
+    ui.add_space(6.0);
+    ui.separator();
 }
 
 fn render_preview_search(ui: &mut egui::Ui, state: &mut ShellHistoryImportState) {
     ui.horizontal(|ui| {
-        ui.label("Search");
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut state.search)
-                .hint_text("Filter commands…")
-                .desired_width(240.0),
+        ui.label(egui::RichText::new("Search commands").strong());
+        let field_width = (ui.available_width() - ui.spacing().item_spacing.x).max(180.0);
+        let response = ui.add_sized(
+            [field_width, 32.0],
+            egui::TextEdit::singleline(&mut state.search).hint_text("Filter commands…"),
         );
         if response.changed() {
             state.page = 0;
@@ -511,34 +572,39 @@ fn render_preview_selection_controls(
     page_count: usize,
 ) {
     ui.horizontal(|ui| {
-        if ui.button("Select 50 newest results").clicked() {
-            state.confirm_sensitive = false;
-            for &index in matching_indices.iter().take(50) {
-                if state.selected_commands.len() < MAX_IMPORT_COMMANDS {
-                    state.selected_commands.insert(index);
+        ui.menu_button("Select…", |ui| {
+            if ui.button("50 newest matching results").clicked() {
+                state.confirm_sensitive = false;
+                for &index in matching_indices.iter().take(50) {
+                    if state.selected_commands.len() < MAX_IMPORT_COMMANDS {
+                        state.selected_commands.insert(index);
+                    }
+                }
+                ui.close();
+            }
+            if ui
+                .button(format!("This page ({})", visible_indices.len()))
+                .clicked()
+            {
+                state.confirm_sensitive = false;
+                for index in visible_indices {
+                    if state.selected_commands.len() < MAX_IMPORT_COMMANDS {
+                        state.selected_commands.insert(*index);
+                    }
+                }
+                ui.close();
+            }
+            if !state.selected_commands.is_empty() {
+                ui.separator();
+                if ui.button("Clear selection").clicked() {
+                    state.selected_commands.clear();
+                    state.confirm_sensitive = false;
+                    ui.close();
                 }
             }
-        }
-        if ui.button("Clear selection").clicked() {
-            state.selected_commands.clear();
-            state.confirm_sensitive = false;
-        }
-    });
-
-    ui.horizontal(|ui| {
-        if ui
-            .button(format!("Select this page ({})", visible_indices.len()))
-            .clicked()
-        {
-            state.confirm_sensitive = false;
-            for index in visible_indices {
-                if state.selected_commands.len() < MAX_IMPORT_COMMANDS {
-                    state.selected_commands.insert(*index);
-                }
-            }
-        }
+        });
         ui.label(format!(
-            "{} selected · {} matches · maximum {} per import",
+            "{} selected · {} matches · {} max",
             state.selected_commands.len(),
             matching_indices.len(),
             MAX_IMPORT_COMMANDS
@@ -621,7 +687,7 @@ fn render_preview_command_row(
         if ui
             .add(egui::Checkbox::new(
                 &mut selected,
-                egui::RichText::new(first_preview).monospace().size(11.0),
+                egui::RichText::new(first_preview).monospace(),
             ))
             .changed()
         {
@@ -637,10 +703,7 @@ fn render_preview_command_row(
             if !line.is_empty() {
                 ui.horizontal(|ui| {
                     ui.add_space(26.0);
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(line).monospace().size(11.0))
-                            .truncate(),
-                    );
+                    ui.add(egui::Label::new(egui::RichText::new(line).monospace()).wrap());
                 });
             }
         }
@@ -649,11 +712,19 @@ fn render_preview_command_row(
             ui.horizontal(|ui| {
                 ui.add_space(26.0);
                 if item.occurrences > 1 {
-                    ui.small(format!("{} history entries", item.occurrences));
+                    ui.label(
+                        egui::RichText::new(format!("{} history entries", item.occurrences))
+                            .size(13.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
                 }
                 if let Some(timestamp) = item.timestamp {
                     if let Some(formatted) = format_history_timestamp(timestamp) {
-                        ui.small(format!("Last seen {formatted}"));
+                        ui.label(
+                            egui::RichText::new(format!("Last seen {formatted}"))
+                                .size(13.0)
+                                .color(crate::theme::text_secondary(is_dark)),
+                        );
                     }
                 }
                 if item.potentially_sensitive {
@@ -672,9 +743,7 @@ fn render_preview_command_row(
                     .show(ui, |ui| {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(item.command.as_str())
-                                    .monospace()
-                                    .size(11.0),
+                                egui::RichText::new(item.command.as_str()).monospace(),
                             )
                             .wrap(),
                         );
@@ -682,6 +751,8 @@ fn render_preview_command_row(
             });
         }
     });
+    ui.add_space(6.0);
+    ui.separator();
     ui.add_space(4.0);
 }
 
@@ -728,13 +799,15 @@ fn render_preview_import_controls(
             *action = Some(ImportAction::Cancel);
         }
         ui.add_enabled_ui(!state.selected_commands.is_empty(), |ui| {
-            if ui
-                .button(format!(
+            let review_button = egui::Button::new(
+                egui::RichText::new(format!(
                     "Review import ({} selected)…",
                     state.selected_commands.len()
                 ))
-                .clicked()
-            {
+                .strong(),
+            )
+            .min_size(egui::vec2(0.0, 32.0));
+            if ui.add(review_button).clicked() {
                 *action = Some(ImportAction::ReviewImport);
             }
         });
@@ -785,9 +858,6 @@ fn render_import_confirmation(
     ui.horizontal(|ui| {
         if ui.button("Back to selection").clicked() {
             *action = Some(ImportAction::BackToSelection);
-        }
-        if ui.button("Cancel").clicked() {
-            *action = Some(ImportAction::Cancel);
         }
         ui.add_enabled_ui(can_confirm, |ui| {
             if ui
