@@ -1156,6 +1156,9 @@ impl ClipboardApp {
         if self.dialogs.recording_toggle_hotkey || self.dialogs.recording_paste_next_hotkey {
             return;
         }
+        if self.dialogs.shell_history_import.open {
+            return;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.dialogs.show_clear_confirm_dialog {
                 self.dialogs.show_clear_confirm_dialog = false;

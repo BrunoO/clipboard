@@ -27,6 +27,7 @@ pub(crate) struct ShellHistoryImportState {
     preview_loaded: bool,
     skipped_invalid_encoding: usize,
     show_parser_options: bool,
+    confirm_source_change: bool,
     confirm_import: bool,
     confirm_sensitive: bool,
     error: Option<String>,
@@ -59,6 +60,7 @@ impl std::fmt::Debug for ShellHistoryImportState {
             .field("preview_loaded", &self.preview_loaded)
             .field("skipped_invalid_encoding", &self.skipped_invalid_encoding)
             .field("show_parser_options", &self.show_parser_options)
+            .field("confirm_source_change", &self.confirm_source_change)
             .field("confirm_import", &self.confirm_import)
             .field("confirm_sensitive", &self.confirm_sensitive)
             .field("error", &self.error)
@@ -70,6 +72,8 @@ enum ImportAction {
     Browse,
     Preview,
     ChangeSource,
+    ConfirmSourceChange,
+    CancelSourceChange,
     ReviewImport,
     ConfirmImport,
     BackToSelection,
@@ -108,6 +112,8 @@ impl ClipboardApp {
         let root_rect = ctx.input(|input| input.viewport().outer_rect);
         let mut viewport_builder = egui::ViewportBuilder::default()
             .with_title("Import Shell History")
+            .with_titlebar_shown(true)
+            .with_title_shown(true)
             .with_inner_size([740.0, 600.0])
             .with_min_inner_size([560.0, 420.0])
             .with_resizable(true);
@@ -118,6 +124,9 @@ impl ClipboardApp {
 
         let mut action = None;
         let mut close_requested = false;
+        let mut escape_pressed = false;
+        let mut enter_pressed = false;
+        let mut search_has_focus = false;
         {
             let state = &mut self.dialogs.shell_history_import;
             ctx.show_viewport_immediate(viewport_id, viewport_builder, |ui, viewport_class| {
@@ -125,18 +134,13 @@ impl ClipboardApp {
                 if close_requested {
                     return;
                 }
+                escape_pressed = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                enter_pressed = ui.input(|input| input.key_pressed(egui::Key::Enter));
 
-                let viewport_rect = ui.max_rect();
                 ui.painter().rect_filled(
-                    viewport_rect,
+                    ui.max_rect(),
                     0.0,
                     crate::theme::panel_background(is_dark),
-                );
-                ui.painter().rect_stroke(
-                    viewport_rect.shrink(1.0),
-                    crate::theme::card_rounding(),
-                    egui::Stroke::new(2.0, crate::theme::accent_color(is_dark)),
-                    egui::StrokeKind::Inside,
                 );
 
                 egui::Frame::new()
@@ -154,7 +158,8 @@ impl ClipboardApp {
                         }
 
                         if state.preview_loaded {
-                            render_command_preview(ui, state, is_dark, &mut action);
+                            search_has_focus =
+                                render_command_preview(ui, state, is_dark, &mut action);
                         } else {
                             render_source_picker(ui, state, is_dark, &mut action);
                         }
@@ -167,21 +172,40 @@ impl ClipboardApp {
             return;
         }
 
+        if action.is_none() {
+            action = resolve_keyboard_action(
+                &self.dialogs.shell_history_import,
+                escape_pressed,
+                enter_pressed,
+                search_has_focus,
+            );
+        }
+
+        self.handle_shell_history_import_action(action.as_ref(), ctx, viewport_id);
+    }
+
+    fn handle_shell_history_import_action(
+        &mut self,
+        action: Option<&ImportAction>,
+        ctx: &egui::Context,
+        viewport_id: egui::ViewportId,
+    ) {
         match action {
             Some(ImportAction::Browse) => self.browse_shell_history_file(),
             Some(ImportAction::Preview) => self.preview_shell_history_file(),
             Some(ImportAction::ChangeSource) => {
                 let state = &mut self.dialogs.shell_history_import;
-                state.preview_loaded = false;
-                state.commands.clear();
-                state.selected_commands.clear();
-                state.search.clear();
-                state.page = 0;
-                state.skipped_invalid_encoding = 0;
-                state.show_parser_options = false;
-                state.confirm_import = false;
-                state.confirm_sensitive = false;
-                state.error = None;
+                if state.selected_commands.is_empty() {
+                    reset_preview_for_source_change(state);
+                } else {
+                    state.confirm_source_change = true;
+                }
+            }
+            Some(ImportAction::ConfirmSourceChange) => {
+                reset_preview_for_source_change(&mut self.dialogs.shell_history_import);
+            }
+            Some(ImportAction::CancelSourceChange) => {
+                self.dialogs.shell_history_import.confirm_source_change = false;
             }
             Some(ImportAction::ReviewImport) => {
                 self.dialogs.shell_history_import.confirm_import = true;
@@ -191,6 +215,7 @@ impl ClipboardApp {
             }
             Some(ImportAction::BackToSelection) => {
                 self.dialogs.shell_history_import.confirm_import = false;
+                self.dialogs.shell_history_import.confirm_source_change = false;
                 self.dialogs.shell_history_import.confirm_sensitive = false;
             }
             Some(ImportAction::Cancel) => self.close_shell_history_import(ctx, viewport_id),
@@ -276,6 +301,7 @@ impl ClipboardApp {
         state.preview_loaded = false;
         state.skipped_invalid_encoding = 0;
         state.show_parser_options = false;
+        state.confirm_source_change = false;
         state.confirm_import = false;
         state.commands.clear();
         state.selected_commands.clear();
@@ -305,6 +331,7 @@ impl ClipboardApp {
                 state.search.clear();
                 state.page = 0;
                 state.preview_loaded = true;
+                state.confirm_source_change = false;
                 state.confirm_import = false;
                 state.confirm_sensitive = false;
                 state.error = None;
@@ -322,6 +349,52 @@ fn selected_source(state: &ShellHistoryImportState) -> Option<(&std::path::Path,
     }
     let source = state.sources.get(state.selected_source?)?;
     Some((&source.path, source.format))
+}
+
+fn resolve_keyboard_action(
+    state: &ShellHistoryImportState,
+    escape_pressed: bool,
+    enter_pressed: bool,
+    search_has_focus: bool,
+) -> Option<ImportAction> {
+    if escape_pressed {
+        return Some(if state.confirm_source_change {
+            ImportAction::CancelSourceChange
+        } else if state.confirm_import {
+            ImportAction::BackToSelection
+        } else {
+            ImportAction::Cancel
+        });
+    }
+
+    if !enter_pressed || search_has_focus {
+        return None;
+    }
+    if state.confirm_source_change {
+        return Some(ImportAction::ConfirmSourceChange);
+    }
+    if state.confirm_import {
+        return (selected_sensitive_count(state) == 0 || state.confirm_sensitive)
+            .then_some(ImportAction::ConfirmImport);
+    }
+    if state.preview_loaded && !state.selected_commands.is_empty() {
+        return Some(ImportAction::ReviewImport);
+    }
+    None
+}
+
+fn reset_preview_for_source_change(state: &mut ShellHistoryImportState) {
+    state.preview_loaded = false;
+    state.commands.clear();
+    state.selected_commands.clear();
+    state.search.clear();
+    state.page = 0;
+    state.skipped_invalid_encoding = 0;
+    state.show_parser_options = false;
+    state.confirm_source_change = false;
+    state.confirm_import = false;
+    state.confirm_sensitive = false;
+    state.error = None;
 }
 
 fn render_source_picker(
@@ -437,11 +510,15 @@ fn render_command_preview(
     state: &mut ShellHistoryImportState,
     is_dark: bool,
     action: &mut Option<ImportAction>,
-) {
+) -> bool {
     render_preview_source_header(ui, state, is_dark, action);
+    if state.confirm_source_change {
+        render_source_change_confirmation(ui, state, action);
+        return false;
+    }
     if state.confirm_import {
         render_import_confirmation(ui, state, is_dark, action);
-        return;
+        return false;
     }
 
     let valid_history_entries: usize = state
@@ -454,7 +531,8 @@ fn render_command_preview(
             "{} unique commands · {valid_history_entries} valid history entries",
             state.commands.len()
         ))
-        .strong(),
+        .strong()
+        .color(crate::theme::text_primary(is_dark)),
     );
     ui.add_space(4.0);
     if state.skipped_invalid_encoding > 0 {
@@ -480,11 +558,42 @@ fn render_command_preview(
         });
     }
     ui.add_space(6.0);
-    render_preview_search(ui, state);
+    let search_has_focus = render_preview_search(ui, state, is_dark);
     let (matching_indices, visible_indices, page_count) = preview_page_indices(state);
     render_preview_selection_controls(ui, state, &matching_indices, &visible_indices, page_count);
     render_preview_command_rows(ui, state, is_dark, &visible_indices);
     render_preview_import_controls(ui, state, is_dark, action);
+    search_has_focus
+}
+
+fn render_source_change_confirmation(
+    ui: &mut egui::Ui,
+    state: &ShellHistoryImportState,
+    action: &mut Option<ImportAction>,
+) {
+    let selected_count = state.selected_commands.len();
+    let command_label = if selected_count == 1 {
+        "selected command"
+    } else {
+        "selected commands"
+    };
+
+    ui.add_space(12.0);
+    ui.heading("Change history source?");
+    ui.add_space(6.0);
+    ui.label(format!(
+        "Changing the source will discard {selected_count} {command_label} and your current search."
+    ));
+    ui.label("The original history file will not be changed.");
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        if ui.button("Keep reviewing").clicked() {
+            *action = Some(ImportAction::CancelSourceChange);
+        }
+        if ui.button("Discard selection & change source…").clicked() {
+            *action = Some(ImportAction::ConfirmSourceChange);
+        }
+    });
 }
 
 fn render_preview_source_header(
@@ -520,7 +629,10 @@ fn render_preview_source_header(
             .on_hover_text(path_label);
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !state.confirm_import && ui.button("Change source…").clicked() {
+            if !state.confirm_import
+                && !state.confirm_source_change
+                && ui.button("Change source…").clicked()
+            {
                 *action = Some(ImportAction::ChangeSource);
             }
         });
@@ -529,18 +641,35 @@ fn render_preview_source_header(
     ui.separator();
 }
 
-fn render_preview_search(ui: &mut egui::Ui, state: &mut ShellHistoryImportState) {
+fn render_preview_search(
+    ui: &mut egui::Ui,
+    state: &mut ShellHistoryImportState,
+    is_dark: bool,
+) -> bool {
+    let focus_requested =
+        ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::F));
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Search commands").strong());
-        let field_width = (ui.available_width() - ui.spacing().item_spacing.x).max(180.0);
-        let response = ui.add_sized(
-            [field_width, 32.0],
-            egui::TextEdit::singleline(&mut state.search).hint_text("Filter commands…"),
+        ui.label(
+            egui::RichText::new("Search commands")
+                .strong()
+                .color(crate::theme::text_primary(is_dark)),
         );
+        let field_width = (ui.available_width() - ui.spacing().item_spacing.x).max(180.0);
+        let modifier_name = crate::platform::PRIMARY_MODIFIER_NAME;
+        let response = ui.add_sized(
+            [field_width, 28.0],
+            egui::TextEdit::singleline(&mut state.search)
+                .hint_text(format!("Filter commands… ({modifier_name}+F)")),
+        );
+        if focus_requested {
+            response.request_focus();
+        }
         if response.changed() {
             state.page = 0;
         }
-    });
+        response.has_focus()
+    })
+    .inner
 }
 
 fn preview_page_indices(state: &mut ShellHistoryImportState) -> (Vec<usize>, Vec<usize>, usize) {
@@ -804,7 +933,8 @@ fn render_preview_import_controls(
                     "Review import ({} selected)…",
                     state.selected_commands.len()
                 ))
-                .strong(),
+                .strong()
+                .color(crate::theme::text_primary(is_dark)),
             )
             .min_size(egui::vec2(0.0, 32.0));
             if ui.add(review_button).clicked() {
@@ -904,5 +1034,95 @@ fn render_error(ui: &mut egui::Ui, error: Option<&str>, is_dark: bool) {
     if let Some(error) = error {
         ui.add_space(6.0);
         ui.colored_label(crate::theme::warning_color(is_dark), error);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_preview_for_source_change_clears_review_state_but_keeps_source() {
+        let mut state = ShellHistoryImportState {
+            custom_path: Some(PathBuf::from("history.zsh")),
+            format: HistoryFormat::Zsh,
+            commands: vec![HistoryCommand {
+                command: zeroize::Zeroizing::new("printf test".to_string()),
+                timestamp: Some(1),
+                occurrences: 2,
+                source_order: 0,
+                potentially_sensitive: false,
+            }],
+            selected_commands: HashSet::from([0]),
+            search: "git".to_string(),
+            page: 2,
+            preview_loaded: true,
+            skipped_invalid_encoding: 1,
+            show_parser_options: true,
+            confirm_source_change: true,
+            confirm_import: true,
+            confirm_sensitive: true,
+            error: Some("previous parse error".to_string()),
+            ..ShellHistoryImportState::default()
+        };
+
+        reset_preview_for_source_change(&mut state);
+
+        assert_eq!(
+            state.custom_path.as_deref(),
+            Some(std::path::Path::new("history.zsh"))
+        );
+        assert_eq!(state.format, HistoryFormat::Zsh);
+        assert!(!state.preview_loaded);
+        assert!(state.commands.is_empty());
+        assert!(state.selected_commands.is_empty());
+        assert_eq!(state.search, "");
+        assert_eq!(state.page, 0);
+        assert_eq!(state.skipped_invalid_encoding, 0);
+        assert!(!state.show_parser_options);
+        assert!(!state.confirm_source_change);
+        assert!(!state.confirm_import);
+        assert!(!state.confirm_sensitive);
+        assert!(state.error.is_none());
+    }
+
+    #[test]
+    fn escape_returns_to_the_previous_import_step_before_closing() {
+        let mut state = ShellHistoryImportState {
+            confirm_source_change: true,
+            ..ShellHistoryImportState::default()
+        };
+        assert!(matches!(
+            resolve_keyboard_action(&state, true, false, false),
+            Some(ImportAction::CancelSourceChange)
+        ));
+
+        state.confirm_source_change = false;
+        state.confirm_import = true;
+        assert!(matches!(
+            resolve_keyboard_action(&state, true, false, false),
+            Some(ImportAction::BackToSelection)
+        ));
+
+        state.confirm_import = false;
+        assert!(matches!(
+            resolve_keyboard_action(&state, true, false, false),
+            Some(ImportAction::Cancel)
+        ));
+    }
+
+    #[test]
+    fn enter_reviews_selection_but_does_not_advance_while_search_has_focus() {
+        let state = ShellHistoryImportState {
+            preview_loaded: true,
+            selected_commands: HashSet::from([0]),
+            ..ShellHistoryImportState::default()
+        };
+
+        assert!(resolve_keyboard_action(&state, false, true, true).is_none());
+        assert!(matches!(
+            resolve_keyboard_action(&state, false, true, false),
+            Some(ImportAction::ReviewImport)
+        ));
     }
 }
