@@ -27,22 +27,122 @@ use windows as backend;
 /// Whether this build has automatic shell-history source discovery.
 #[must_use]
 pub(crate) const fn shell_history_import_supported() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "windows"))
 }
+
+/// Human-readable label for the shell history formats supported on the current OS.
+pub(crate) const SHELL_HISTORY_DESCRIPTION: &str =
+    platform_select("Bash or Zsh", "PowerShell or Git Bash", "Bash or Zsh");
 
 /// Returns existing common shell-history files for the current platform.
 ///
-/// The first implementation intentionally discovers sources only on macOS.
+/// Supported on macOS (Zsh/Bash) and Windows (`PSReadLine`/Git Bash); Linux returns empty for now.
 #[must_use]
 pub(crate) fn shell_history_sources() -> Vec<crate::shell_history::HistorySource> {
     #[cfg(target_os = "macos")]
     {
         macos::shell_history_sources()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .or_else(dirs::config_dir);
+        let home = dirs::home_dir();
+        discover_windows_shell_history_sources(appdata.as_deref(), home.as_deref())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }
+}
+
+/// Bounded, non-recursive discovery of Windows `PSReadLine` and Git Bash history files.
+///
+/// Kept host-agnostic so Windows discovery logic is unit-tested on all CI platforms.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn discover_windows_shell_history_sources(
+    appdata: Option<&std::path::Path>,
+    home: Option<&std::path::Path>,
+) -> Vec<crate::shell_history::HistorySource> {
+    const MAX_PSREADLINE_SCAN_ENTRIES: usize = 32;
+
+    let mut candidates = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    if let Some(appdata_dir) = appdata {
+        let psreadline_dir = appdata_dir
+            .join("Microsoft")
+            .join("Windows")
+            .join("PowerShell")
+            .join("PSReadLine");
+
+        // Prefer the standard PowerShell console host history first.
+        push_history_candidate(
+            &mut candidates,
+            &mut seen,
+            psreadline_dir.join("ConsoleHost_history.txt"),
+            crate::shell_history::HistoryFormat::PowerShell,
+        );
+
+        // Non-recursively list any other host-specific *_history.txt files (e.g. VS Code host).
+        if let Ok(read_dir) = std::fs::read_dir(&psreadline_dir) {
+            let mut extra_paths: Vec<std::path::PathBuf> = read_dir
+                .take(MAX_PSREADLINE_SCAN_ENTRIES)
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|name| name.to_ascii_lowercase().ends_with("_history.txt"))
+                })
+                .collect();
+            extra_paths.sort();
+            for path in extra_paths {
+                push_history_candidate(
+                    &mut candidates,
+                    &mut seen,
+                    path,
+                    crate::shell_history::HistoryFormat::PowerShell,
+                );
+            }
+        }
+    }
+
+    if let Some(home_dir) = home {
+        // Git Bash on Windows stores history in %USERPROFILE%\.bash_history.
+        push_history_candidate(
+            &mut candidates,
+            &mut seen,
+            home_dir.join(".bash_history"),
+            crate::shell_history::HistoryFormat::Bash,
+        );
+    }
+
+    candidates
+}
+
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn push_history_candidate(
+    candidates: &mut Vec<crate::shell_history::HistorySource>,
+    seen: &mut std::collections::HashSet<std::path::PathBuf>,
+    path: std::path::PathBuf,
+    format: crate::shell_history::HistoryFormat,
+) {
+    if !seen.insert(path.clone()) {
+        return;
+    }
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return;
+    };
+    if !metadata.is_file() {
+        return;
+    }
+    candidates.push(crate::shell_history::HistorySource {
+        path,
+        format,
+        size_bytes: metadata.len(),
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -1533,5 +1633,56 @@ mod tests {
                 panic!("Expected WgpuSetup::CreateNew from configure_wgpu_options");
             }
         }
+    }
+
+    #[test]
+    fn test_discover_windows_shell_history_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let appdata = dir.path().join("Roaming");
+        let psreadline = appdata
+            .join("Microsoft")
+            .join("Windows")
+            .join("PowerShell")
+            .join("PSReadLine");
+        std::fs::create_dir_all(&psreadline).unwrap();
+        std::fs::write(
+            psreadline.join("ConsoleHost_history.txt"),
+            "Get-Process\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            psreadline.join("Visual Studio Code Host_history.txt"),
+            "cargo test\r\n",
+        )
+        .unwrap();
+        std::fs::write(psreadline.join("notes.txt"), "ignored").unwrap();
+
+        let home = dir.path().join("UserHome");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".bash_history"), "git status\n").unwrap();
+
+        let sources = super::discover_windows_shell_history_sources(Some(&appdata), Some(&home));
+        assert_eq!(sources.len(), 3);
+        assert_eq!(
+            sources[0].path.file_name().and_then(|n| n.to_str()),
+            Some("ConsoleHost_history.txt")
+        );
+        assert_eq!(
+            sources[0].format,
+            crate::shell_history::HistoryFormat::PowerShell
+        );
+        assert_eq!(
+            sources[1].path.file_name().and_then(|n| n.to_str()),
+            Some("Visual Studio Code Host_history.txt")
+        );
+        assert_eq!(
+            sources[1].format,
+            crate::shell_history::HistoryFormat::PowerShell
+        );
+        assert_eq!(
+            sources[2].path.file_name().and_then(|n| n.to_str()),
+            Some(".bash_history")
+        );
+        assert_eq!(sources[2].format, crate::shell_history::HistoryFormat::Bash);
     }
 }

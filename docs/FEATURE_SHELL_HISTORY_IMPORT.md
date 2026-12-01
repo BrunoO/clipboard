@@ -1,6 +1,6 @@
 # Shell History Curation ("Pin from Shell History") — Specification
 
-**Status:** Implemented (macOS Bash/Zsh v1 — single-screen Search & Pin picker)
+**Status:** Implemented (macOS Bash/Zsh & Windows PowerShell `PSReadLine`/Git Bash — single-screen Search & Pin picker)
 **Scope:** Detect common shell-history files, auto-load the default source into a single-screen search-and-pin picker, filter out short shell noise, and pin individual commands into CipherClipboard’s encrypted vault.
 
 ## 1. Problem and Goal

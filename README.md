@@ -12,7 +12,7 @@ CipherClipboard runs quietly in the background, instantly captures copied text, 
 * **Native Keyring Security (with fallback):** Automatic key generation and storage in macOS Keychain, Windows Credential Manager, or Linux Secret Service via [`keyring`](https://github.com/hwchen/keyring-rs), with a restricted local `.encryption_key` fallback if the keyring is unavailable.
 * **Smart Secret Detection & Masking:** Automatically detects and masks API tokens, private keys, JWTs, database URLs, and high-entropy passwords with toggleable visibility.
 * **Encrypted Annotations, Pinning & Direct Secret Entry:** Add labels/notes to any entry, pin important snippets, shell commands, links, images, or secrets to keep them out of pruning and bulk clear (independently from Secret masking), and save secrets directly without touching the OS clipboard.
-* **Shell History Curation (macOS):** Search your local Bash or Zsh history (read-only, never executed, with Zsh metafication decoding and noise filters for useful/repeated/multiline commands) and pin reusable commands directly into your encrypted vault from **Settings → Shell History** or the empty **Pinned** view.
+* **Shell History Curation (macOS & Windows):** Search your local Zsh/Bash (macOS) or PowerShell `PSReadLine`/Git Bash (Windows) history (read-only, never executed, with Zsh metafication decoding and noise filters for useful/repeated/multiline commands) and pin reusable commands directly into your encrypted vault from **Settings → Developer Tools** or the empty **Pinned** view.
 * **Transient & Password Manager Protection:** Automatically respects conceal flags from password managers (1Password, Bitwarden, KeePass, Apple Keychain).
 * **Cross-Platform Immediate-Mode GUI:** Responsive interface built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows and high WCAG contrast themes (Dark, Light, System).
 * **Developer Utilities:** In-line syntax highlighting for 11 languages, interactive CSS/Hex/RGB/HSL color palette extraction, and built-in cryptographically secure password & passphrase generator.
@@ -146,7 +146,7 @@ cipherclipboard/
 │   ├── logging.rs        # In-memory diagnostics ring-buffer & file logging
 │   ├── tray.rs           # Windows system tray icon & context menu lifecycle
 │   ├── secret.rs         # Heuristic detection & masking for credentials and API keys
-│   ├── shell_history.rs  # Bounded, read-only Bash/Zsh history parsers (with Zsh un-metafication)
+│   ├── shell_history.rs  # Bounded, read-only Bash/Zsh/PowerShell (PSReadLine) history parsers
 │   ├── script.rs         # Sandboxed Rhai engine for user-defined text & image transformations
 │   ├── transform.rs      # Deterministic text transformations & AI prompt preparation presets
 │   ├── code.rs           # Multi-language syntax detection & highlighting sections

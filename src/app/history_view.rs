@@ -189,7 +189,10 @@ impl ClipboardApp {
             .corner_radius(crate::theme::pill_rounding())
             .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.65))),
         )
-        .on_hover_text("Search your Bash or Zsh history and pin reusable commands to your vault.")
+        .on_hover_text(format!(
+            "Search your {} history and pin reusable commands to your vault.",
+            crate::platform::SHELL_HISTORY_DESCRIPTION
+        ))
         .clicked()
     }
 

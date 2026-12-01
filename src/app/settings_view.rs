@@ -1747,10 +1747,14 @@ impl ClipboardApp {
                 "Shell History Curation",
                 None,
             );
+            let title = format!(
+                "Pin from {} history",
+                crate::platform::SHELL_HISTORY_DESCRIPTION
+            );
             Self::settings_row(
                 ui,
                 is_dark,
-                "Pin from Bash or Zsh history",
+                &title,
                 Some("Search local history files read-only (commands are never executed) and pin reusable commands"),
                 154.0,
                 |ui| {

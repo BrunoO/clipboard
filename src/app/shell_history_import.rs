@@ -243,9 +243,11 @@ impl ClipboardApp {
     }
 
     fn browse_shell_history_file(&mut self) {
-        let path = rfd::FileDialog::new()
-            .set_title("Select Bash or Zsh history file")
-            .pick_file();
+        let title = format!(
+            "Select {} history file",
+            crate::platform::SHELL_HISTORY_DESCRIPTION
+        );
+        let path = rfd::FileDialog::new().set_title(title).pick_file();
         self.window_state.last_show_instant = Some(Instant::now());
         let Some(path) = path else {
             return;
@@ -442,7 +444,10 @@ fn render_header_source_row(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .button("Browse…")
-                .on_hover_text("Open a custom Bash or Zsh history file")
+                .on_hover_text(format!(
+                    "Open a custom {} history file",
+                    crate::platform::SHELL_HISTORY_DESCRIPTION
+                ))
                 .clicked()
             {
                 *action = Some(PickerAction::Browse);
@@ -472,6 +477,7 @@ fn render_header_source_row(
                                 state.selected_source == Some(index) && state.custom_path.is_none();
                             if ui
                                 .selectable_label(is_selected, source_compact_label(source))
+                                .on_hover_text(source.path.display().to_string())
                                 .clicked()
                                 && !is_selected
                             {
@@ -540,9 +546,9 @@ fn render_format_selector(
     let mut format = state.format;
     egui::ComboBox::from_id_salt("shell_history_custom_format")
         .selected_text(format.display_name())
-        .width(68.0)
+        .width(92.0)
         .show_ui(ui, |ui| {
-            for candidate in [HistoryFormat::Zsh, HistoryFormat::Bash] {
+            for candidate in HistoryFormat::ALL {
                 if ui
                     .selectable_value(&mut format, candidate, candidate.display_name())
                     .clicked()
@@ -706,9 +712,13 @@ fn render_empty_state(
                         "No Commands Found"
                     };
                     let body = if state.sources.is_empty() && state.custom_path.is_none() {
-                        "Browse to a Bash or Zsh history file to search and pin reusable commands."
+                        format!(
+                            "Browse to a {} history file to search and pin reusable commands.",
+                            crate::platform::SHELL_HISTORY_DESCRIPTION
+                        )
                     } else {
                         "This history file has no readable commands. Try browsing to another file."
+                            .to_string()
                     };
                     ui.label(
                         egui::RichText::new(title)
@@ -1090,7 +1100,7 @@ fn source_compact_label(source: &HistorySource) -> String {
         .unwrap_or("history");
     let size_kib = source.size_bytes / 1024;
     format!(
-        "{} · ~/{file_name} ({size_kib} KiB)",
+        "{} · {file_name} ({size_kib} KiB)",
         source.format.display_name()
     )
 }

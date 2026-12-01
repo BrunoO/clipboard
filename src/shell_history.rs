@@ -16,14 +16,18 @@ pub(crate) enum HistoryFormat {
     Bash,
     #[default]
     Zsh,
+    PowerShell,
 }
 
 impl HistoryFormat {
+    pub(crate) const ALL: [Self; 3] = [Self::Zsh, Self::Bash, Self::PowerShell];
+
     #[must_use]
     pub(crate) const fn display_name(self) -> &'static str {
         match self {
             Self::Bash => "Bash",
             Self::Zsh => "Zsh",
+            Self::PowerShell => "PowerShell",
         }
     }
 
@@ -34,7 +38,12 @@ impl HistoryFormat {
             .and_then(|value| value.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if name.contains("bash") {
+        if name.ends_with("_history.txt")
+            || name.contains("psreadline")
+            || name.contains("powershell")
+        {
+            Self::PowerShell
+        } else if name.contains("bash") {
             Self::Bash
         } else {
             Self::Zsh
@@ -158,15 +167,71 @@ pub(crate) fn parse_history_file(
 
     let decoded_bytes = match format {
         HistoryFormat::Zsh => unmetafy_zsh_bytes(&bytes),
-        HistoryFormat::Bash => bytes,
+        HistoryFormat::Bash | HistoryFormat::PowerShell => bytes,
     };
     let text = Zeroizing::new(String::from_utf8_lossy(&decoded_bytes).into_owned());
     let mut parsed = match format {
         HistoryFormat::Bash => parse_bash(text.as_str())?,
         HistoryFormat::Zsh => parse_zsh(text.as_str())?,
+        HistoryFormat::PowerShell => parse_powershell(text.as_str())?,
     };
     parsed.commands = collapse_duplicates(parsed.commands);
     Ok(parsed)
+}
+
+/// Parses `PSReadLine` history (`ConsoleHost_history.txt` and other `*_history.txt` files).
+///
+/// Strips an optional leading UTF-8 BOM, normalizes `\r\n`, and joins multiline commands encoded
+/// with `PSReadLine`'s trailing unescaped backtick (`` ` ``) line-continuation marker.
+fn parse_powershell(text: &str) -> Result<ParsedHistory, HistoryImportError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut result = Vec::new();
+    let mut skipped_invalid_encoding = 0;
+    let mut current_command: Zeroizing<String> = Zeroizing::default();
+    let mut source_order = 0;
+
+    for line in text.split_terminator('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.trim().is_empty() && current_command.is_empty() {
+            continue;
+        }
+        let is_continued = has_unescaped_trailing_backtick(line);
+        let segment = if is_continued {
+            line.strip_suffix('`').unwrap_or(line)
+        } else {
+            line
+        };
+        append_line(&mut current_command, segment)?;
+        if !is_continued {
+            push_command(
+                &mut result,
+                std::mem::take(&mut current_command),
+                None,
+                source_order,
+                &mut skipped_invalid_encoding,
+            )?;
+            source_order += 1;
+        }
+    }
+
+    if !current_command.is_empty() {
+        push_command(
+            &mut result,
+            current_command,
+            None,
+            source_order,
+            &mut skipped_invalid_encoding,
+        )?;
+    }
+
+    Ok(ParsedHistory {
+        commands: result,
+        skipped_invalid_encoding,
+    })
+}
+
+fn has_unescaped_trailing_backtick(line: &str) -> bool {
+    line.bytes().rev().take_while(|byte| *byte == b'`').count() % 2 == 1
 }
 
 fn parse_bash(text: &str) -> Result<ParsedHistory, HistoryImportError> {
@@ -574,6 +639,35 @@ mod tests {
         assert_eq!(
             useful,
             vec!["docker compose up -d --build", "printf 'hi' \\\n  world"]
+        );
+    }
+
+    #[test]
+    fn powershell_psreadline_parses_bom_crlf_multiline_and_inferred_path() {
+        assert_eq!(
+            HistoryFormat::inferred_from_path(std::path::Path::new("ConsoleHost_history.txt")),
+            HistoryFormat::PowerShell
+        );
+        assert_eq!(
+            HistoryFormat::inferred_from_path(std::path::Path::new(
+                "Visual Studio Code Host_history.txt"
+            )),
+            HistoryFormat::PowerShell
+        );
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let contents =
+            "\u{feff}Get-ChildItem -Recurse`\r\n  | Where-Object { $_.Length -gt 1MB }\r\ngit status\r\ngit status\r\n";
+        std::fs::write(file.path(), contents).unwrap();
+
+        let parsed = parse_history_file(file.path(), HistoryFormat::PowerShell).unwrap();
+        assert_eq!(parsed.skipped_invalid_encoding, 0);
+        assert_eq!(parsed.commands.len(), 2);
+        assert_eq!(parsed.commands[0].command.as_str(), "git status");
+        assert_eq!(parsed.commands[0].occurrences, 2);
+        assert_eq!(
+            parsed.commands[1].command.as_str(),
+            "Get-ChildItem -Recurse\n  | Where-Object { $_.Length -gt 1MB }"
         );
     }
 }
