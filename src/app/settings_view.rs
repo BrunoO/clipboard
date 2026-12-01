@@ -429,6 +429,53 @@ impl ClipboardApp {
                     ));
                 }
             }
+
+            ui.separator();
+
+            let current_ui_mode = self.settings.ui_mode;
+            let mut selected_ui_mode = current_ui_mode;
+            let mut mode_changed = false;
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Interface mode",
+                Some("Full cards with tabs, or Minimal compact view (search + dense list)"),
+                110.0,
+                |ui| {
+                    egui::ComboBox::from_id_salt("appearance_ui_mode_combo")
+                        .selected_text(selected_ui_mode.display_name())
+                        .width(96.0)
+                        .show_ui(ui, |ui| {
+                            for mode in [
+                                crate::settings::UiMode::Full,
+                                crate::settings::UiMode::Minimal,
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut selected_ui_mode,
+                                        mode,
+                                        mode.display_name(),
+                                    )
+                                    .clicked()
+                                    && selected_ui_mode != current_ui_mode
+                                {
+                                    mode_changed = true;
+                                }
+                            }
+                        });
+                },
+            );
+
+            if mode_changed {
+                self.settings.ui_mode = selected_ui_mode;
+                if self.persist_settings() {
+                    self.show_toast(&format!(
+                        "{} Interface mode set to {}",
+                        icons::CHECK,
+                        selected_ui_mode.display_name()
+                    ));
+                }
+            }
         });
     }
 

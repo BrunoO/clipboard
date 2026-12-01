@@ -1945,8 +1945,18 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn is_minimal_ui(&self) -> bool {
+        self.settings.ui_mode == crate::settings::UiMode::Minimal
+            && self.active_view == ActiveView::History
+    }
+
     fn render_top_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let ctx = ui.ctx().clone();
+        if self.is_minimal_ui() {
+            self.render_minimal_top_panel(ui, &ctx, is_dark);
+            return;
+        }
+
         egui::Panel::top("top_panel")
             .frame(
                 egui::Frame::new()
@@ -1965,6 +1975,151 @@ impl ClipboardApp {
                     ui.add_space(2.0_f32);
                 }
             });
+    }
+
+    fn render_minimal_top_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+        egui::Panel::top("top_panel_minimal")
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::panel_background(is_dark))
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: 8,
+                        top: 4,
+                        bottom: 5,
+                    }),
+            )
+            .show(ui, |ui| {
+                crate::theme::paint_brand_top_accent(ui.painter(), ctx.viewport_rect(), is_dark);
+
+                // Slim draggable strip (preserves macOS traffic-light clearance & window dragging).
+                let drag_height = (crate::theme::top_padding() + 6.0_f32).max(10.0_f32);
+                let (drag_rect, drag_resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), drag_height),
+                    egui::Sense::drag(),
+                );
+                if drag_resp.drag_started() {
+                    self.window_state.last_drag_or_move_instant = Some(Instant::now());
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                // Subtle centered pill grip hint on the drag strip.
+                let grip_w = 28.0_f32;
+                let grip_rect =
+                    egui::Rect::from_center_size(drag_rect.center(), egui::vec2(grip_w, 3.0_f32));
+                ui.painter().rect_filled(
+                    grip_rect,
+                    1.5_f32,
+                    if is_dark {
+                        egui::Color32::from_white_alpha(28)
+                    } else {
+                        egui::Color32::from_black_alpha(26)
+                    },
+                );
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    // Reserve width for compact filter dropdown + ⋯ app menu on the right.
+                    let right_reserve = 122.0_f32;
+                    let search_w = (ui.available_width() - right_reserve).max(120.0_f32);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(search_w, 0.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                            self.render_search_bar(ui, is_dark);
+                        },
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.render_minimal_app_menu(ui, ctx, is_dark);
+                        self.render_minimal_filter_dropdown(ui);
+                    });
+                });
+            });
+    }
+
+    fn render_minimal_filter_dropdown(&mut self, ui: &mut egui::Ui) {
+        let old_filter = self.content_filter;
+        let counts = self.filter_counts;
+        let current_label = match self.content_filter {
+            ContentFilter::All => "All",
+            ContentFilter::Text => "Text",
+            ContentFilter::Links => "Links",
+            ContentFilter::Code => "Code",
+            ContentFilter::Colors => "Colors",
+            ContentFilter::Pinned => "Pinned",
+            ContentFilter::Image => "Images",
+        };
+        let options = [
+            (ContentFilter::All, "All", counts.all),
+            (ContentFilter::Pinned, "Pinned", counts.pinned),
+            (ContentFilter::Text, "Text", counts.text),
+            (ContentFilter::Code, "Code", counts.code),
+            (ContentFilter::Links, "Links", counts.links),
+            (ContentFilter::Colors, "Colors", counts.colors),
+            (ContentFilter::Image, "Images", counts.images),
+        ];
+
+        egui::ComboBox::from_id_salt("minimal_filter_combo")
+            .selected_text(current_label)
+            .width(76.0)
+            .show_ui(ui, |ui| {
+                for (target, label, count) in options {
+                    ui.selectable_value(
+                        &mut self.content_filter,
+                        target,
+                        format!("{label} ({count})"),
+                    );
+                }
+            });
+
+        if self.content_filter != old_filter {
+            self.selected_index = 0;
+            self.focus_search_input = true;
+            self.scroll_to_selected = true;
+            self.dialogs.history_visible_limit = HISTORY_VISIBLE_BATCH_STEP;
+        }
+    }
+
+    fn render_minimal_app_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, _is_dark: bool) {
+        ui.menu_button("⋯", |ui| {
+            if ui
+                .button(format!("{} Switch to Full View", icons::SLIDERS))
+                .clicked()
+            {
+                self.settings.ui_mode = crate::settings::UiMode::Full;
+                self.persist_settings();
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button(format!("{} New Secret…", icons::LOCK))
+                .on_hover_text(crate::platform::new_secret_shortcut_tooltip())
+                .clicked()
+            {
+                self.open_new_secret_dialog();
+                ui.close();
+            }
+            if ui
+                .button(format!("{} Password Forge", icons::KEY))
+                .clicked()
+            {
+                self.active_view = ActiveView::Generator;
+                ui.close();
+            }
+            if ui.button(format!("{} Preferences…", icons::GEAR)).clicked() {
+                self.active_view = ActiveView::Settings;
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button(format!("{} Quit CipherClipboard", icons::POWER))
+                .on_hover_text(crate::platform::quit_shortcut_tooltip())
+                .clicked()
+            {
+                ui.close();
+                self.quit(ctx);
+            }
+        });
     }
 
     fn render_filter_tabs(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -2267,6 +2422,22 @@ impl ClipboardApp {
     }
 
     fn render_bottom_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        if self.is_minimal_ui() {
+            if self.toast.is_none() {
+                return;
+            }
+            egui::Panel::bottom("bottom_panel_minimal")
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::panel_background(is_dark))
+                        .inner_margin(egui::Margin::symmetric(10, 5)),
+                )
+                .show(ui, |ui| {
+                    self.render_toast(ui, is_dark);
+                });
+            return;
+        }
+
         egui::Panel::bottom("bottom_panel")
             .frame(
                 egui::Frame::new()

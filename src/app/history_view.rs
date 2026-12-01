@@ -42,6 +42,7 @@ struct ItemRenderState {
     paste_next_enabled: bool,
     is_next_marker: bool,
     is_newest_item: bool,
+    is_minimal: bool,
     stack_mode: super::StackMode,
     now: jiff::civil::DateTime,
 }
@@ -54,11 +55,38 @@ impl ClipboardApp {
 
         egui::CentralPanel::default().show(ui, |ui| {
             if filtered_indices.is_empty() {
-                self.render_empty_state_card(ui, filter, is_dark);
+                if self.is_minimal_ui() {
+                    self.render_minimal_empty_state(ui, is_dark);
+                } else {
+                    self.render_empty_state_card(ui, filter, is_dark);
+                }
                 return;
             }
 
             self.render_items_scroll_area(ui, &filtered_indices, &ctx, is_dark);
+        });
+    }
+
+    fn render_minimal_empty_state(&self, ui: &mut egui::Ui, is_dark: bool) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(36.0);
+            let title = if self.search_query.trim().is_empty() {
+                "Nothing here yet"
+            } else {
+                "No matching entries"
+            };
+            ui.label(
+                egui::RichText::new(title)
+                    .size(13.0)
+                    .strong()
+                    .color(crate::theme::text_primary(is_dark)),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Copy text, code, or images to save them to your vault.")
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
         });
     }
 
@@ -282,6 +310,7 @@ impl ClipboardApp {
         // Cap fresh PNG decodes per frame so summoning a history with many images stays snappy.
         let mut image_decode_budget: usize = 2;
 
+        let is_minimal = self.is_minimal_ui();
         let visible_limit = self.resolve_visible_history_limit(
             filtered_indices,
             next_marker_id,
@@ -326,6 +355,7 @@ impl ClipboardApp {
                                 paste_next_enabled,
                                 is_next_marker,
                                 is_newest_item: newest_item_id == Some(item.id),
+                                is_minimal,
                                 stack_mode,
                                 now,
                             },
@@ -351,7 +381,7 @@ impl ClipboardApp {
                             action = item_action;
                         }
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(if is_minimal { 2.0 } else { 4.0 });
                 }
 
                 if visible_count < filtered_indices.len() {
@@ -510,12 +540,17 @@ impl ClipboardApp {
         let rounding = crate::theme::card_rounding();
         let shadow = crate::theme::card_shadow(state.is_dark, state.is_selected);
 
+        let card_margin = if state.is_minimal {
+            egui::Margin::symmetric(8, 5)
+        } else {
+            egui::Margin::same(8)
+        };
         let frame_resp = egui::Frame::group(ui.style())
             .corner_radius(rounding)
             .stroke(stroke)
             .fill(fill)
             .shadow(shadow)
-            .inner_margin(8)
+            .inner_margin(card_margin)
             .show(ui, |ui| {
                 let header_action =
                     Self::render_item_header_with_stack(ui, item, paste_next_badge, scripts, state);
@@ -523,7 +558,7 @@ impl ClipboardApp {
                     action = header_action;
                 }
 
-                ui.add_space(2.0);
+                ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
 
                 let content_action = match item.kind {
                     ItemKind::Text => Self::render_text_content(ui, &item.content, state.is_dark),
@@ -808,6 +843,7 @@ impl ClipboardApp {
                 paste_next_enabled: false,
                 is_next_marker: false,
                 is_newest_item: false,
+                is_minimal: false,
                 stack_mode: super::StackMode::Lifo,
                 now,
             },
@@ -891,11 +927,20 @@ impl ClipboardApp {
                         .on_hover_text("Pinned (protected from pruning & Clear All)");
                     }
 
+                    if state.is_minimal && !state.is_selected && item.kind == ItemKind::Secret {
+                        ui.label(
+                            egui::RichText::new(icons::LOCK)
+                                .size(11.5)
+                                .color(crate::theme::warning_color(state.is_dark)),
+                        )
+                        .on_hover_text("Masked secret");
+                    }
+
                     if let Some(label) = item.label.as_deref() {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(label)
-                                    .size(13.5)
+                                    .size(if state.is_minimal { 12.0 } else { 13.5 })
                                     .strong()
                                     .color(crate::theme::text_primary(state.is_dark)),
                             )
@@ -904,7 +949,9 @@ impl ClipboardApp {
                         ui.add_space(4.0);
                     }
 
-                    Self::render_item_badge(ui, item, state.is_dark, state.now);
+                    if !state.is_minimal || state.is_selected {
+                        Self::render_item_badge(ui, item, state.is_dark, state.now);
+                    }
                 });
             });
         });
@@ -969,6 +1016,10 @@ impl ClipboardApp {
         let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
         if !matches!(eye_action, ItemAction::None) {
             action = eye_action;
+        }
+
+        if state.is_minimal {
+            return action;
         }
 
         let marker_action = Self::render_paste_next_hover_button(ui, item, state);

@@ -437,6 +437,27 @@ impl ParsedHotkey {
     }
 }
 
+/// Interface presentation mode for the main history window.
+///
+/// Compact density is folded into `Minimal` so users choose a single mode rather than
+/// managing a separate density axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum UiMode {
+    #[default]
+    Full,
+    Minimal,
+}
+
+impl UiMode {
+    #[must_use]
+    pub(crate) const fn display_name(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Minimal => "Minimal",
+        }
+    }
+}
+
 /// Persistent user configuration for the clipboard manager.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,6 +468,8 @@ pub(crate) struct AppSettings {
     pub(crate) paste_next_hotkey: String, // e.g. "Cmd+Option+V" / "Ctrl+Alt+V"; empty means disabled
     #[serde(default)]
     pub(crate) theme: AppThemeMode,
+    #[serde(default)]
+    pub(crate) ui_mode: UiMode,
     pub(crate) hide_on_copy: bool,
     /// Maximum unpinned vault storage budget in MiB (`0` = Unlimited).
     #[serde(default = "default_max_db_size_mb")]
@@ -531,6 +554,7 @@ impl Default for AppSettings {
             toggle_hotkey: default_toggle_hotkey(),
             paste_next_hotkey: default_paste_next_hotkey(),
             theme: AppThemeMode::System,
+            ui_mode: UiMode::Full,
             hide_on_copy: true,
             max_db_size_mb: default_max_db_size_mb(),
             hide_on_blur: default_hide_on_blur(),
@@ -720,6 +744,7 @@ mod tests {
         modified.auto_paste = false;
         modified.auto_clear_secret_secs = 45;
         modified.max_db_size_mb = 250;
+        modified.ui_mode = UiMode::Minimal;
         modified.generator_skip_history = false;
         modified.generator_reveal_value = false;
         modified.password_config.length = 32;
@@ -738,6 +763,7 @@ mod tests {
         assert!(!reloaded.auto_paste);
         assert_eq!(reloaded.auto_clear_secret_secs, 45);
         assert_eq!(reloaded.max_db_size_mb, 250);
+        assert_eq!(reloaded.ui_mode, UiMode::Minimal);
         assert!(!reloaded.generator_skip_history);
         assert!(!reloaded.generator_reveal_value);
         assert_eq!(reloaded.password_config.length, 32);
@@ -749,11 +775,12 @@ mod tests {
         assert_eq!(reloaded.password_config.word_count, 6);
         assert!(reloaded.password_config.capitalize);
 
-        // Legacy configs containing removed fields still deserialize with default toggle_hotkey and max_db_size_mb.
+        // Legacy configs containing removed fields still deserialize with default toggle_hotkey, max_db_size_mb, and ui_mode.
         let legacy: AppSettings =
             serde_json::from_str(r#"{"hotkey":"Universal","hide_on_copy":true,"max_history":50,"preserve_secrets_on_prune":true}"#)
                 .expect("Legacy settings with removed fields should deserialize");
         assert_eq!(legacy.max_db_size_mb, 100);
+        assert_eq!(legacy.ui_mode, UiMode::Full);
         assert_eq!(legacy.toggle_hotkey, default_toggle_hotkey());
     }
 

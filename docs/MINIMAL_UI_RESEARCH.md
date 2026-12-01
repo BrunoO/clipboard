@@ -1,7 +1,7 @@
 # Minimalist UI Research — CipherClipboard
 
 **Date:** 2026-11-30
-**Status:** Research / proposal (no code changes yet)
+**Status:** Implemented (Option A — `UiMode::Full` / `UiMode::Minimal`)
 **Scope:** How to offer a "Ditto-like" minimal view (search bar + stack of copied entries) without
 losing the app's richer functionality.
 
