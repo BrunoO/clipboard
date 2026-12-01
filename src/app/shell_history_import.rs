@@ -606,19 +606,22 @@ fn render_preview_command_row(
     index: usize,
 ) {
     let item = &state.commands[index];
-    let first_line = item.command.lines().next().unwrap_or_default();
-    let preview_end = first_line
-        .char_indices()
-        .nth(120)
-        .map_or(first_line.len(), |(offset, _)| offset);
-    let preview = &first_line[..preview_end];
-    let needs_expansion = item.command.contains('\n') || preview_end < first_line.len();
-    ui.horizontal(|ui| {
+    let mut command_lines = item.command.lines();
+    let first_line = command_lines.next().unwrap_or_default();
+    let second_line = command_lines.next();
+    let third_line = command_lines.next();
+    let has_more_lines = command_lines.next().is_some();
+    let (first_preview, first_truncated) = preview_line(first_line);
+    let (second_preview, second_truncated) = second_line.map_or(("", false), preview_line);
+    let (third_preview, third_truncated) = third_line.map_or(("", false), preview_line);
+    let needs_expansion = has_more_lines || first_truncated || second_truncated || third_truncated;
+
+    ui.vertical(|ui| {
         let mut selected = state.selected_commands.contains(&index);
         if ui
             .add(egui::Checkbox::new(
                 &mut selected,
-                egui::RichText::new(preview).monospace().size(11.0),
+                egui::RichText::new(first_preview).monospace().size(11.0),
             ))
             .changed()
         {
@@ -630,41 +633,64 @@ fn render_preview_command_row(
             state.confirm_sensitive = false;
         }
 
-        if needs_expansion {
-            ui.small("…");
-        }
-        if item.occurrences > 1 {
-            ui.small(format!("{} history entries", item.occurrences));
-        }
-        if let Some(timestamp) = item.timestamp {
-            if let Some(formatted) = format_history_timestamp(timestamp) {
-                ui.small(format!("Last seen {formatted}"));
-            }
-        }
-        if item.potentially_sensitive {
-            ui.colored_label(
-                crate::theme::warning_color(is_dark),
-                format!("{} Review sensitive", icons::WARNING),
-            );
-        }
-    });
-
-    if needs_expansion {
-        ui.push_id(("shell_history_command_details", index), |ui| {
-            egui::CollapsingHeader::new("Show full command")
-                .id_salt(index)
-                .show(ui, |ui| {
+        for line in [second_preview, third_preview] {
+            if !line.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(26.0);
                     ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(item.command.as_str())
-                                .monospace()
-                                .size(11.0),
-                        )
-                        .wrap(),
+                        egui::Label::new(egui::RichText::new(line).monospace().size(11.0))
+                            .truncate(),
                     );
                 });
-        });
-    }
+            }
+        }
+
+        if item.occurrences > 1 || item.timestamp.is_some() || item.potentially_sensitive {
+            ui.horizontal(|ui| {
+                ui.add_space(26.0);
+                if item.occurrences > 1 {
+                    ui.small(format!("{} history entries", item.occurrences));
+                }
+                if let Some(timestamp) = item.timestamp {
+                    if let Some(formatted) = format_history_timestamp(timestamp) {
+                        ui.small(format!("Last seen {formatted}"));
+                    }
+                }
+                if item.potentially_sensitive {
+                    ui.colored_label(
+                        crate::theme::warning_color(is_dark),
+                        format!("{} Review sensitive", icons::WARNING),
+                    );
+                }
+            });
+        }
+
+        if needs_expansion {
+            ui.push_id(("shell_history_command_details", index), |ui| {
+                egui::CollapsingHeader::new("Show full command")
+                    .id_salt(index)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(item.command.as_str())
+                                    .monospace()
+                                    .size(11.0),
+                            )
+                            .wrap(),
+                        );
+                    });
+            });
+        }
+    });
+    ui.add_space(4.0);
+}
+
+fn preview_line(line: &str) -> (&str, bool) {
+    let end = line
+        .char_indices()
+        .nth(180)
+        .map_or(line.len(), |(offset, _)| offset);
+    (&line[..end], end < line.len())
 }
 
 fn format_history_timestamp(timestamp: i64) -> Option<String> {
