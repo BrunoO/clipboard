@@ -448,7 +448,9 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) theme: AppThemeMode,
     pub(crate) hide_on_copy: bool,
-    pub(crate) max_history: usize,
+    /// Maximum unpinned vault storage budget in MiB (`0` = Unlimited).
+    #[serde(default = "default_max_db_size_mb")]
+    pub(crate) max_db_size_mb: u64,
     #[serde(default = "default_hide_on_blur")]
     pub(crate) hide_on_blur: bool,
     #[serde(default = "default_minimize_to_taskbar")]
@@ -473,6 +475,10 @@ pub(crate) struct AppSettings {
     pub(crate) generator_reveal_value: bool,
     #[serde(default = "default_keyring_explanation_shown")]
     pub(crate) keyring_explanation_shown: bool,
+}
+
+const fn default_max_db_size_mb() -> u64 {
+    100
 }
 
 const fn default_hide_on_blur() -> bool {
@@ -526,7 +532,7 @@ impl Default for AppSettings {
             paste_next_hotkey: default_paste_next_hotkey(),
             theme: AppThemeMode::System,
             hide_on_copy: true,
-            max_history: 100,
+            max_db_size_mb: default_max_db_size_mb(),
             hide_on_blur: default_hide_on_blur(),
             minimize_to_taskbar: default_minimize_to_taskbar(),
             restore_focus: true,
@@ -545,6 +551,12 @@ impl Default for AppSettings {
 
 impl AppSettings {
     const SETTINGS_KEY: &str = "app_config";
+
+    /// Converts `max_db_size_mb` into bytes (`0` means unlimited).
+    #[must_use]
+    pub(crate) const fn max_db_bytes(&self) -> u64 {
+        self.max_db_size_mb.saturating_mul(1024 * 1024)
+    }
 
     /// Loads settings from the database, falling back to default if unset or corrupted.
     #[must_use]
@@ -707,7 +719,7 @@ mod tests {
         modified.restore_focus = false;
         modified.auto_paste = false;
         modified.auto_clear_secret_secs = 45;
-        modified.max_history = 250;
+        modified.max_db_size_mb = 250;
         modified.generator_skip_history = false;
         modified.generator_reveal_value = false;
         modified.password_config.length = 32;
@@ -725,7 +737,7 @@ mod tests {
         assert!(!reloaded.restore_focus);
         assert!(!reloaded.auto_paste);
         assert_eq!(reloaded.auto_clear_secret_secs, 45);
-        assert_eq!(reloaded.max_history, 250);
+        assert_eq!(reloaded.max_db_size_mb, 250);
         assert!(!reloaded.generator_skip_history);
         assert!(!reloaded.generator_reveal_value);
         assert_eq!(reloaded.password_config.length, 32);
@@ -737,11 +749,11 @@ mod tests {
         assert_eq!(reloaded.password_config.word_count, 6);
         assert!(reloaded.password_config.capitalize);
 
-        // Legacy configs containing removed fields still deserialize with default toggle_hotkey.
+        // Legacy configs containing removed fields still deserialize with default toggle_hotkey and max_db_size_mb.
         let legacy: AppSettings =
             serde_json::from_str(r#"{"hotkey":"Universal","hide_on_copy":true,"max_history":50,"preserve_secrets_on_prune":true}"#)
                 .expect("Legacy settings with removed fields should deserialize");
-        assert_eq!(legacy.max_history, 50);
+        assert_eq!(legacy.max_db_size_mb, 100);
         assert_eq!(legacy.toggle_hotkey, default_toggle_hotkey());
     }
 

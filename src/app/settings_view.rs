@@ -1185,9 +1185,6 @@ impl ClipboardApp {
             if self.settings.auto_paste {
                 Self::render_auto_paste_accessibility_notice(ui, is_dark);
             }
-
-            ui.separator();
-            self.render_max_history_selector(ui, is_dark);
         });
     }
 
@@ -1221,41 +1218,51 @@ impl ClipboardApp {
         });
     }
 
-    fn render_max_history_selector(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let mut max_hist = self.settings.max_history;
-        let mut new_limit = None;
+    fn render_vault_storage_limit_selector(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let mut max_mb = self.settings.max_db_size_mb;
+        let mut new_limit_mb = None;
         Self::settings_row(
             ui,
             is_dark,
-            "History size limit",
-            Some("Maximum unpinned items kept before automatic pruning (pinned items are never pruned)"),
+            "Vault storage limit",
+            Some("Maximum unpinned history size before oldest items are pruned (pinned items are never pruned)"),
             124.0,
             |ui| {
-                egui::ComboBox::from_id_salt("max_history_combo")
-                    .selected_text(format_max_history_limit(max_hist))
+                egui::ComboBox::from_id_salt("max_db_size_combo")
+                    .selected_text(format_max_db_size_mb(max_mb))
                     .width(112.0)
                     .show_ui(ui, |ui| {
-                        for limit in [50, 100, 200, 500, 1000, 2500, 5000, 10000, 0] {
+                        for limit_mb in [25_u64, 50, 100, 250, 500, 1024, 0] {
                             if ui
                                 .selectable_value(
-                                    &mut max_hist,
-                                    limit,
-                                    format_max_history_limit(limit),
+                                    &mut max_mb,
+                                    limit_mb,
+                                    format_max_db_size_mb(limit_mb),
                                 )
                                 .clicked()
                             {
-                                new_limit = Some(limit);
+                                new_limit_mb = Some(limit_mb);
                             }
                         }
                     });
             },
         );
-        if let Some(limit) = new_limit {
-            self.settings.max_history = limit;
-            self.db.set_max_history(limit);
+        if let Some(limit_mb) = new_limit_mb {
+            self.settings.max_db_size_mb = limit_mb;
+            let max_bytes = self.settings.max_db_bytes();
+            self.db.set_max_db_bytes(max_bytes);
             self.persist_settings();
-            if let Err(err) = self.db.prune_history(limit) {
-                self.report_db_write_failure("prune history", &err);
+            match self.db.prune_by_size(max_bytes) {
+                Ok(deleted) if deleted > 0 => {
+                    let _ = self.db.vacuum();
+                    self.show_toast(&format!(
+                        "{} Pruned {deleted} older item(s) to fit {}",
+                        icons::CHECK,
+                        format_max_db_size_mb(limit_mb)
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) => self.report_db_write_failure("prune history", &err),
             }
             self.refresh_items();
         }
@@ -1339,6 +1346,8 @@ impl ClipboardApp {
                 "Vault Storage & Backup",
                 Some(&vault_subtitle),
             );
+            self.render_vault_storage_limit_selector(ui, is_dark);
+            ui.separator();
             self.render_backup_restore_group(ui, is_dark);
         });
     }
@@ -1802,10 +1811,12 @@ fn format_secret_clear_secs(secs: u64) -> String {
     }
 }
 
-fn format_max_history_limit(limit: usize) -> String {
-    if limit == 0 {
+fn format_max_db_size_mb(limit_mb: u64) -> String {
+    if limit_mb == 0 {
         "Unlimited".to_string()
+    } else if limit_mb >= 1024 && limit_mb.is_multiple_of(1024) {
+        format!("{} GB", limit_mb / 1024)
     } else {
-        format!("{limit} items")
+        format!("{limit_mb} MB")
     }
 }

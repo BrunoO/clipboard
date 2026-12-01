@@ -278,6 +278,8 @@ impl AppServices {
 
 /// Ephemeral dialog and modal interaction state.
 pub(super) const HISTORY_VISIBLE_BATCH_STEP: usize = 150;
+/// Internal upper bound on rows loaded into RAM for UI search/browse (pruning is governed by `max_db_size_mb`).
+const MAX_LOADED_HISTORY_ROWS: usize = 25_000;
 
 /// Computes the total on-disk footprint of the `SQLCipher` database and its WAL/SHM sidecars.
 pub(super) fn db_disk_size_bytes(data_dir: &std::path::Path) -> u64 {
@@ -581,7 +583,7 @@ impl ClipboardApp {
         } else {
             None
         };
-        let initial_items = match db.get_recent(settings.max_history, None) {
+        let initial_items = match db.get_recent(MAX_LOADED_HISTORY_ROWS, None) {
             Ok(items) => items,
             Err(e) => {
                 eprintln!("⚠️ Failed to load clipboard history: {e}");
@@ -657,7 +659,7 @@ impl ClipboardApp {
         } else {
             Some(self.search_query.as_str())
         };
-        match self.db.get_recent(self.settings.max_history, filter) {
+        match self.db.get_recent(MAX_LOADED_HISTORY_ROWS, filter) {
             Ok(items) => {
                 self.items = items;
                 self.filter_counts = FilterCounts::from_items(&self.items);
@@ -1746,7 +1748,7 @@ impl ClipboardApp {
 
     pub(super) fn full_history_ids(&self) -> Vec<i64> {
         self.db
-            .get_recent(self.settings.max_history, None)
+            .get_recent(MAX_LOADED_HISTORY_ROWS, None)
             .map(|items| items.into_iter().map(|i| i.id).collect())
             .unwrap_or_default()
     }
@@ -1783,7 +1785,7 @@ impl ClipboardApp {
         let Some(parsed_hk) = self.settings.paste_next_hotkey_parsed() else {
             return;
         };
-        let Ok(full_items) = self.db.get_recent(self.settings.max_history, None) else {
+        let Ok(full_items) = self.db.get_recent(MAX_LOADED_HISTORY_ROWS, None) else {
             return;
         };
         let full_ids: Vec<i64> = full_items.iter().map(|i| i.id).collect();

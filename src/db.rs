@@ -2,7 +2,7 @@ use jiff::ZonedDateTime;
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::fmt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Represents the type of clipboard content.
@@ -215,7 +215,7 @@ impl SkipCaptureTarget {
 
 struct DatabaseInner {
     conn: Mutex<Connection>,
-    max_history: AtomicUsize,
+    max_db_bytes: AtomicU64,
     ignore_concealed: AtomicBool,
     auto_detect_secrets: AtomicBool,
     skip_capture: Mutex<Option<SkipCaptureTarget>>,
@@ -379,7 +379,7 @@ impl Database {
 
         Ok(Self(Arc::new(DatabaseInner {
             conn: Mutex::new(conn),
-            max_history: AtomicUsize::new(100),
+            max_db_bytes: AtomicU64::new(100 * 1024 * 1024),
             ignore_concealed: AtomicBool::new(true),
             auto_detect_secrets: AtomicBool::new(true),
             skip_capture: Mutex::new(None),
@@ -402,16 +402,16 @@ impl Database {
         })
     }
 
-    /// Sets the maximum history limit dynamically.
-    pub(crate) fn set_max_history(&self, max: usize) {
-        self.0.max_history.store(max, Ordering::Relaxed);
+    /// Sets the maximum unpinned storage budget in bytes (`0` = Unlimited).
+    pub(crate) fn set_max_db_bytes(&self, max_bytes: u64) {
+        self.0.max_db_bytes.store(max_bytes, Ordering::Relaxed);
     }
 
-    /// Retrieves the current maximum history limit.
+    /// Retrieves the current maximum unpinned storage budget in bytes.
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn max_history(&self) -> usize {
-        self.0.max_history.load(Ordering::Relaxed)
+    pub(crate) fn max_db_bytes(&self) -> u64 {
+        self.0.max_db_bytes.load(Ordering::Relaxed)
     }
 
     /// Sets whether to ignore concealed clipboard data from password managers.
@@ -439,7 +439,7 @@ impl Database {
 
     /// Synchronizes runtime atomic settings flags from persistent application settings.
     pub(crate) fn apply_settings(&self, settings: &crate::settings::AppSettings) {
-        self.set_max_history(settings.max_history);
+        self.set_max_db_bytes(settings.max_db_bytes());
         self.set_ignore_concealed(settings.ignore_concealed);
         self.set_auto_detect_secrets(settings.auto_detect_secrets);
     }
@@ -467,28 +467,21 @@ impl Database {
         false
     }
 
-    /// Prunes older clipboard items exceeding the maximum history threshold.
-    /// Vault items are always exempt from pruning.
+    /// Prunes oldest unpinned clipboard items until total unpinned logical payload size
+    /// (`content` UTF-8 bytes + `image_data` bytes) is within `max_bytes`.
+    /// Pinned items are always exempt, and the newest unpinned item is always preserved.
     /// Returns the number of purged rows.
     ///
     /// # Errors
-    /// Returns the underlying SQLite error if the prune `DELETE` fails.
-    pub(crate) fn prune_history(&self, max_history: usize) -> Result<usize, rusqlite::Error> {
-        if max_history == 0 {
+    /// Returns the underlying SQLite error if the prune query or `DELETE` fails.
+    pub(crate) fn prune_by_size(&self, max_bytes: u64) -> Result<usize, rusqlite::Error> {
+        if max_bytes == 0 {
             return Ok(0);
         }
-        let conn = self.lock_conn();
-        let limit_i64 = i64::try_from(max_history).unwrap_or(i64::MAX);
-        let deleted = conn.execute(
-            "DELETE FROM clipboard_history
-             WHERE is_pinned = 0
-               AND id NOT IN (
-                   SELECT id FROM clipboard_history
-                   WHERE is_pinned = 0
-                   ORDER BY id DESC LIMIT ?1
-               )",
-            params![limit_i64],
-        )?;
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+        let deleted = Self::prune_in_tx(&tx, max_bytes)?;
+        tx.commit()?;
         Ok(deleted)
     }
 
@@ -496,7 +489,6 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if `VACUUM` fails.
-    #[cfg(test)]
     pub(crate) fn vacuum(&self) -> Result<(), rusqlite::Error> {
         let conn = self.lock_conn();
         conn.execute_batch("VACUUM;")?;
@@ -520,35 +512,73 @@ impl Database {
         }
     }
 
-    /// Prunes entries exceeding `max_limit` within an active SQLite transaction.
-    /// Pinned items are always exempt from pruning.
+    /// Prunes oldest unpinned entries exceeding `max_bytes` within an active SQLite transaction.
+    /// Pinned items are always exempt, and the newest unpinned entry is always preserved.
     fn prune_in_tx(
         tx: &rusqlite::Transaction<'_>,
-        max_limit: usize,
-    ) -> Result<(), rusqlite::Error> {
-        if max_limit > 0 {
-            let limit_i64 = i64::try_from(max_limit).unwrap_or(i64::MAX);
-            tx.execute(
-                "DELETE FROM clipboard_history
-                 WHERE is_pinned = 0
-                   AND id NOT IN (
-                       SELECT id FROM clipboard_history
-                       WHERE is_pinned = 0
-                       ORDER BY id DESC LIMIT ?1
-                   )",
-                params![limit_i64],
-            )?;
+        max_bytes: u64,
+    ) -> Result<usize, rusqlite::Error> {
+        if max_bytes == 0 {
+            return Ok(0);
         }
-        Ok(())
+
+        let total_bytes: u64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB)) + COALESCE(LENGTH(image_data), 0)), 0)
+                 FROM clipboard_history
+                 WHERE is_pinned = 0",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?
+            .max(0)
+            .cast_unsigned();
+
+        if total_bytes <= max_bytes {
+            return Ok(0);
+        }
+
+        let mut stmt = tx.prepare(
+            "SELECT id, LENGTH(CAST(content AS BLOB)) + COALESCE(LENGTH(image_data), 0)
+             FROM clipboard_history
+             WHERE is_pinned = 0
+             ORDER BY id DESC",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut kept_bytes: u64 = 0;
+        let mut min_kept_id: Option<i64> = None;
+
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let row_bytes = row.get::<_, i64>(1)?.max(0).cast_unsigned();
+            if min_kept_id.is_none() || kept_bytes.saturating_add(row_bytes) <= max_bytes {
+                kept_bytes = kept_bytes.saturating_add(row_bytes);
+                min_kept_id = Some(id);
+            } else {
+                break;
+            }
+        }
+        drop(rows);
+        drop(stmt);
+
+        if let Some(cutoff_id) = min_kept_id {
+            let deleted = tx.execute(
+                "DELETE FROM clipboard_history
+                 WHERE is_pinned = 0 AND id < ?1",
+                params![cutoff_id],
+            )?;
+            Ok(deleted)
+        } else {
+            Ok(0)
+        }
     }
 
-    /// Captures the creation timestamp and prune limit shared by every insert path.
-    fn insert_context(&self) -> (String, usize) {
+    /// Captures the creation timestamp and byte-budget prune limit shared by every insert path.
+    fn insert_context(&self) -> (String, u64) {
         (
             ZonedDateTime::now()
                 .strftime("%Y-%m-%d %H:%M:%S")
                 .to_string(),
-            self.0.max_history.load(Ordering::Relaxed),
+            self.0.max_db_bytes.load(Ordering::Relaxed),
         )
     }
 
@@ -1444,9 +1474,9 @@ mod tests {
         let db_path = dir.path().join("prune.db");
         let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
 
-        // Enforce max history of 3 items
-        db.set_max_history(3);
-        assert_eq!(db.max_history(), 3);
+        // Each "Item N" is 6 bytes; 18 bytes fits exactly 3 items
+        db.set_max_db_bytes(18);
+        assert_eq!(db.max_db_bytes(), 18);
 
         db.insert("Item 1").unwrap();
         db.insert("Item 2").unwrap();
@@ -1455,18 +1485,25 @@ mod tests {
         db.insert("Item 5").unwrap();
 
         let items = db.get_recent(10, None).unwrap();
-        assert_eq!(items.len(), 3, "Database must prune beyond max_history");
+        assert_eq!(items.len(), 3, "Database must prune beyond max_db_bytes");
         assert_eq!(items[0].content, "Item 5");
         assert_eq!(items[1].content, "Item 4");
         assert_eq!(items[2].content, "Item 3");
 
-        // Explicit manual prune to 2 items
-        let purged = db.prune_history(2).unwrap();
+        // Explicit manual prune to 12 bytes (2 items)
+        let purged = db.prune_by_size(12).unwrap();
         assert_eq!(purged, 1);
         let items_pruned = db.get_recent(10, None).unwrap();
         assert_eq!(items_pruned.len(), 2);
         assert_eq!(items_pruned[0].content, "Item 5");
         assert_eq!(items_pruned[1].content, "Item 4");
+
+        // Even if a single newest entry exceeds the budget, it is always preserved
+        let purged_tiny = db.prune_by_size(1).unwrap();
+        assert_eq!(purged_tiny, 1);
+        let items_newest = db.get_recent(10, None).unwrap();
+        assert_eq!(items_newest.len(), 1);
+        assert_eq!(items_newest[0].content, "Item 5");
 
         // Vacuum database test
         db.vacuum().unwrap();
@@ -1478,8 +1515,8 @@ mod tests {
         let db_path = dir.path().join("pinned_secrets_prune.db");
         let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
 
-        // Enforce max history of 2 items
-        db.set_max_history(2);
+        // Each "Regular N" is 9 bytes; 18 bytes fits 2 regular items (and evicts older unpinned secret)
+        db.set_max_db_bytes(18);
 
         // Insert a pinned secret and an unpinned secret
         let pinned_secret_id = db.insert_secret("PinnedSecret123").unwrap().unwrap();
@@ -1490,7 +1527,7 @@ mod tests {
         db.insert("Regular 1").unwrap();
         db.insert("Regular 2").unwrap();
 
-        let items = db.get_recent(2, None).unwrap();
+        let items = db.get_recent(10, None).unwrap();
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].content, "Regular 2");
         assert_eq!(items[1].content, "Regular 1");
@@ -1499,17 +1536,17 @@ mod tests {
         assert!(items[2].is_pinned);
         assert!(!items.iter().any(|i| i.id == unpinned_secret_id));
 
-        // Explicit manual prune to 1: Regular 1 pruned, pinned secret kept
-        let purged = db.prune_history(1).unwrap();
+        // Explicit manual prune to 9 bytes: Regular 1 pruned, pinned secret kept
+        let purged = db.prune_by_size(9).unwrap();
         assert_eq!(purged, 1);
-        let items_after = db.get_recent(1, None).unwrap();
+        let items_after = db.get_recent(10, None).unwrap();
         assert_eq!(items_after.len(), 2);
         assert_eq!(items_after[0].content, "Regular 2");
         assert_eq!(items_after[1].id, pinned_secret_id);
 
-        // Unpinning allows prune_history to delete the secret
+        // Unpinning allows prune_by_size to delete the secret
         assert!(!db.toggle_item_pin(pinned_secret_id).unwrap());
-        db.prune_history(1).unwrap();
+        db.prune_by_size(9).unwrap();
         let items_unpinned = db.get_recent(10, None).unwrap();
         assert_eq!(items_unpinned.len(), 1);
         assert_eq!(items_unpinned[0].content, "Regular 2");
@@ -1827,7 +1864,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("prune_failure_rollback.db");
         let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
-        db.set_max_history(2);
+        // Each "initial entry N" is 15 bytes; 30 bytes fits exactly 2 baseline entries
+        db.set_max_db_bytes(30);
 
         // Populate two baseline entries
         let id1 = db
@@ -1839,7 +1877,7 @@ mod tests {
             .unwrap()
             .expect("insert initial 2");
 
-        // Install a trigger that aborts any DELETE when clipboard_history exceeds max_limit (2),
+        // Install a trigger that aborts any DELETE when clipboard_history exceeds 2 rows,
         // cleanly isolating the prune DELETE from deduplication DELETEs.
         db.lock_conn()
             .execute_batch(
@@ -1868,7 +1906,7 @@ mod tests {
         assert_eq!(items[1].id, id1);
 
         // 2. insert_secret() path: prune fails, returning Err and rolling back secret insert.
-        db.set_max_history(1);
+        db.set_max_db_bytes(25);
         let secret_res = db.insert_secret("secret 3 - should fail");
         assert!(
             secret_res.is_err(),
@@ -1983,7 +2021,7 @@ mod tests {
         let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
 
         let settings = crate::settings::AppSettings {
-            max_history: 42,
+            max_db_size_mb: 250,
             ignore_concealed: false,
             auto_detect_secrets: false,
             ..Default::default()
@@ -1991,7 +2029,7 @@ mod tests {
 
         db.apply_settings(&settings);
 
-        assert_eq!(db.max_history(), 42);
+        assert_eq!(db.max_db_bytes(), 250 * 1024 * 1024);
         assert!(!db.ignore_concealed());
         assert!(!db.auto_detect_secrets());
     }
@@ -2130,7 +2168,7 @@ mod tests {
         let db_path = dir.path().join("pinned_prune_clear.db");
         let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
 
-        db.set_max_history(2);
+        db.set_max_db_bytes(12);
         let pinned_id = db.insert("Pinned item").unwrap().unwrap();
         assert!(db.toggle_item_pin(pinned_id).unwrap());
 

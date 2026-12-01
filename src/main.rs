@@ -87,7 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // 5. Load persistent application settings
     let settings = AppSettings::load(&db);
     db.apply_settings(&settings);
-    if let Err(e) = db.prune_history(settings.max_history) {
+    if let Err(e) = db.prune_by_size(settings.max_db_bytes()) {
         logging::log_message("WARN", &format!("Startup history prune failed: {e}"));
     }
     #[cfg(debug_assertions)]
