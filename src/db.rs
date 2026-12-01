@@ -1,5 +1,5 @@
 use jiff::ZonedDateTime;
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, OptionalExtension, Result};
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -140,6 +140,50 @@ impl std::error::Error for ClearError {
                 .or(wal_checkpoint.as_ref())
                 .map(|error| error.as_ref() as _),
         }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PinnedImportSummary {
+    pub(crate) added: usize,
+    pub(crate) promoted: usize,
+    pub(crate) already_pinned: usize,
+    pub(crate) duplicate_inputs: usize,
+}
+
+#[derive(Debug)]
+pub(crate) enum PinnedImportError {
+    TooManyCommands,
+    CommandTooLarge,
+    Database(rusqlite::Error),
+}
+
+impl std::fmt::Display for PinnedImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooManyCommands => write!(
+                f,
+                "The import exceeds the {}-command batch limit.",
+                crate::shell_history::MAX_IMPORT_COMMANDS
+            ),
+            Self::CommandTooLarge => write!(f, "An imported command exceeds the size limit."),
+            Self::Database(error) => write!(f, "Could not import pinned commands: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for PinnedImportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Database(error) => Some(error),
+            Self::TooManyCommands | Self::CommandTooLarge => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for PinnedImportError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error)
     }
 }
 
@@ -631,6 +675,85 @@ impl Database {
         tx.commit()?;
 
         Ok(Some(new_id))
+    }
+
+    /// Imports a bounded batch of command text as pinned history items atomically.
+    ///
+    /// Exact existing items are promoted in place so their labels, notes, and kind survive.
+    /// Repeated commands in the import selection are collapsed before writing.
+    ///
+    /// # Errors
+    /// Returns an error if a batch/command limit is exceeded or a database statement fails.
+    pub(crate) fn import_pinned_commands(
+        &self,
+        commands: &[&str],
+    ) -> std::result::Result<PinnedImportSummary, PinnedImportError> {
+        if commands.len() > crate::shell_history::MAX_IMPORT_COMMANDS {
+            return Err(PinnedImportError::TooManyCommands);
+        }
+
+        let mut unique_commands = Vec::with_capacity(commands.len());
+        let mut seen = std::collections::HashSet::with_capacity(commands.len());
+        let mut summary = PinnedImportSummary::default();
+        for command in commands {
+            if command.len() > crate::shell_history::MAX_COMMAND_BYTES {
+                return Err(PinnedImportError::CommandTooLarge);
+            }
+            if command.trim().is_empty() {
+                continue;
+            }
+            if seen.insert(*command) {
+                unique_commands.push((*command, self.classify_text_kind(command)));
+            } else {
+                summary.duplicate_inputs += 1;
+            }
+        }
+
+        let (now, max_limit) = self.insert_context();
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+
+        for (command, kind) in unique_commands {
+            let existing = tx
+                .query_row(
+                    "SELECT id, is_pinned
+                     FROM clipboard_history
+                     WHERE content = ?1
+                       AND kind IN ('text', 'url', 'code', 'color', 'secret')
+                     ORDER BY id DESC
+                     LIMIT 1",
+                    params![command],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? != 0)),
+                )
+                .optional()?;
+
+            if let Some((id, is_pinned)) = existing {
+                if is_pinned {
+                    summary.already_pinned += 1;
+                    continue;
+                }
+
+                tx.execute(
+                    "UPDATE clipboard_history
+                     SET is_pinned = 1, created_at = ?1
+                     WHERE id = ?2",
+                    params![now, id],
+                )?;
+                summary.promoted += 1;
+            } else {
+                tx.execute(
+                    "INSERT INTO clipboard_history
+                        (kind, content, created_at, is_pinned)
+                     VALUES (?1, ?2, ?3, 1)",
+                    params![kind, command, now],
+                )?;
+                summary.added += 1;
+            }
+        }
+
+        Self::prune_in_tx(&tx, max_limit)?;
+        tx.commit()?;
+        Ok(summary)
     }
 
     /// Inserts a secret/sensitive text entry (e.g., generated password), deduplicating against
@@ -2020,6 +2143,113 @@ mod tests {
         assert_eq!(after_clear.len(), 1);
         assert_eq!(after_clear[0].id, pinned_id);
         assert!(after_clear[0].is_pinned);
+    }
+
+    #[test]
+    fn test_import_pinned_commands_adds_promotes_and_preserves_annotations() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("import_pinned_commands.db");
+        let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+        let existing_id = db.insert("cargo test").unwrap().unwrap();
+        db.set_item_annotation(existing_id, Some("Run tests"), Some("Before a release"))
+            .unwrap();
+
+        let commands = ["cargo test", "cargo build", "cargo test"];
+        let summary = db.import_pinned_commands(&commands).unwrap();
+        assert_eq!(
+            summary,
+            PinnedImportSummary {
+                added: 1,
+                promoted: 1,
+                already_pinned: 0,
+                duplicate_inputs: 1,
+            }
+        );
+
+        let items = db.get_recent(10, None).unwrap();
+        let imported = items
+            .iter()
+            .find(|item| item.content == "cargo test")
+            .unwrap();
+        assert_eq!(imported.id, existing_id);
+        assert!(imported.is_pinned);
+        assert_eq!(imported.label.as_deref(), Some("Run tests"));
+        assert_eq!(imported.notes.as_deref(), Some("Before a release"));
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.content == "cargo test")
+                .count(),
+            1
+        );
+        assert!(
+            items
+                .iter()
+                .find(|item| item.content == "cargo build")
+                .unwrap()
+                .is_pinned
+        );
+    }
+
+    #[test]
+    fn test_import_pinned_commands_keeps_existing_pins_and_clear_protection() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("import_pinned_preserve.db");
+        let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+        let existing_id = db.insert("git status").unwrap().unwrap();
+        assert!(db.toggle_item_pin(existing_id).unwrap());
+
+        let summary = db.import_pinned_commands(&["git status"]).unwrap();
+        assert_eq!(summary.already_pinned, 1);
+        assert_eq!(summary.added, 0);
+        assert_eq!(summary.promoted, 0);
+
+        db.clear().unwrap();
+        let items = db.get_recent(10, None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, existing_id);
+        assert!(items[0].is_pinned);
+    }
+
+    #[test]
+    fn test_import_pinned_commands_rolls_back_the_whole_batch_on_failure() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("import_pinned_atomic.db");
+        let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+        {
+            let conn = db.lock_conn();
+            conn.execute_batch(
+                "CREATE TRIGGER fail_selected_history_import
+                 BEFORE INSERT ON clipboard_history
+                 WHEN NEW.content = 'reject this command'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'test import failure');
+                 END;",
+            )
+            .unwrap();
+        }
+
+        let result = db.import_pinned_commands(&["keep this command", "reject this command"]);
+        assert!(result.is_err());
+        assert!(db.get_recent(10, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_import_pinned_commands_rejects_oversized_batches_and_commands() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("import_pinned_limits.db");
+        let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+        let too_many = vec!["command"; crate::shell_history::MAX_IMPORT_COMMANDS + 1];
+        assert!(matches!(
+            db.import_pinned_commands(&too_many),
+            Err(PinnedImportError::TooManyCommands)
+        ));
+
+        let too_large = "x".repeat(crate::shell_history::MAX_COMMAND_BYTES + 1);
+        assert!(matches!(
+            db.import_pinned_commands(&[too_large.as_str()]),
+            Err(PinnedImportError::CommandTooLarge)
+        ));
     }
 
     #[test]

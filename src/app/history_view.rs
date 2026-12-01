@@ -53,6 +53,8 @@ impl ClipboardApp {
         let filtered_indices = self.get_filtered_indices();
 
         egui::CentralPanel::default().show(ui, |ui| {
+            self.render_pinned_import_button(ui, filter);
+
             if filtered_indices.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(20.0);
@@ -157,6 +159,24 @@ impl ClipboardApp {
 
             self.render_items_scroll_area(ui, &filtered_indices, &ctx, is_dark);
         });
+    }
+
+    fn render_pinned_import_button(&mut self, ui: &mut egui::Ui, filter: ContentFilter) {
+        if filter != ContentFilter::Pinned || !crate::platform::shell_history_import_supported() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("{} Import Shell History…", icons::CODE))
+                .on_hover_text(
+                    "Review commands from a Bash or Zsh history file and pin selected entries.",
+                )
+                .clicked()
+            {
+                self.open_shell_history_import();
+            }
+        });
+        ui.add_space(6.0);
     }
 
     fn render_tip_chip(ui: &mut egui::Ui, key: &str, label: &str, is_dark: bool) {

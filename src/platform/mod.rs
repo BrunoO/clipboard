@@ -24,6 +24,27 @@ use macos as backend;
 #[cfg(target_os = "windows")]
 use windows as backend;
 
+/// Whether this build has automatic shell-history source discovery.
+#[must_use]
+pub(crate) const fn shell_history_import_supported() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// Returns existing common shell-history files for the current platform.
+///
+/// The first implementation intentionally discovers sources only on macOS.
+#[must_use]
+pub(crate) fn shell_history_sources() -> Vec<crate::shell_history::HistorySource> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::shell_history_sources()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Vec::new()
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) use linux::QuoteHotkeyFallback;
 

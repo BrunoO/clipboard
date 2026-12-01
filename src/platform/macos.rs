@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Mutex;
 
@@ -43,6 +45,67 @@ fn request_repaint() {
 
 static REOPEN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static APP_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Lists existing common Zsh and Bash history files without reading their contents.
+pub(crate) fn shell_history_sources() -> Vec<crate::shell_history::HistorySource> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(zdotdir) = std::env::var_os("ZDOTDIR").map(PathBuf::from) {
+        let zdotdir = if zdotdir.is_absolute() {
+            zdotdir
+        } else {
+            home.join(zdotdir)
+        };
+        add_shell_history_candidate(
+            &mut candidates,
+            &mut seen,
+            zdotdir.join(".zsh_history"),
+            crate::shell_history::HistoryFormat::Zsh,
+        );
+    }
+
+    for path in [
+        home.join(".zsh_history"),
+        home.join(".zhistory"),
+        home.join(".bash_history"),
+    ] {
+        let format = if path.file_name().is_some_and(|name| name == ".bash_history") {
+            crate::shell_history::HistoryFormat::Bash
+        } else {
+            crate::shell_history::HistoryFormat::Zsh
+        };
+        add_shell_history_candidate(&mut candidates, &mut seen, path, format);
+    }
+
+    candidates
+}
+
+fn add_shell_history_candidate(
+    candidates: &mut Vec<crate::shell_history::HistorySource>,
+    seen: &mut HashSet<PathBuf>,
+    path: PathBuf,
+    format: crate::shell_history::HistoryFormat,
+) {
+    if !seen.insert(path.clone()) {
+        return;
+    }
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return;
+    };
+    if !metadata.is_file() {
+        return;
+    }
+    candidates.push(crate::shell_history::HistorySource {
+        path,
+        format,
+        size_bytes: metadata.len(),
+    });
+}
 
 pub(super) fn take_reopen_requested() -> bool {
     REOPEN_REQUESTED.swap(false, Ordering::AcqRel)

@@ -16,6 +16,7 @@ mod platform;
 mod script;
 mod secret;
 mod settings;
+mod shell_history;
 mod theme;
 mod transform;
 mod tray;

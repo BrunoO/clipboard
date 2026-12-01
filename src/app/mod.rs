@@ -1,6 +1,7 @@
 mod generator_view;
 mod history_view;
 mod settings_view;
+mod shell_history_import;
 
 use history_view::ItemAction;
 
@@ -297,6 +298,7 @@ pub(crate) struct DialogState {
     pub(crate) editing_annotation_id: Option<i64>,
     pub(crate) annotation_label_input: String,
     pub(crate) annotation_notes_input: String,
+    pub(crate) shell_history_import: shell_history_import::ShellHistoryImportState,
 }
 
 /// Stack stepping direction for Paste Next (§7).
@@ -3011,6 +3013,7 @@ impl eframe::App for ClipboardApp {
         self.render_keyring_explanation_modal(&ctx, is_dark);
         self.render_annotation_edit_modal(&ctx, is_dark);
         self.render_new_secret_modal(&ctx, is_dark);
+        self.render_shell_history_import_modal(&ctx, is_dark);
     }
 }
 
