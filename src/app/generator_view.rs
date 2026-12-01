@@ -31,15 +31,26 @@ impl ClipboardApp {
 
     pub(super) fn render_generator_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let ctx = ui.ctx().clone();
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+
+        egui::Panel::top("generator_sticky_header")
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::panel_background(is_dark))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        crate::theme::bottom_panel_stroke(is_dark),
+                    ))
+                    .inner_margin(egui::Margin::symmetric(14, 10)),
+            )
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{} Password Forge", icons::KEY))
-                            .size(16.0)
-                            .color(crate::theme::text_primary(is_dark))
-                            .strong(),
-                    );
+                    ui.label(icons::label_job(
+                        icons::KEY,
+                        false,
+                        "Password Forge",
+                        15.0,
+                        crate::theme::text_primary(is_dark),
+                    ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button(format!("{} Back (ESC)", icons::ARROW_LEFT))
@@ -50,35 +61,37 @@ impl ClipboardApp {
                         }
                     });
                 });
-                ui.add_space(10.0);
-
-                self.render_generator_output_card(ui, &ctx, is_dark);
-                ui.add_space(10.0);
-
-                self.render_generator_mode_and_options(ui, is_dark);
-                ui.add_space(10.0);
-
-                Self::generator_card(ui, is_dark, |ui| {
-                    if ui
-                        .checkbox(
-                            &mut self.password_gen.skip_history,
-                            "Don't save generated password to clipboard history",
-                        )
-                        .changed()
-                    {
-                        self.save_generator_preferences();
-                    }
-                    ui.add_space(2.0);
-                    ui.label(
-                        egui::RichText::new(
-                            "Press Enter to copy & dismiss immediately, or Esc to return to history.",
-                        )
-                        .color(crate::theme::text_secondary(is_dark))
-                        .size(11.0_f32),
-                    );
-                });
             });
-        });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::panel_background(is_dark))
+                    .inner_margin(egui::Margin::symmetric(14, 12)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.render_generator_output_card(ui, &ctx, is_dark);
+                        ui.add_space(10.0);
+
+                        self.render_generator_mode_and_options(ui, is_dark);
+                        ui.add_space(10.0);
+
+                        Self::generator_card(ui, is_dark, |ui| {
+                            if Self::settings_toggle_row(
+                                ui,
+                                is_dark,
+                                "Skip clipboard history",
+                                "Copy generated passwords without recording them in history",
+                                &mut self.password_gen.skip_history,
+                            ) {
+                                self.save_generator_preferences();
+                            }
+                        });
+                    });
+            });
     }
 
     fn render_generator_output_card(
@@ -104,6 +117,7 @@ impl ClipboardApp {
                 .corner_radius(6)
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::Label::new(
@@ -122,13 +136,24 @@ impl ClipboardApp {
             Self::render_generator_entropy_bar(ui, &self.password_gen.config, is_dark);
             ui.add_space(10.0);
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                let accent = crate::theme::accent_color(is_dark);
                 let copy_label = if self.settings.auto_paste {
-                    format!("{} Copy & Paste (↵)", icons::COPY)
+                    "Copy & Paste (↵)"
                 } else {
-                    format!("{} Copy & Dismiss (↵)", icons::COPY)
+                    "Copy & Dismiss (↵)"
                 };
-                if ui.button(copy_label).clicked() {
+                let primary_btn = egui::Button::new(icons::label_job(
+                    icons::COPY,
+                    false,
+                    copy_label,
+                    12.0,
+                    egui::Color32::WHITE,
+                ))
+                .fill(accent)
+                .stroke(egui::Stroke::new(1.0, accent))
+                .corner_radius(crate::theme::button_rounding());
+                if ui.add(primary_btn).clicked() {
                     self.copy_generated_password(ctx, true);
                 }
 
@@ -217,6 +242,31 @@ impl ClipboardApp {
         });
     }
 
+    fn render_generator_mode_pill(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        selected: bool,
+        icon: &str,
+        label: &str,
+    ) -> bool {
+        let accent = crate::theme::accent_color(is_dark);
+        let (fill, text_color) = if selected {
+            (accent, egui::Color32::WHITE)
+        } else {
+            (
+                crate::theme::card_fill(is_dark, false),
+                crate::theme::text_primary(is_dark),
+            )
+        };
+        ui.add(
+            egui::Button::new(icons::label_job(icon, selected, label, 11.5, text_color))
+                .fill(fill)
+                .stroke(crate::theme::card_stroke(is_dark, selected))
+                .corner_radius(crate::theme::pill_rounding()),
+        )
+        .clicked()
+    }
+
     fn render_generator_mode_and_options(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         use crate::password::GeneratorMode;
 
@@ -226,28 +276,22 @@ impl ClipboardApp {
                 let is_pwd = self.password_gen.config.mode == GeneratorMode::Password;
                 let is_pass = self.password_gen.config.mode == GeneratorMode::Passphrase;
 
-                if crate::theme::render_segmented_tab(
+                if Self::render_generator_mode_pill(
                     ui,
                     is_dark,
                     is_pwd,
                     icons::KEY,
                     "Random Password",
-                    0,
-                )
-                .clicked()
-                {
+                ) {
                     self.password_gen.config.mode = GeneratorMode::Password;
                 }
-                if crate::theme::render_segmented_tab(
+                if Self::render_generator_mode_pill(
                     ui,
                     is_dark,
                     is_pass,
                     icons::FILE_TEXT,
                     "Passphrase",
-                    0,
-                )
-                .clicked()
-                {
+                ) {
                     self.password_gen.config.mode = GeneratorMode::Passphrase;
                 }
 
@@ -257,7 +301,7 @@ impl ClipboardApp {
                 }
             });
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             let changed = match self.password_gen.config.mode {
                 GeneratorMode::Password => self.render_generator_password_options(ui, is_dark),
                 GeneratorMode::Passphrase => self.render_generator_passphrase_options(ui, is_dark),
@@ -273,7 +317,7 @@ impl ClipboardApp {
     fn render_generator_password_options(&mut self, ui: &mut egui::Ui, is_dark: bool) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Length:").color(crate::theme::text_primary(is_dark)));
+            ui.label(egui::RichText::new("Length").color(crate::theme::text_primary(is_dark)));
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.password_gen.config.length, 8..=64)
@@ -281,25 +325,47 @@ impl ClipboardApp {
                 )
                 .changed();
         });
-        ui.add_space(4.0);
-        changed |= ui
-            .checkbox(&mut self.password_gen.config.uppercase, "Uppercase (A-Z)")
-            .changed();
-        changed |= ui
-            .checkbox(&mut self.password_gen.config.lowercase, "Lowercase (a-z)")
-            .changed();
-        changed |= ui
-            .checkbox(&mut self.password_gen.config.numbers, "Numbers (0-9)")
-            .changed();
-        changed |= ui
-            .checkbox(&mut self.password_gen.config.symbols, "Symbols (!@#$...)")
-            .changed();
-        changed |= ui
-            .checkbox(
-                &mut self.password_gen.config.exclude_ambiguous,
-                "Avoid ambiguous characters (0, O, o, 1, l, I)",
-            )
-            .changed();
+        ui.add_space(6.0);
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Uppercase",
+            "Include A–Z letters",
+            &mut self.password_gen.config.uppercase,
+        );
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Lowercase",
+            "Include a–z letters",
+            &mut self.password_gen.config.lowercase,
+        );
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Numbers",
+            "Include 0–9 digits",
+            &mut self.password_gen.config.numbers,
+        );
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Symbols",
+            "Include !@#$%^&* punctuation",
+            &mut self.password_gen.config.symbols,
+        );
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Avoid ambiguous characters",
+            "Exclude lookalike characters (0, O, o, 1, l, I)",
+            &mut self.password_gen.config.exclude_ambiguous,
+        );
         changed
     }
 
@@ -308,7 +374,7 @@ impl ClipboardApp {
 
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Words:").color(crate::theme::text_primary(is_dark)));
+            ui.label(egui::RichText::new("Words").color(crate::theme::text_primary(is_dark)));
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.password_gen.config.word_count, 4..=10)
@@ -316,35 +382,49 @@ impl ClipboardApp {
                 )
                 .changed();
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+        ui.separator();
         ui.horizontal(|ui| {
-            ui.label("Separator:");
-            egui::ComboBox::from_id_salt("passphrase_sep_combo")
-                .selected_text(self.password_gen.config.separator.label())
-                .show_ui(ui, |ui| {
-                    for &sep in PassphraseSeparator::all() {
-                        if ui
-                            .selectable_value(
-                                &mut self.password_gen.config.separator,
-                                sep,
-                                sep.label(),
-                            )
-                            .clicked()
-                        {
-                            changed = true;
+            ui.label(
+                egui::RichText::new("Separator")
+                    .size(12.0)
+                    .color(crate::theme::text_primary(is_dark)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("passphrase_sep_combo")
+                    .selected_text(self.password_gen.config.separator.label())
+                    .show_ui(ui, |ui| {
+                        for &sep in PassphraseSeparator::all() {
+                            if ui
+                                .selectable_value(
+                                    &mut self.password_gen.config.separator,
+                                    sep,
+                                    sep.label(),
+                                )
+                                .clicked()
+                            {
+                                changed = true;
+                            }
                         }
-                    }
-                });
+                    });
+            });
         });
-        changed |= ui
-            .checkbox(&mut self.password_gen.config.capitalize, "Capitalize words")
-            .changed();
-        changed |= ui
-            .checkbox(
-                &mut self.password_gen.config.include_number,
-                "Include a random number",
-            )
-            .changed();
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Capitalize words",
+            "Title-case each word in the passphrase",
+            &mut self.password_gen.config.capitalize,
+        );
+        ui.separator();
+        changed |= Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Include a random number",
+            "Append a digit to increase passphrase entropy",
+            &mut self.password_gen.config.include_number,
+        );
         changed
     }
 }

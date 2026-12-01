@@ -1107,7 +1107,7 @@ impl ClipboardApp {
         self.cancel_recording_paste_next_hotkey();
     }
 
-    fn settings_toggle_row(
+    pub(super) fn settings_toggle_row(
         ui: &mut egui::Ui,
         is_dark: bool,
         title: &str,

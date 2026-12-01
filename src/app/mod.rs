@@ -1990,7 +1990,7 @@ impl ClipboardApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
 
-            if ui.available_width() > 220.0 {
+            if self.active_view == ActiveView::History && ui.available_width() > 220.0 {
                 let badge = self.settings.toggle_hotkey_badge();
                 ui.label(
                     egui::RichText::new(format!("({badge})"))
@@ -2122,31 +2122,30 @@ impl ClipboardApp {
             };
         }
 
-        if self.active_view == ActiveView::History
-            && ui
-                .small_button(format!("{} + Secret", icons::LOCK))
-                .on_hover_text(if cfg!(target_os = "macos") {
-                    "New pinned secret (Cmd+N)"
-                } else {
-                    "New pinned secret (Ctrl+Shift+N)"
-                })
+        if self.active_view == ActiveView::History {
+            let accent = crate::theme::accent_color(is_dark);
+            let secret_btn = egui::Button::new(icons::label_job(
+                icons::LOCK,
+                false,
+                "+ Secret",
+                11.0_f32,
+                accent,
+            ))
+            .corner_radius(crate::theme::pill_rounding())
+            .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.6)));
+            if ui
+                .add(secret_btn)
+                .on_hover_text(crate::platform::new_secret_shortcut_tooltip())
                 .clicked()
-        {
-            self.open_new_secret_dialog();
-        }
-
-        if self.active_view == ActiveView::History
-            && ui
-                .small_button(icons::button_icon(icons::TRASH))
-                .on_hover_text("Clear clipboard history")
-                .clicked()
-        {
-            self.dialogs.show_clear_confirm_dialog = true;
+            {
+                self.open_new_secret_dialog();
+            }
         }
     }
 
     fn render_search_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let is_focused = self.focus_search_input;
+        let search_id = ui.make_persistent_id("main_history_search_input");
+        let is_focused = self.focus_search_input || ui.memory(|mem| mem.has_focus(search_id));
         egui::Frame::new()
             .fill(crate::theme::search_bg(is_dark))
             .stroke(crate::theme::search_stroke(is_dark, is_focused))
@@ -2163,11 +2162,10 @@ impl ClipboardApp {
                     let edit_width = (ui.available_width() - trailing_width).max(60.0);
                     let search_box = ui.add(
                         egui::TextEdit::singleline(&mut self.search_query)
+                            .id(search_id)
                             .hint_text(
-                                egui::RichText::new(
-                                    "Search history... (↑/↓ to select, ↵ to paste)",
-                                )
-                                .color(crate::theme::text_secondary(is_dark)),
+                                egui::RichText::new("Search vault... (↑/↓ to select, ↵ to paste)")
+                                    .color(crate::theme::text_secondary(is_dark)),
                             )
                             .frame(egui::Frame::NONE)
                             .desired_width(edit_width),
@@ -2200,7 +2198,11 @@ impl ClipboardApp {
                                 .on_hover_text("Press ESC to dismiss window");
                             });
                     } else if ui
-                        .small_button(icons::button_icon(icons::X))
+                        .add(
+                            egui::Button::new(icons::button_icon(icons::X))
+                                .frame(false)
+                                .min_size(egui::vec2(20.0, 20.0)),
+                        )
                         .on_hover_text("Clear search (ESC)")
                         .clicked()
                     {
@@ -2231,7 +2233,7 @@ impl ClipboardApp {
                     if !self.render_toast(ui, is_dark) {
                         self.render_storage_status(ui, is_dark);
                     }
-                    Self::render_navigation_hint(ui, is_dark);
+                    Self::render_navigation_hint(ui, self.active_view, is_dark);
                 });
             });
     }
@@ -2354,11 +2356,16 @@ impl ClipboardApp {
         );
     }
 
-    /// Renders the right-aligned navigation/keyboard hint.
-    fn render_navigation_hint(ui: &mut egui::Ui, is_dark: bool) {
+    /// Renders the right-aligned navigation/keyboard hint for the active view.
+    fn render_navigation_hint(ui: &mut egui::Ui, active_view: ActiveView, is_dark: bool) {
+        let hint = match active_view {
+            ActiveView::History => crate::platform::navigation_hint_label(),
+            ActiveView::Settings => "Esc Return to vault",
+            ActiveView::Generator => "Enter Copy & Dismiss • Esc Return to vault",
+        };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
-                egui::RichText::new(crate::platform::navigation_hint_label())
+                egui::RichText::new(hint)
                     .color(crate::theme::text_secondary(is_dark))
                     .size(10.5_f32),
             );

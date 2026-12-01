@@ -537,6 +537,16 @@ pub(crate) const fn quit_shortcut_tooltip() -> &'static str {
     }
 }
 
+/// Returns the tooltip for the header "+ Secret" button.
+#[must_use]
+pub(crate) const fn new_secret_shortcut_tooltip() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "New pinned secret (Cmd+N)"
+    } else {
+        "New pinned secret (Ctrl+Shift+N)"
+    }
+}
+
 /// Formats an item quick-copy shortcut badge (e.g. `Cmd+1` on macOS, `Ctrl+1` elsewhere).
 #[must_use]
 pub(crate) fn format_item_shortcut(num: usize) -> String {
