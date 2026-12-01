@@ -93,7 +93,7 @@ pub(crate) fn discover_windows_shell_history_sources(
                 .map(|entry| entry.path())
                 .filter(|path| {
                     path.file_name()
-                        .and_then(|n| n.to_str())
+                        .and_then(std::ffi::OsStr::to_str)
                         .is_some_and(|name| name.to_ascii_lowercase().ends_with("_history.txt"))
                 })
                 .collect();

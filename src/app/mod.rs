@@ -3329,6 +3329,15 @@ fn consume_key_logical_or_physical(
     count > 0
 }
 
+fn consume_any_key(
+    input: &mut egui::InputState,
+    bindings: &[(egui::Modifiers, egui::Key)],
+) -> bool {
+    bindings
+        .iter()
+        .any(|&(modifiers, key)| input.consume_key(modifiers, key))
+}
+
 fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
     const NUM_KEYS: [egui::Key; 9] = [
         egui::Key::Num1,
@@ -3341,55 +3350,56 @@ fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
         egui::Key::Num8,
         egui::Key::Num9,
     ];
+    const DOWN_KEYS: [(egui::Modifiers, egui::Key); 3] = [
+        (egui::Modifiers::NONE, egui::Key::ArrowDown),
+        (egui::Modifiers::CTRL, egui::Key::N),
+        (egui::Modifiers::CTRL, egui::Key::J),
+    ];
+    const UP_KEYS: [(egui::Modifiers, egui::Key); 3] = [
+        (egui::Modifiers::NONE, egui::Key::ArrowUp),
+        (egui::Modifiers::CTRL, egui::Key::P),
+        (egui::Modifiers::CTRL, egui::Key::K),
+    ];
+    const DELETE_KEYS: [(egui::Modifiers, egui::Key); 4] = [
+        (egui::Modifiers::NONE, egui::Key::Delete),
+        (egui::Modifiers::COMMAND, egui::Key::Backspace),
+        (egui::Modifiers::CTRL, egui::Key::Backspace),
+        (egui::Modifiers::CTRL, egui::Key::D),
+    ];
+    const EDIT_KEYS: [(egui::Modifiers, egui::Key); 2] = [
+        (egui::Modifiers::NONE, egui::Key::F2),
+        (egui::Modifiers::COMMAND, egui::Key::E),
+    ];
 
     let mut nav = HistoryNavInput::default();
     ctx.input_mut(|i| {
-        for (idx, &k) in NUM_KEYS.iter().enumerate() {
-            if consume_key_logical_or_physical(i, egui::Modifiers::COMMAND, k) {
-                nav.copy_shortcut_slot = Some(idx);
-                return;
-            }
-        }
-
-        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::L) {
-            nav.toggle_secret_selected = true;
-        }
-
-        if i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
-            || i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)
+        if let Some(idx) = NUM_KEYS
+            .iter()
+            .position(|&k| consume_key_logical_or_physical(i, egui::Modifiers::COMMAND, k))
         {
-            nav.edit_annotation_selected = true;
+            nav.copy_shortcut_slot = Some(idx);
+            return;
         }
 
-        if i.consume_key(
+        nav.toggle_secret_selected = i.consume_key(egui::Modifiers::COMMAND, egui::Key::L);
+        nav.edit_annotation_selected = consume_any_key(i, &EDIT_KEYS);
+        nav.set_paste_next_marker_selected = i.consume_key(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
             egui::Key::M,
-        ) {
-            nav.set_paste_next_marker_selected = true;
-        }
-
-        let new_secret_shortcut = if cfg!(target_os = "macos") {
+        );
+        nav.new_secret = if cfg!(target_os = "macos") {
             i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)
         } else {
             i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
         };
-        if new_secret_shortcut {
-            nav.new_secret = true;
-        }
 
-        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-            || i.consume_key(egui::Modifiers::CTRL, egui::Key::N)
-            || i.consume_key(egui::Modifiers::CTRL, egui::Key::J)
-        {
+        if consume_any_key(i, &DOWN_KEYS) {
             nav.down = Some(NavStep::Clamp);
         } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
             nav.down = Some(NavStep::Wrap);
         }
 
-        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
-            || i.consume_key(egui::Modifiers::CTRL, egui::Key::P)
-            || i.consume_key(egui::Modifiers::CTRL, egui::Key::K)
-        {
+        if consume_any_key(i, &UP_KEYS) {
             nav.up = Some(NavStep::Clamp);
         } else if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) {
             nav.up = Some(NavStep::Wrap);
@@ -3401,13 +3411,7 @@ fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
             nav.copy_selected = true;
         }
 
-        if i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
-            || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Backspace)
-            || i.consume_key(egui::Modifiers::CTRL, egui::Key::Backspace)
-            || i.consume_key(egui::Modifiers::CTRL, egui::Key::D)
-        {
-            nav.delete_selected = true;
-        }
+        nav.delete_selected = consume_any_key(i, &DELETE_KEYS);
     });
     nav
 }

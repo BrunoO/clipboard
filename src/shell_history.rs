@@ -35,7 +35,7 @@ impl HistoryFormat {
     pub(crate) fn inferred_from_path(path: &Path) -> Self {
         let name = path
             .file_name()
-            .and_then(|value| value.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .unwrap_or_default()
             .to_ascii_lowercase();
         if name.ends_with("_history.txt")

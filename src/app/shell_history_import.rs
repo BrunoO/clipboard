@@ -1096,7 +1096,7 @@ fn source_compact_label(source: &HistorySource) -> String {
     let file_name = source
         .path
         .file_name()
-        .and_then(|name| name.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("history");
     let size_kib = source.size_bytes / 1024;
     format!(
@@ -1108,7 +1108,7 @@ fn source_compact_label(source: &HistorySource) -> String {
 fn short_path_label(path: &std::path::Path, format: HistoryFormat) -> String {
     let file_name = path
         .file_name()
-        .and_then(|name| name.to_str())
+        .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("custom history");
     format!("{} · {file_name}", format.display_name())
 }

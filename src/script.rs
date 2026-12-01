@@ -293,7 +293,7 @@ impl ScriptRegistry {
                 path.is_file()
                     && path
                         .extension()
-                        .and_then(|ext| ext.to_str())
+                        .and_then(std::ffi::OsStr::to_str)
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("rhai"))
             })
             .collect();
@@ -302,7 +302,7 @@ impl ScriptRegistry {
         for path in rhai_paths.into_iter().take(MAX_LOADED_SCRIPTS) {
             let filename = path
                 .file_name()
-                .and_then(|n| n.to_str())
+                .and_then(std::ffi::OsStr::to_str)
                 .unwrap_or("script.rhai")
                 .to_string();
 

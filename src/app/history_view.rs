@@ -290,6 +290,43 @@ impl ClipboardApp {
         visible_limit
     }
 
+    const fn is_copy_action(action: &ItemAction) -> bool {
+        matches!(
+            action,
+            ItemAction::CopyText(_)
+                | ItemAction::CopySecret(_)
+                | ItemAction::CopyTransformed { .. }
+                | ItemAction::CopyColor(_, _)
+                | ItemAction::CopyImage(_)
+        )
+    }
+
+    fn render_show_more_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        visible_count: usize,
+        total_count: usize,
+        visible_limit: usize,
+    ) {
+        if visible_count >= total_count {
+            return;
+        }
+        let remaining = total_count - visible_count;
+        ui.add_space(4.0);
+        ui.vertical_centered(|ui| {
+            if ui
+                .button(format!(
+                    "Show more ({remaining} remaining — or search to filter)"
+                ))
+                .clicked()
+            {
+                self.dialogs.history_visible_limit =
+                    visible_limit + super::HISTORY_VISIBLE_BATCH_STEP;
+            }
+        });
+        ui.add_space(8.0);
+    }
+
     fn render_items_scroll_area(
         &mut self,
         ui: &mut egui::Ui,
@@ -317,6 +354,7 @@ impl ClipboardApp {
             should_scroll_marker,
         );
         let visible_count = filtered_indices.len().min(visible_limit);
+        let item_spacing = if is_minimal { 2.0 } else { 4.0 };
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -325,81 +363,60 @@ impl ClipboardApp {
                 let mut clicked_slot: Option<usize> = None;
 
                 for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
-                    if let Some(item) = self.items.get(idx) {
-                        let is_selected = slot == self.selected_index;
-                        let shortcut_num = if slot < 9 { Some(slot + 1) } else { None };
-                        let is_next_marker = next_marker_id == Some(item.id);
-                        let should_scroll = (is_selected && should_scroll_selected)
-                            || (is_next_marker && should_scroll_marker);
-                        let is_revealed = self.revealed_secrets.contains(&item.id);
-                        let is_pulse = self.copied_item_pulse.as_ref().is_some_and(|(id, at)| {
+                    let Some(item) = self.items.get(idx) else {
+                        continue;
+                    };
+                    let is_selected = slot == self.selected_index;
+                    let is_next_marker = next_marker_id == Some(item.id);
+                    let state = ItemRenderState {
+                        is_selected,
+                        shortcut_num: (slot < 9).then_some(slot + 1),
+                        should_scroll: (is_selected && should_scroll_selected)
+                            || (is_next_marker && should_scroll_marker),
+                        is_revealed: self.revealed_secrets.contains(&item.id),
+                        is_dark,
+                        is_pulse: self.copied_item_pulse.as_ref().is_some_and(|(id, at)| {
                             *id == item.id && at.elapsed() < Duration::from_millis(600)
-                        });
+                        }),
+                        paste_next_enabled,
+                        is_next_marker,
+                        is_newest_item: newest_item_id == Some(item.id),
+                        is_minimal,
+                        stack_mode,
+                        now,
+                    };
 
-                        let (item_action, clicked) = Self::render_clipboard_item(
-                            ui,
-                            item,
-                            &self.db,
-                            &mut self.texture_cache,
-                            &mut image_decode_budget,
-                            ctx,
-                            &paste_next_badge,
-                            Some(&self.script_registry),
-                            ItemRenderState {
-                                is_selected,
-                                shortcut_num,
-                                should_scroll,
-                                is_revealed,
-                                is_dark,
-                                is_pulse,
-                                paste_next_enabled,
-                                is_next_marker,
-                                is_newest_item: newest_item_id == Some(item.id),
-                                is_minimal,
-                                stack_mode,
-                                now,
-                            },
-                        );
+                    let (item_action, clicked) = Self::render_clipboard_item(
+                        ui,
+                        item,
+                        &self.db,
+                        &mut self.texture_cache,
+                        &mut image_decode_budget,
+                        ctx,
+                        &paste_next_badge,
+                        Some(&self.script_registry),
+                        state,
+                    );
 
-                        if clicked {
-                            clicked_slot = Some(slot);
-                        }
-
-                        match item_action {
-                            ItemAction::CopyText(_)
-                            | ItemAction::CopySecret(_)
-                            | ItemAction::CopyTransformed { .. }
-                            | ItemAction::CopyColor(_, _)
-                            | ItemAction::CopyImage(_) => {
-                                self.copied_item_pulse = Some((item.id, Instant::now()));
-                                ctx.request_repaint();
-                            }
-                            _ => {}
-                        }
-
-                        if !matches!(item_action, ItemAction::None) {
-                            action = item_action;
-                        }
+                    if clicked {
+                        clicked_slot = Some(slot);
                     }
-                    ui.add_space(if is_minimal { 2.0 } else { 4.0 });
+                    if Self::is_copy_action(&item_action) {
+                        self.copied_item_pulse = Some((item.id, Instant::now()));
+                        ctx.request_repaint();
+                    }
+                    if !matches!(item_action, ItemAction::None) {
+                        action = item_action;
+                    }
+                    ui.add_space(item_spacing);
                 }
 
-                if visible_count < filtered_indices.len() {
-                    let remaining = filtered_indices.len() - visible_count;
-                    ui.add_space(4.0);
-                    ui.vertical_centered(|ui| {
-                        if ui
-                            .button(format!(
-                                "Show more ({remaining} remaining — or search to filter)"
-                            ))
-                            .clicked()
-                        {
-                            self.dialogs.history_visible_limit =
-                                visible_limit + super::HISTORY_VISIBLE_BATCH_STEP;
-                        }
-                    });
-                    ui.add_space(8.0);
-                }
+                self.render_show_more_button(
+                    ui,
+                    visible_count,
+                    filtered_indices.len(),
+                    visible_limit,
+                );
 
                 if let Some(slot) = clicked_slot {
                     self.selected_index = slot;
@@ -517,12 +534,8 @@ impl ClipboardApp {
         }
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        clippy::too_many_arguments,
-        reason = "Card rendering keeps related UI branches local for readability"
-    )]
-    fn render_clipboard_item(
+    #[allow(clippy::too_many_arguments)]
+    fn render_item_card_inner(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         db: &Database,
@@ -532,88 +545,72 @@ impl ClipboardApp {
         paste_next_badge: &str,
         scripts: Option<&crate::script::ScriptRegistry>,
         state: ItemRenderState,
-    ) -> (ItemAction, bool) {
-        let mut action = ItemAction::None;
+    ) -> ItemAction {
+        let mut action =
+            Self::render_item_header_with_stack(ui, item, paste_next_badge, scripts, state);
 
-        let stroke = crate::theme::card_stroke(state.is_dark, state.is_selected);
-        let fill = crate::theme::card_fill(state.is_dark, state.is_selected);
-        let rounding = crate::theme::card_rounding();
-        let shadow = crate::theme::card_shadow(state.is_dark, state.is_selected);
+        ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
 
-        let card_margin = if state.is_minimal {
-            egui::Margin::symmetric(8, 5)
-        } else {
-            egui::Margin::same(8)
+        let content_action = match item.kind {
+            ItemKind::Text => {
+                Self::render_text_content(ui, &item.content, state.is_dark);
+                ItemAction::None
+            }
+            ItemKind::Url => Self::render_url_content(ui, &item.content, state.is_dark),
+            ItemKind::Code => Self::render_code_content(ui, item, state.is_dark),
+            ItemKind::Color => Self::render_color_content(ui, item, state.is_dark),
+            ItemKind::Secret => {
+                Self::render_secret_content(ui, &item.content, state.is_revealed, state.is_dark);
+                ItemAction::None
+            }
+            ItemKind::Image => {
+                Self::render_image_content(
+                    ui,
+                    item,
+                    db,
+                    texture_cache,
+                    image_decode_budget,
+                    ctx,
+                    state.is_dark,
+                );
+                ItemAction::None
+            }
         };
-        let frame_resp = egui::Frame::group(ui.style())
-            .corner_radius(rounding)
-            .stroke(stroke)
-            .fill(fill)
-            .shadow(shadow)
-            .inner_margin(card_margin)
-            .show(ui, |ui| {
-                let header_action =
-                    Self::render_item_header_with_stack(ui, item, paste_next_badge, scripts, state);
-                if !matches!(header_action, ItemAction::None) {
-                    action = header_action;
-                }
-
-                ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
-
-                let content_action = match item.kind {
-                    ItemKind::Text => Self::render_text_content(ui, &item.content, state.is_dark),
-                    ItemKind::Url => Self::render_url_content(ui, &item.content, state.is_dark),
-                    ItemKind::Code => Self::render_code_content(ui, item, state.is_dark),
-                    ItemKind::Color => Self::render_color_content(ui, item, state.is_dark),
-                    ItemKind::Secret => Self::render_secret_content(
-                        ui,
-                        &item.content,
-                        state.is_revealed,
-                        state.is_dark,
-                    ),
-                    ItemKind::Image => Self::render_image_content(
-                        ui,
-                        item,
-                        db,
-                        texture_cache,
-                        image_decode_budget,
-                        ctx,
-                        state.is_dark,
-                    ),
-                };
-
-                if !matches!(content_action, ItemAction::None) {
-                    action = content_action;
-                }
-
-                if item.kind == ItemKind::Text || item.kind == ItemKind::Code {
-                    let embedded = item.embedded_colors();
-                    if !embedded.is_empty() {
-                        ui.add_space(4.0);
-                        let color_action =
-                            Self::render_embedded_colors(ui, embedded, state.is_dark);
-                        if !matches!(color_action, ItemAction::None) {
-                            action = color_action;
-                        }
-                    }
-                }
-
-                if let Some(notes) = item.notes.as_deref() {
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(notes)
-                            .size(11.0)
-                            .color(crate::theme::text_secondary(state.is_dark)),
-                    );
-                }
-            });
-
-        if state.should_scroll {
-            frame_resp.response.scroll_to_me(Some(egui::Align::Center));
+        if !matches!(content_action, ItemAction::None) {
+            action = content_action;
         }
 
+        if matches!(item.kind, ItemKind::Text | ItemKind::Code) {
+            let embedded = item.embedded_colors();
+            if !embedded.is_empty() {
+                ui.add_space(4.0);
+                let color_action = Self::render_embedded_colors(ui, embedded, state.is_dark);
+                if !matches!(color_action, ItemAction::None) {
+                    action = color_action;
+                }
+            }
+        }
+
+        if let Some(notes) = item.notes.as_deref() {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(notes)
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(state.is_dark)),
+            );
+        }
+
+        action
+    }
+
+    fn attach_card_context_menu(
+        response: &egui::Response,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState,
+    ) -> ItemAction {
         let mut context_action = ItemAction::None;
-        frame_resp.response.context_menu(|ui| {
+        response.context_menu(|ui| {
             if state.paste_next_enabled {
                 let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
                 let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
@@ -633,15 +630,17 @@ impl ClipboardApp {
                 context_action = menu_act;
             }
         });
-        if !matches!(context_action, ItemAction::None) {
-            action = context_action;
-        }
+        context_action
+    }
 
-        let clicked = frame_resp.response.clicked();
-
+    fn paint_card_overlays(
+        ui: &egui::Ui,
+        card_rect: egui::Rect,
+        rounding: egui::CornerRadius,
+        state: ItemRenderState,
+    ) {
         if state.is_selected {
             // Crisp vertical accent indicator along the left edge of the selected card
-            let card_rect = frame_resp.response.rect;
             let strip_rect = egui::Rect::from_min_size(
                 egui::pos2(card_rect.min.x, card_rect.min.y + 3.0),
                 egui::vec2(3.0, (card_rect.height() - 6.0).max(4.0)),
@@ -659,7 +658,6 @@ impl ClipboardApp {
         }
 
         if state.is_pulse {
-            let card_rect = frame_resp.response.rect;
             ui.painter().rect_stroke(
                 card_rect,
                 rounding,
@@ -668,6 +666,83 @@ impl ClipboardApp {
             );
             ui.ctx().request_repaint();
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_clipboard_item(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        db: &Database,
+        texture_cache: &mut ImageTextureCache,
+        image_decode_budget: &mut usize,
+        ctx: &egui::Context,
+        paste_next_badge: &str,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState,
+    ) -> (ItemAction, bool) {
+        let stroke = crate::theme::card_stroke(state.is_dark, state.is_selected);
+        let fill = crate::theme::card_fill(state.is_dark, state.is_selected);
+        let rounding = crate::theme::card_rounding();
+        let shadow = crate::theme::card_shadow(state.is_dark, state.is_selected);
+        let card_margin = if state.is_minimal {
+            egui::Margin::symmetric(8, 5)
+        } else {
+            egui::Margin::same(8)
+        };
+
+        let scope_resp = ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt(("history_card", item.id))
+                .sense(egui::Sense::click()),
+            |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                egui::Frame::group(ui.style())
+                    .corner_radius(rounding)
+                    .stroke(stroke)
+                    .fill(fill)
+                    .shadow(shadow)
+                    .inner_margin(card_margin)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        Self::render_item_card_inner(
+                            ui,
+                            item,
+                            db,
+                            texture_cache,
+                            image_decode_budget,
+                            ctx,
+                            paste_next_badge,
+                            scripts,
+                            state,
+                        )
+                    })
+                    .inner
+            },
+        );
+
+        let mut action = scope_resp.inner;
+        let card_resp = scope_resp.response;
+
+        if state.should_scroll {
+            card_resp.scroll_to_me(Some(egui::Align::Center));
+        }
+
+        let context_action = Self::attach_card_context_menu(&card_resp, item, scripts, state);
+        if !matches!(context_action, ItemAction::None) {
+            action = context_action;
+        }
+
+        let double_clicked = card_resp.double_clicked();
+        if double_clicked && matches!(action, ItemAction::None) {
+            action = Self::item_copy_action(item);
+        }
+
+        let clicked = card_resp.clicked()
+            || double_clicked
+            || card_resp.secondary_clicked()
+            || !matches!(action, ItemAction::None | ItemAction::Delete(_));
+
+        Self::paint_card_overlays(ui, card_resp.rect, rounding, state);
 
         (action, clicked)
     }
@@ -888,6 +963,47 @@ impl ClipboardApp {
             .on_hover_text(tip);
     }
 
+    fn render_item_header_left_meta(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        state: ItemRenderState,
+    ) {
+        if item.is_pinned {
+            ui.label(
+                egui::RichText::new(icons::PUSH_PIN)
+                    .size(12.0)
+                    .color(crate::theme::warning_color(state.is_dark)),
+            )
+            .on_hover_text("Pinned (protected from pruning & Clear All)");
+        }
+
+        if state.is_minimal && !state.is_selected && item.kind == ItemKind::Secret {
+            ui.label(
+                egui::RichText::new(icons::LOCK)
+                    .size(11.5)
+                    .color(crate::theme::warning_color(state.is_dark)),
+            )
+            .on_hover_text("Masked secret");
+        }
+
+        if let Some(label) = item.label.as_deref() {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .size(if state.is_minimal { 12.0 } else { 13.5 })
+                        .strong()
+                        .color(crate::theme::text_primary(state.is_dark)),
+                )
+                .truncate(),
+            );
+            ui.add_space(4.0);
+        }
+
+        if !state.is_minimal || state.is_selected {
+            Self::render_item_badge(ui, item, state.is_dark, state.now);
+        }
+    }
+
     fn render_item_header_with_stack(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -918,40 +1034,7 @@ impl ClipboardApp {
                 action = Self::render_item_header_actions(ui, item, scripts, state);
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if item.is_pinned {
-                        ui.label(
-                            egui::RichText::new(icons::PUSH_PIN)
-                                .size(12.0)
-                                .color(crate::theme::warning_color(state.is_dark)),
-                        )
-                        .on_hover_text("Pinned (protected from pruning & Clear All)");
-                    }
-
-                    if state.is_minimal && !state.is_selected && item.kind == ItemKind::Secret {
-                        ui.label(
-                            egui::RichText::new(icons::LOCK)
-                                .size(11.5)
-                                .color(crate::theme::warning_color(state.is_dark)),
-                        )
-                        .on_hover_text("Masked secret");
-                    }
-
-                    if let Some(label) = item.label.as_deref() {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(label)
-                                    .size(if state.is_minimal { 12.0 } else { 13.5 })
-                                    .strong()
-                                    .color(crate::theme::text_primary(state.is_dark)),
-                            )
-                            .truncate(),
-                        );
-                        ui.add_space(4.0);
-                    }
-
-                    if !state.is_minimal || state.is_selected {
-                        Self::render_item_badge(ui, item, state.is_dark, state.now);
-                    }
+                    Self::render_item_header_left_meta(ui, item, state);
                 });
             });
         });
@@ -1661,13 +1744,7 @@ impl ClipboardApp {
         }
     }
 
-    fn render_secret_content(
-        ui: &mut egui::Ui,
-        content: &str,
-        is_revealed: bool,
-        is_dark: bool,
-    ) -> ItemAction {
-        let mut action = ItemAction::None;
+    fn render_secret_content(ui: &mut egui::Ui, content: &str, is_revealed: bool, is_dark: bool) {
         let warn_c = crate::theme::warning_color(is_dark);
 
         let bg_fill = themed_rgba(is_dark, [36, 28, 16, 140], [254, 249, 238, 220]);
@@ -1691,7 +1768,7 @@ impl ClipboardApp {
                                 .strong(),
                         );
                         ui.label(
-                            egui::RichText::new("• Click content to copy")
+                            egui::RichText::new("• Double-click to copy")
                                 .size(10.0)
                                 .color(crate::theme::text_secondary(is_dark)),
                         );
@@ -1699,22 +1776,15 @@ impl ClipboardApp {
                     ui.add_space(4.0);
 
                     let display = Self::format_display_preview(content, 180);
-                    let label = ui.add(
+                    ui.add(
                         egui::Label::new(
                             egui::RichText::new(display)
                                 .monospace()
                                 .size(12.0)
                                 .color(crate::theme::text_primary(is_dark)),
                         )
-                        .wrap()
-                        .sense(egui::Sense::click()),
+                        .wrap(),
                     );
-
-                    if label.clicked() {
-                        action = ItemAction::CopySecret(content.to_string());
-                    } else if label.hovered() {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-                    }
                 } else {
                     let char_count = content.chars().count().clamp(8, 24);
                     let mut bullet_groups = Vec::new();
@@ -1726,42 +1796,26 @@ impl ClipboardApp {
                     }
                     let bullets_display = bullet_groups.join("  ");
 
-                    let mut resp = ui
-                        .horizontal(|ui| {
-                            ui.label(icons::outlined(icons::LOCK).size(14.0).color(warn_c));
-                            ui.add_space(2.0);
-                            ui.label(
-                                egui::RichText::new(bullets_display)
-                                    .monospace()
-                                    .size(13.0)
-                                    .strong()
-                                    .color(warn_c),
-                            );
-                        })
-                        .response;
+                    ui.horizontal(|ui| {
+                        ui.label(icons::outlined(icons::LOCK).size(14.0).color(warn_c));
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(bullets_display)
+                                .monospace()
+                                .size(13.0)
+                                .strong()
+                                .color(warn_c),
+                        );
+                    });
 
                     ui.add_space(2.0);
-                    let hint = ui.label(
-                        egui::RichText::new("Encrypted vault entry • Click capsule to copy")
+                    ui.label(
+                        egui::RichText::new("Encrypted vault entry • Double-click to copy")
                             .size(10.0)
                             .color(crate::theme::text_secondary(is_dark)),
                     );
-
-                    resp = resp.union(hint);
-                    let clickable_resp = ui.interact(
-                        resp.rect,
-                        ui.scope_id().with("vault_capsule"),
-                        egui::Sense::click(),
-                    );
-                    if clickable_resp.clicked() {
-                        action = ItemAction::CopySecret(content.to_string());
-                    } else if clickable_resp.hovered() {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-                    }
                 }
             });
-
-        action
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1882,21 +1936,14 @@ impl ClipboardApp {
                     ui.cursor().min,
                     egui::vec2(ui.available_width().max(1.0), 140.0),
                 );
-                let label = if ui.is_rect_visible(approx_rect) {
+                if ui.is_rect_visible(approx_rect) {
                     let job =
                         crate::code::highlight_code(ui.ctx(), ui.style(), &display_text, lang);
-                    ui.add(egui::Label::new(job).sense(egui::Sense::click()))
+                    ui.add(egui::Label::new(job));
                 } else {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&display_text).monospace().size(11.5))
-                            .sense(egui::Sense::click()),
-                    )
-                };
-
-                if label.clicked() {
-                    action = ItemAction::CopyText(item.content.clone());
-                } else if label.hovered() {
-                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(&display_text).monospace().size(11.5),
+                    ));
                 }
             });
 
@@ -1905,24 +1952,17 @@ impl ClipboardApp {
 
     fn render_color_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) -> ItemAction {
         let Some(parsed) = item.parsed_color() else {
-            return Self::render_text_content(ui, &item.content, is_dark);
+            Self::render_text_content(ui, &item.content, is_dark);
+            return ItemAction::None;
         };
 
         let mut action = ItemAction::None;
 
         ui.horizontal(|ui| {
-            let response = Self::render_color_swatch(ui, parsed);
-            if response.clicked() {
-                action = ItemAction::CopyText(item.content.clone());
-            } else if response.hovered() {
-                ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-            }
+            Self::render_color_swatch(ui, parsed);
 
             ui.vertical(|ui| {
-                let row_action = Self::render_color_hex_row(ui, parsed, is_dark);
-                if !matches!(row_action, ItemAction::None) {
-                    action = row_action;
-                }
+                Self::render_color_hex_row(ui, parsed, is_dark);
 
                 let btn_action = Self::render_color_format_buttons(ui, parsed, &item.content);
                 if !matches!(btn_action, ItemAction::None) {
@@ -1934,27 +1974,14 @@ impl ClipboardApp {
         action
     }
 
-    fn render_color_hex_row(
-        ui: &mut egui::Ui,
-        parsed: crate::color::ParsedColor,
-        is_dark: bool,
-    ) -> ItemAction {
-        let mut action = ItemAction::None;
+    fn render_color_hex_row(ui: &mut egui::Ui, parsed: crate::color::ParsedColor, is_dark: bool) {
         ui.horizontal(|ui| {
-            let hex_label = ui.add(
-                egui::Label::new(
-                    egui::RichText::new(parsed.to_hex())
-                        .monospace()
-                        .strong()
-                        .color(crate::theme::text_primary(is_dark)),
-                )
-                .sense(egui::Sense::click()),
+            ui.label(
+                egui::RichText::new(parsed.to_hex())
+                    .monospace()
+                    .strong()
+                    .color(crate::theme::text_primary(is_dark)),
             );
-            if hex_label.clicked() {
-                action = ItemAction::CopyColor(parsed.to_hex(), "HEX".to_string());
-            } else if hex_label.hovered() {
-                ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-            }
 
             let opacity_pct = u32::from(parsed.a) * 100 / 255;
             let opacity_note = if parsed.a < 255 {
@@ -1970,7 +1997,6 @@ impl ClipboardApp {
                     .color(crate::theme::text_secondary(is_dark)),
             );
         });
-        action
     }
 
     fn render_basic_color_copy_buttons(
@@ -2144,12 +2170,12 @@ impl ClipboardApp {
         }
     }
 
-    fn render_color_swatch(ui: &mut egui::Ui, parsed: crate::color::ParsedColor) -> egui::Response {
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 34.0), egui::Sense::click());
+    fn render_color_swatch(ui: &mut egui::Ui, parsed: crate::color::ParsedColor) {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 34.0), egui::Sense::hover());
         Self::paint_color_swatch(ui.painter(), rect, parsed, 6);
         response.on_hover_ui(|ui| {
             Self::render_color_tooltip(ui, parsed);
-        })
+        });
     }
 
     fn render_mini_color_swatch(
@@ -2336,20 +2362,12 @@ impl ClipboardApp {
                 ui.horizontal(|ui| {
                     ui.label(icons::outlined(icons::LINK).size(13.0).color(link_color));
 
-                    let host_label = ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&host)
-                                .size(12.5)
-                                .strong()
-                                .color(link_color),
-                        )
-                        .sense(egui::Sense::click()),
-                    );
-                    if host_label.clicked() {
-                        action = ItemAction::CopyText(content.to_string());
-                    } else if host_label.hovered() {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-                    }
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(&host)
+                            .size(12.5)
+                            .strong()
+                            .color(link_color),
+                    ));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -2365,50 +2383,33 @@ impl ClipboardApp {
                 if !path_display.is_empty() {
                     ui.add_space(2.0);
                     let display_path = Self::format_display_preview(&path_display, 120);
-                    let path_label = ui.add(
+                    ui.add(
                         egui::Label::new(
                             egui::RichText::new(display_path)
                                 .size(11.0)
                                 .line_height(Some(15.0))
                                 .color(crate::theme::text_secondary(is_dark)),
                         )
-                        .wrap()
-                        .sense(egui::Sense::click()),
+                        .wrap(),
                     );
-
-                    if path_label.clicked() {
-                        action = ItemAction::CopyText(content.to_string());
-                    } else if path_label.hovered() {
-                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-                    }
                 }
             });
 
         action
     }
 
-    fn render_text_content(ui: &mut egui::Ui, content: &str, is_dark: bool) -> ItemAction {
+    fn render_text_content(ui: &mut egui::Ui, content: &str, is_dark: bool) {
         let preview = Self::format_display_preview(content, 180);
 
-        let label = ui.add(
+        ui.add(
             egui::Label::new(
                 egui::RichText::new(preview)
                     .size(12.5)
                     .line_height(Some(17.0))
                     .color(crate::theme::text_primary(is_dark)),
             )
-            .wrap()
-            .sense(egui::Sense::click()),
+            .wrap(),
         );
-
-        if label.clicked() {
-            ItemAction::CopyText(content.to_string())
-        } else {
-            if label.hovered() {
-                ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-            }
-            ItemAction::None
-        }
     }
 
     fn image_preview_size(width: Option<u32>, height: Option<u32>) -> egui::Vec2 {
@@ -2433,7 +2434,7 @@ impl ClipboardApp {
         image_decode_budget: &mut usize,
         ctx: &egui::Context,
         is_dark: bool,
-    ) -> ItemAction {
+    ) {
         let preview_size = Self::image_preview_size(item.width, item.height);
         let preview_rect = egui::Rect::from_min_size(ui.cursor().min, preview_size);
         let is_visible = ui.is_rect_visible(preview_rect);
@@ -2449,7 +2450,7 @@ impl ClipboardApp {
                             .color(crate::theme::text_secondary(is_dark)),
                     );
                 }
-                return ItemAction::None;
+                return;
             }
             if *image_decode_budget == 0 {
                 // Defer remaining visible image decodes to the next frame for instant first paint.
@@ -2462,7 +2463,7 @@ impl ClipboardApp {
                     );
                 }
                 ctx.request_repaint();
-                return ItemAction::None;
+                return;
             }
             *image_decode_budget -= 1;
         }
@@ -2470,10 +2471,7 @@ impl ClipboardApp {
         let texture = texture_cache.get_or_load(item.id, db, ctx);
 
         if let Some(texture) = texture {
-            let img_widget = egui::Image::new(texture)
-                .max_size(egui::vec2(340.0, 160.0))
-                .sense(egui::Sense::click());
-            let response = ui.add(img_widget);
+            ui.add(egui::Image::new(texture).max_size(egui::vec2(340.0, 160.0)));
 
             if let (Some(w), Some(h)) = (item.width, item.height) {
                 ui.label(
@@ -2482,23 +2480,12 @@ impl ClipboardApp {
                         .color(crate::theme::text_secondary(is_dark)),
                 );
             }
-
-            if response.clicked() {
-                return ItemAction::CopyImage(item.id);
-            }
-            if response.hovered() {
-                ui.output_mut(|o| {
-                    o.cursor_icon = egui::CursorIcon::PointingHand;
-                });
-            }
         } else {
             ui.label(
                 egui::RichText::new("Failed to load image preview")
                     .color(crate::theme::text_secondary(is_dark)),
             );
         }
-
-        ItemAction::None
     }
 }
 
