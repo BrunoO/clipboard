@@ -69,6 +69,11 @@ impl ClipboardApp {
                 self.render_scripts_settings_group(ui, is_dark);
                 ui.add_space(10.0);
 
+                if crate::platform::shell_history_import_supported() {
+                    self.render_shell_history_settings_group(ui, is_dark);
+                    ui.add_space(10.0);
+                }
+
                 self.render_logging_settings_group(ui, is_dark);
                 ui.add_space(10.0);
 
@@ -1352,6 +1357,35 @@ impl ClipboardApp {
         });
     }
 
+    fn render_shell_history_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let mut open_picker = false;
+        Self::settings_card(ui, is_dark, |ui| {
+            ui.label(
+                egui::RichText::new(format!("{} Shell History", icons::TERMINAL))
+                    .color(crate::theme::text_primary(is_dark))
+                    .strong(),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Search your local Bash or Zsh history and pin useful commands into your encrypted vault. History files are read-only and commands are never executed.",
+                )
+                .color(crate::theme::text_secondary(is_dark))
+                .size(11.0),
+            );
+            ui.add_space(8.0);
+            if ui
+                .button(format!("{} Pin from Shell History…", icons::TERMINAL))
+                .on_hover_text("Open the shell history picker to search and pin reusable commands.")
+                .clicked()
+            {
+                open_picker = true;
+            }
+        });
+        if open_picker {
+            self.open_shell_history_import();
+        }
+    }
+
     fn render_about_settings_group(ui: &mut egui::Ui, is_dark: bool) {
         Self::settings_card(ui, is_dark, |ui| {
             ui.label(
@@ -1364,7 +1398,7 @@ impl ClipboardApp {
                 egui::RichText::new(concat!(
                     "CipherClipboard v",
                     env!("CARGO_PKG_VERSION"),
-                    "\nA secure, platform-native clipboard manager with SQLCipher 256-bit AES encryption."
+                    "\nA developer-centric encrypted clipboard & snippet vault with SQLCipher 256-bit AES encryption."
                 ))
                 .color(crate::theme::text_secondary(is_dark))
                 .size(11.0),

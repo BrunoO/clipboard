@@ -53,107 +53,8 @@ impl ClipboardApp {
         let filtered_indices = self.get_filtered_indices();
 
         egui::CentralPanel::default().show(ui, |ui| {
-            self.render_pinned_import_button(ui, filter);
-
             if filtered_indices.is_empty() {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(20.0);
-                    let (empty_icon, empty_title, empty_hint) = match filter {
-                        ContentFilter::All => (
-                            icons::SHIELD_CHECK,
-                            "Your Encrypted Vault is Ready",
-                            "Copy text, code, colors, or screenshots in any application to securely save them here.",
-                        ),
-                        ContentFilter::Text => (
-                            icons::FILE_TEXT,
-                            "No Plain Text Clippings",
-                            "Text clips you copy will appear here with instant formatting tools.",
-                        ),
-                        ContentFilter::Links => (
-                            icons::LINK,
-                            "No Links Saved Yet",
-                            "URLs you copy will be bookmarked here with 1-click browser launch.",
-                        ),
-                        ContentFilter::Code => (
-                            icons::CODE,
-                            "No Code Snippets Found",
-                            "Programming snippets will be automatically highlighted with syntax colors.",
-                        ),
-                        ContentFilter::Colors => (
-                            icons::PALETTE,
-                            "No Colors Captured",
-                            "HEX, RGB, HSL, and CSS color codes will render as interactive enameled swatches.",
-                        ),
-                        ContentFilter::Pinned => (
-                            icons::PUSH_PIN,
-                            "No Pinned Items Yet",
-                            "Pin important clips, snippets, links, images, or save secrets to keep them protected from pruning and Clear All.",
-                        ),
-                        ContentFilter::Image => (
-                            icons::IMAGE,
-                            "No Images Captured",
-                            "Screenshots and images copied to your clipboard will be previewed here.",
-                        ),
-                    };
-
-                    let card_fill = crate::theme::card_fill(is_dark, false);
-                    let card_stroke = crate::theme::card_stroke(is_dark, false);
-                    let card_shadow = crate::theme::card_shadow(is_dark, false);
-
-                    egui::Frame::group(ui.style())
-                        .corner_radius(12)
-                        .fill(card_fill)
-                        .stroke(card_stroke)
-                        .shadow(card_shadow)
-                        .inner_margin(egui::Margin::symmetric(24, 20))
-                        .show(ui, |ui| {
-                            ui.set_max_width(320.0);
-                            ui.vertical_centered(|ui| {
-                                let accent = crate::theme::accent_color(is_dark);
-                                let halo_fill = if is_dark {
-                                    egui::Color32::from_rgba_premultiplied(35, 45, 65, 120)
-                                } else {
-                                    egui::Color32::from_rgba_premultiplied(225, 238, 255, 200)
-                                };
-
-                                egui::Frame::new()
-                                    .corner_radius(22)
-                                    .fill(halo_fill)
-                                    .stroke(egui::Stroke::new(1.0, accent))
-                                    .inner_margin(egui::Margin::same(10))
-                                    .show(ui, |ui| {
-                                        ui.label(icons::outlined(empty_icon).size(24.0).color(accent));
-                                    });
-
-                                ui.add_space(12.0);
-
-                                ui.label(
-                                    egui::RichText::new(empty_title)
-                                        .size(14.0)
-                                        .strong()
-                                        .color(crate::theme::text_primary(is_dark)),
-                                );
-
-                                ui.add_space(4.0);
-
-                                ui.label(
-                                    egui::RichText::new(empty_hint)
-                                        .size(11.5)
-                                        .line_height(Some(16.0))
-                                        .color(crate::theme::text_secondary(is_dark)),
-                                );
-
-                                ui.add_space(16.0);
-
-                                ui.horizontal_wrapped(|ui| {
-                                    let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
-                                    Self::render_tip_chip(ui, &format!("{mod_name}+C"), "Capture", is_dark);
-                                    Self::render_tip_chip(ui, &format!("{mod_name}+1..9"), "Paste", is_dark);
-                                    Self::render_tip_chip(ui, "ESC", "Dismiss", is_dark);
-                                });
-                            });
-                        });
-                });
+                self.render_empty_state_card(ui, filter, is_dark);
                 return;
             }
 
@@ -161,22 +62,135 @@ impl ClipboardApp {
         });
     }
 
-    fn render_pinned_import_button(&mut self, ui: &mut egui::Ui, filter: ContentFilter) {
-        if filter != ContentFilter::Pinned || !crate::platform::shell_history_import_supported() {
-            return;
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .button(format!("{} Import Shell History…", icons::CODE))
-                .on_hover_text(
-                    "Review commands from a Bash or Zsh history file and pin selected entries.",
-                )
-                .clicked()
-            {
+    fn render_empty_state_card(&mut self, ui: &mut egui::Ui, filter: ContentFilter, is_dark: bool) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(20.0);
+            let (empty_icon, empty_title, empty_hint) = match filter {
+                ContentFilter::All => (
+                    icons::SHIELD_CHECK,
+                    "Your Encrypted Vault is Ready",
+                    "Copy text, code, colors, or screenshots in any application to securely save them here.",
+                ),
+                ContentFilter::Text => (
+                    icons::FILE_TEXT,
+                    "No Plain Text Clippings",
+                    "Text clips you copy will appear here with instant formatting tools.",
+                ),
+                ContentFilter::Links => (
+                    icons::LINK,
+                    "No Links Saved Yet",
+                    "URLs you copy will be bookmarked here with 1-click browser launch.",
+                ),
+                ContentFilter::Code => (
+                    icons::CODE,
+                    "No Code Snippets Found",
+                    "Programming snippets will be automatically highlighted with syntax colors.",
+                ),
+                ContentFilter::Colors => (
+                    icons::PALETTE,
+                    "No Colors Captured",
+                    "HEX, RGB, HSL, and CSS color codes will render as interactive enameled swatches.",
+                ),
+                ContentFilter::Pinned => (
+                    icons::PUSH_PIN,
+                    "No Pinned Items Yet",
+                    "Pin important clips, snippets, links, images, or save secrets to keep them protected from pruning and Clear All.",
+                ),
+                ContentFilter::Image => (
+                    icons::IMAGE,
+                    "No Images Captured",
+                    "Screenshots and images copied to your clipboard will be previewed here.",
+                ),
+            };
+
+            let card_fill = crate::theme::card_fill(is_dark, false);
+            let card_stroke = crate::theme::card_stroke(is_dark, false);
+            let card_shadow = crate::theme::card_shadow(is_dark, false);
+
+            let mut open_shell_import = false;
+            egui::Frame::group(ui.style())
+                .corner_radius(12)
+                .fill(card_fill)
+                .stroke(card_stroke)
+                .shadow(card_shadow)
+                .inner_margin(egui::Margin::symmetric(24, 20))
+                .show(ui, |ui| {
+                    ui.set_max_width(320.0);
+                    ui.vertical_centered(|ui| {
+                        let accent = crate::theme::accent_color(is_dark);
+                        let halo_fill = if is_dark {
+                            egui::Color32::from_rgba_premultiplied(35, 45, 65, 120)
+                        } else {
+                            egui::Color32::from_rgba_premultiplied(225, 238, 255, 200)
+                        };
+
+                        egui::Frame::new()
+                            .corner_radius(22)
+                            .fill(halo_fill)
+                            .stroke(egui::Stroke::new(1.0, accent))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.label(icons::outlined(empty_icon).size(24.0).color(accent));
+                            });
+
+                        ui.add_space(12.0);
+
+                        ui.label(
+                            egui::RichText::new(empty_title)
+                                .size(14.0)
+                                .strong()
+                                .color(crate::theme::text_primary(is_dark)),
+                        );
+
+                        ui.add_space(4.0);
+
+                        ui.label(
+                            egui::RichText::new(empty_hint)
+                                .size(11.5)
+                                .line_height(Some(16.0))
+                                .color(crate::theme::text_secondary(is_dark)),
+                        );
+
+                        if filter == ContentFilter::Pinned
+                            && Self::render_pinned_empty_shell_cta(ui, accent)
+                        {
+                            open_shell_import = true;
+                        }
+
+                        ui.add_space(16.0);
+
+                        ui.horizontal_wrapped(|ui| {
+                            let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
+                            Self::render_tip_chip(ui, &format!("{mod_name}+C"), "Capture", is_dark);
+                            Self::render_tip_chip(ui, &format!("{mod_name}+1..9"), "Paste", is_dark);
+                            Self::render_tip_chip(ui, "ESC", "Dismiss", is_dark);
+                        });
+                    });
+                });
+            if open_shell_import {
                 self.open_shell_history_import();
             }
         });
-        ui.add_space(6.0);
+    }
+
+    fn render_pinned_empty_shell_cta(ui: &mut egui::Ui, accent: egui::Color32) -> bool {
+        if !crate::platform::shell_history_import_supported() {
+            return false;
+        }
+        ui.add_space(12.0);
+        ui.add(
+            egui::Button::new(icons::label_job(
+                icons::TERMINAL,
+                false,
+                "Pin from Shell History…",
+                12.0,
+                accent,
+            ))
+            .corner_radius(crate::theme::pill_rounding())
+            .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.65))),
+        )
+        .on_hover_text("Search your Bash or Zsh history and pin reusable commands to your vault.")
+        .clicked()
     }
 
     fn render_tip_chip(ui: &mut egui::Ui, key: &str, label: &str, is_dark: bool) {

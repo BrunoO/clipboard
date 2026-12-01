@@ -1,21 +1,22 @@
 # CipherClipboard 📋🔒
 
-A fast, encrypted cross-platform clipboard manager written in Rust.
+A fast, developer-centric **encrypted clipboard & snippet vault** written in Rust.
 
 > [!NOTE]
 > **Platform testing status:** Currently, only the **macOS** and **Windows** builds have been reasonably tested in real-world use. The **Linux** build compiles and passes CI checks, but has not yet been tested on a live Linux desktop.
 
-CipherClipboard runs quietly in the background, instantly captures copied text and images, and stores everything in an AES-256 encrypted database secured primarily by your operating system's native keyring (with a restricted local-key fallback when the keyring is unavailable).
+CipherClipboard runs quietly in the background, instantly captures copied text, code, commands, colors, and images, and stores everything in an AES-256 encrypted SQLCipher vault secured by your operating system's native keyring (with a restricted local-key fallback when the keyring is unavailable). Beyond ordinary clipboard history, it is designed as a durable local workspace for developers: pin reusable commands and annotated snippets, sanitize code and logs for AI assistants, run sandboxed Rhai transforms, and curate hard-to-remember commands straight from your shell history.
 
 ### Key Features
 * **Full-Database Encryption at Rest:** Zero-knowledge 256-bit AES encryption powered by **SQLCipher** (`rusqlite` bundled build).
 * **Native Keyring Security (with fallback):** Automatic key generation and storage in macOS Keychain, Windows Credential Manager, or Linux Secret Service via [`keyring`](https://github.com/hwchen/keyring-rs), with a restricted local `.encryption_key` fallback if the keyring is unavailable.
 * **Smart Secret Detection & Masking:** Automatically detects and masks API tokens, private keys, JWTs, database URLs, and high-entropy passwords with toggleable visibility.
-* **Encrypted Annotations, Pinning & Direct Secret Entry:** Add labels/notes to any entry, pin important snippets/links/images/secrets to keep them out of pruning and bulk clear (independently from Secret masking), and save secrets directly without touching the OS clipboard.
+* **Encrypted Annotations, Pinning & Direct Secret Entry:** Add labels/notes to any entry, pin important snippets, shell commands, links, images, or secrets to keep them out of pruning and bulk clear (independently from Secret masking), and save secrets directly without touching the OS clipboard.
+* **Shell History Curation (macOS):** Search your local Bash or Zsh history (read-only, never executed, with Zsh metafication decoding and noise filters for useful/repeated/multiline commands) and pin reusable commands directly into your encrypted vault from **Settings → Shell History** or the empty **Pinned** view.
 * **Transient & Password Manager Protection:** Automatically respects conceal flags from password managers (1Password, Bitwarden, KeePass, Apple Keychain).
 * **Cross-Platform Immediate-Mode GUI:** Responsive interface built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows and high WCAG contrast themes (Dark, Light, System).
 * **Developer Utilities:** In-line syntax highlighting for 11 languages, interactive CSS/Hex/RGB/HSL color palette extraction, and built-in cryptographically secure password & passphrase generator.
-* **Text Transformations & AI Prompt Prep:** One-click card menu transformations (with live hover previews) for cleanup, case/line operations, JSON/Base64/URL tools, and **AI & Prompt** presets that sanitize and format code, logs, or spreadsheets before pasting into Microsoft 365 Copilot or AI coding agents.
+* **Text & Image Transformations + AI Prompt Prep:** One-click card menu transformations (with live hover previews) for cleanup, case/line operations, JSON/Base64/URL tools, sandboxed Rhai scripts, and **AI & Prompt** presets that sanitize and format code, logs, or spreadsheets before pasting into Microsoft 365 Copilot or AI coding agents.
 * **Global Shortcuts & Fast Recall:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration and optional auto-paste, plus **Paste Next (Paste Stack)** (`Cmd+Option+V` / `Ctrl+Alt+V`) to paste multiple copied entries sequentially without opening the window.
 * **Paste Stack (LIFO / FIFO):** Paste copied text, secrets, or images one by one in **LIFO ↓** (newest-first, default) or **FIFO ↑** order by placing the directional `NEXT` marker on any older entry (hover button, right-click menu, or `Cmd/Ctrl+Shift+M`). Any new copy automatically resets back to LIFO.
 * **Lossless PNG Image Storage:** Efficient PNG encoding for clipboard images via [`image`](https://crates.io/crates/image).
@@ -132,11 +133,12 @@ cipherclipboard/
 ├── scripts/              # Local CI pre-flight guardrails & release packaging
 ├── src/
 │   ├── main.rs           # Entry point, panic hook, single-instance lock & eframe launcher
-│   ├── app/              # egui UI layout, history view, password generator & settings
+│   ├── app/              # egui UI layout, history view, password generator, shell picker & settings
 │   │   ├── mod.rs
 │   │   ├── history_view.rs
 │   │   ├── generator_view.rs
-│   │   └── settings_view.rs
+│   │   ├── settings_view.rs
+│   │   └── shell_history_import.rs
 │   ├── db.rs             # rusqlite + SQLCipher encrypted database wrapper & migrations
 │   ├── crypto.rs         # OS Keyring integration & cryptographic key generation
 │   ├── hotkey.rs         # Global shortcut registration & listener thread
@@ -144,7 +146,8 @@ cipherclipboard/
 │   ├── logging.rs        # In-memory diagnostics ring-buffer & file logging
 │   ├── tray.rs           # Windows system tray icon & context menu lifecycle
 │   ├── secret.rs         # Heuristic detection & masking for credentials and API keys
-│   ├── script.rs         # Sandboxed Rhai engine for user-defined text transformations
+│   ├── shell_history.rs  # Bounded, read-only Bash/Zsh history parsers (with Zsh un-metafication)
+│   ├── script.rs         # Sandboxed Rhai engine for user-defined text & image transformations
 │   ├── transform.rs      # Deterministic text transformations & AI prompt preparation presets
 │   ├── code.rs           # Multi-language syntax detection & highlighting sections
 │   ├── color.rs          # Hex/RGB/HSL color parsing & swatch previews

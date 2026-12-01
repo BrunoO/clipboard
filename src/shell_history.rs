@@ -10,7 +10,6 @@ pub(crate) const MAX_HISTORY_FILE_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const MAX_PARSED_COMMANDS: usize = 20_000;
 pub(crate) const MAX_COMMAND_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_IMPORT_COMMANDS: usize = 500;
-pub(crate) const PREVIEW_PAGE_SIZE: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum HistoryFormat {
@@ -58,6 +57,16 @@ pub(crate) struct HistoryCommand {
     pub(crate) potentially_sensitive: bool,
 }
 
+impl HistoryCommand {
+    /// Heuristic filter that hides short, single-token shell noise (such as `ls`, `pwd`, `cd ..`,
+    /// or `git status`) so reusable multi-argument or multiline commands surface first.
+    #[must_use]
+    pub(crate) fn is_useful(&self) -> bool {
+        let trimmed = self.command.trim();
+        trimmed.contains('\n') || (trimmed.len() >= 18 && trimmed.contains(' '))
+    }
+}
+
 pub(crate) struct ParsedHistory {
     pub(crate) commands: Vec<HistoryCommand>,
     pub(crate) skipped_invalid_encoding: usize,
@@ -98,6 +107,24 @@ impl std::fmt::Display for HistoryImportError {
 
 impl std::error::Error for HistoryImportError {}
 
+/// Decodes Zsh's metafication encoding (`0x83` followed by `byte ^ 0x20`) back into raw UTF-8
+/// bytes so non-ASCII paths and characters in `.zsh_history` are preserved instead of being
+/// treated as invalid UTF-8.
+fn unmetafy_zsh_bytes(raw: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(raw.len()));
+    let mut idx = 0;
+    while idx < raw.len() {
+        if raw[idx] == 0x83 && idx + 1 < raw.len() {
+            out.push(raw[idx + 1] ^ 0x20);
+            idx += 2;
+        } else {
+            out.push(raw[idx]);
+            idx += 1;
+        }
+    }
+    out
+}
+
 /// Reads and parses a bounded history file without invoking a shell or logging its contents.
 pub(crate) fn parse_history_file(
     path: &Path,
@@ -129,7 +156,11 @@ pub(crate) fn parse_history_file(
         return Err(HistoryImportError::FileTooLarge);
     }
 
-    let text = Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned());
+    let decoded_bytes = match format {
+        HistoryFormat::Zsh => unmetafy_zsh_bytes(&bytes),
+        HistoryFormat::Bash => bytes,
+    };
+    let text = Zeroizing::new(String::from_utf8_lossy(&decoded_bytes).into_owned());
     let mut parsed = match format {
         HistoryFormat::Bash => parse_bash(text.as_str())?,
         HistoryFormat::Zsh => parse_zsh(text.as_str())?,
@@ -336,6 +367,9 @@ fn push_command(
     if command.trim().is_empty() {
         return Ok(());
     }
+    if command.contains('\0') {
+        return Err(HistoryImportError::InvalidCommand);
+    }
     if command.len() > MAX_COMMAND_BYTES {
         return Err(HistoryImportError::CommandTooLarge);
     }
@@ -487,5 +521,59 @@ mod tests {
             parse_history_file(file.path(), HistoryFormat::Zsh),
             Err(HistoryImportError::FileTooLarge)
         ));
+    }
+
+    #[test]
+    fn zsh_metafied_utf8_bytes_are_decoded_without_skipping() {
+        // "café" in UTF-8 is [0x63, 0x61, 0x66, 0xc3, 0xa9];
+        // Zsh metafies bytes in 0x83..=0x9f or special meta bytes, e.g. 0x83 + (0x83 ^ 0x20) = 0x83 0xa3
+        // Let's encode "echo café\n" where 0xa9 is metafied as [0x83, 0xa9 ^ 0x20] = [0x83, 0x89].
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let contents: &[u8] = &[
+            b'e',
+            b'c',
+            b'h',
+            b'o',
+            b' ',
+            b'c',
+            b'a',
+            b'f',
+            0xc3,
+            0x83,
+            0xa9 ^ 0x20,
+            b'\n',
+        ];
+        std::fs::write(file.path(), contents).unwrap();
+
+        let parsed = parse_history_file(file.path(), HistoryFormat::Zsh).unwrap();
+        assert_eq!(parsed.skipped_invalid_encoding, 0);
+        assert_eq!(parsed.commands.len(), 1);
+        assert_eq!(parsed.commands[0].command.as_str(), "echo café");
+    }
+
+    #[test]
+    fn single_line_nul_byte_is_rejected_consistently() {
+        assert!(matches!(
+            parse_bash("echo a\0b\n"),
+            Err(HistoryImportError::InvalidCommand)
+        ));
+    }
+
+    #[test]
+    fn useful_command_filter_hides_short_noise_and_keeps_reusable_commands() {
+        let parsed = parse_zsh(
+            "ls\npwd\ngit status\ndocker compose up -d --build\nprintf 'hi' \\\n  world\n",
+        )
+        .unwrap();
+        let useful: Vec<&str> = parsed
+            .commands
+            .iter()
+            .filter(|cmd| cmd.is_useful())
+            .map(|cmd| cmd.command.as_str())
+            .collect();
+        assert_eq!(
+            useful,
+            vec!["docker compose up -d --build", "printf 'hi' \\\n  world"]
+        );
     }
 }

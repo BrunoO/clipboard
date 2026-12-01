@@ -1,34 +1,33 @@
-# Shell History Import — First-Version Specification
+# Shell History Curation ("Pin from Shell History") — Specification
 
-**Status:** Draft
-**Scope:** Detect common shell-history files, let the user choose a source, review its commands, and add only selected commands as pinned history items.
+**Status:** Implemented (macOS Bash/Zsh v1 — single-screen Search & Pin picker)
+**Scope:** Detect common shell-history files, auto-load the default source into a single-screen search-and-pin picker, filter out short shell noise, and pin individual commands into CipherClipboard’s encrypted vault.
 
 ## 1. Problem and Goal
 
-Shell history is a useful record of past work, but it is chronological and noisy: useful commands sit among one-offs, typos, and repeated experiments. Users may want to promote a few complex or hard-to-remember commands into CipherClipboard’s durable, searchable pinned list.
+CipherClipboard is a **developer-centric encrypted clipboard & snippet vault**. One of the biggest cold-start problems with a Pinned/Snippets list is that it begins empty, while a developer’s most valuable, hard-to-remember commands (`docker`, `ffmpeg`, `openssl`, `git`, `kubectl`, `ssh`) are already sitting in chronological, noisy shell history files among one-offs and typos.
 
-The feature should make that curation easy without requiring users to know shell history filenames or formats. CipherClipboard should automatically find common history files, offer a file browser when it cannot find the user’s history, and show a review step before importing anything.
+The feature makes curating reusable commands effortless without requiring users to know history filenames or formats, and without turning a lightweight curation task into a multi-step bulk-import wizard.
 
-This is a **curation workflow**, not a replacement for a terminal’s history search or a general shell-history archive.
+This is a **search-and-pin curation workflow**, not a bulk history dump, terminal history replacement, or command runner.
 
 ## 2. Product Decisions
 
-- **Detection is automatic; import is not.** Opening the import flow may discover and list common history files. It must not import or pin commands until the user chooses a source, reviews the preview, selects commands, and confirms.
-- **Selected commands are pinned.** Unselected commands are not added as unpinned history.
-- **Use the existing pinned history for v1.** Store selected command text as existing Text/Code history items, retaining normal search, annotations, copy, and pin behavior. Do not add a separate command library or command-execution feature.
-- **Never execute commands.** Importing, previewing, copying, or selecting a command must not invoke a shell or run the command.
+- **Auto-load for reading; never auto-pin.** Opening the picker automatically detects common history files and loads the first detected source read-only so the user can search immediately. Nothing is ever written to the database until the user clicks **+ Pin** on a specific command.
+- **Selected commands are pinned.** Only explicitly pinned commands are stored in the encrypted SQLCipher vault (`is_pinned = true`).
+- **Use the existing pinned vault for v1.** Store pinned command text as existing Text/Code history items, retaining normal search, annotations, copy, and pin behavior. Do not add a separate command library or command-execution feature.
+- **Never execute commands.** Previewing, searching, pinning, or copying a command must never invoke a shell or run the command.
 - **Read source files only.** Never modify, truncate, clear, or rewrite shell-history files.
+- **Keep daily Pinned chrome clean.** Surface **Pin from Shell History…** in **Settings → Shell History** and inside the **Pinned** empty-state card rather than taking permanent header space in the daily Pinned list.
 
 ## 3. User Flow
 
-1. The user chooses **Import Shell History** from History or the Pinned view.
-2. CipherClipboard checks common locations and displays detected sources by shell name, file path, and basic file metadata such as size. If no source is detected, explain that custom history locations are possible and offer **Browse…**.
-3. The user selects one detected source or chooses a file with **Browse…**. Do not combine several sources automatically; the user can repeat the flow for another shell.
-4. CipherClipboard parses the file and opens a preview. Show commands as read-only rows with available timestamp, duplicate count, and a sensitive-content warning.
-5. The user searches, filters, and checks the commands to keep. Start with **no commands selected**. Provide explicit actions such as **Select visible** and **Select newest 50**; always show the selected count.
-6. On confirmation, add only selected commands as pinned history items. Report how many were added, promoted from existing unpinned entries, already pinned, or skipped.
-
-If parsing fails or the source changes while being read, show an actionable error and do not import partial results.
+1. The user opens **Pin from Shell History…** from **Settings → Shell History** or from the empty **Pinned** view.
+2. CipherClipboard checks standard locations, auto-loads the first detected source read-only, and opens a single-screen card picker styled in CipherClipboard’s native card & pill theme. A compact header bar lets the user switch detected sources or click **Browse…** for a custom file (with an inline format switcher when browsing a custom file).
+3. Commands are shown newest-first with exact duplicates collapsed (`×N` badge) and a default **Useful** filter pill that hides short single-token noise (`ls`, `pwd`, `cd ..`, `git status`), alongside **All**, **Repeated**, and **Multiline** filter pills and instant `Cmd/Ctrl+F` search.
+4. Clicking **+ Pin** on a command card immediately pins it to the encrypted vault (promoting existing entries in place without losing annotations) and flips the card badge to **✓ Pinned**.
+5. Commands flagged by `secret::is_likely_secret` display a **Sensitive** warning pill and **⚠ Pin…** button; clicking it opens an inline confirmation bar right inside that card before pinning.
+6. If parsing fails or exceeds safety bounds, show an actionable warning without writing anything to the database.
 
 ## 4. Automatic Source Detection
 

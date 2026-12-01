@@ -3,7 +3,7 @@ name = "cipherclipboard"
 version = "0.3.3"
 edition = "2021"
 rust-version = "1.95"
-description = "A simple, encrypted cross-platform clipboard manager in Rust"
+description = "A developer-centric encrypted clipboard & snippet vault in Rust"
 authors = ["BrunoO"]
 license = "MIT"
 repository = "https://github.com/BrunoO/clipboard"
@@ -21,7 +21,7 @@ icon = ["assets/icon.icns"]
 version = "0.3.3"
 copyright = "Copyright (c) 2026 BrunoO"
 category = "Utility"
-short_description = "Encrypted Clipboard Manager"
+short_description = "Developer-Centric Encrypted Clipboard & Snippet Vault"
 
 [package.metadata.bundle.macos]
 info-plist = { NSKeychainUsageDescription = "CipherClipboard stores your database encryption key securely in macOS Keychain so your clipboard history remains encrypted and accessible only to you." }
