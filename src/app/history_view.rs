@@ -230,6 +230,35 @@ impl ClipboardApp {
             });
     }
 
+    fn resolve_visible_history_limit(
+        &mut self,
+        filtered_indices: &[usize],
+        next_marker_id: Option<i64>,
+        should_scroll_marker: bool,
+    ) -> usize {
+        let mut visible_limit = self
+            .dialogs
+            .history_visible_limit
+            .max(super::HISTORY_VISIBLE_BATCH_STEP);
+        if self.selected_index >= visible_limit {
+            visible_limit = self.selected_index + 1;
+            self.dialogs.history_visible_limit = visible_limit;
+        }
+        if should_scroll_marker {
+            if let Some(marker_slot) = next_marker_id.and_then(|marker_id| {
+                filtered_indices
+                    .iter()
+                    .position(|&idx| self.items.get(idx).is_some_and(|it| it.id == marker_id))
+            }) {
+                if marker_slot >= visible_limit {
+                    visible_limit = marker_slot + 1;
+                    self.dialogs.history_visible_limit = visible_limit;
+                }
+            }
+        }
+        visible_limit
+    }
+
     fn render_items_scroll_area(
         &mut self,
         ui: &mut egui::Ui,
@@ -250,13 +279,20 @@ impl ClipboardApp {
         // Cap fresh PNG decodes per frame so summoning a history with many images stays snappy.
         let mut image_decode_budget: usize = 2;
 
+        let visible_limit = self.resolve_visible_history_limit(
+            filtered_indices,
+            next_marker_id,
+            should_scroll_marker,
+        );
+        let visible_count = filtered_indices.len().min(visible_limit);
+
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let mut action = ItemAction::None;
                 let mut clicked_slot: Option<usize> = None;
 
-                for (slot, &idx) in filtered_indices.iter().enumerate() {
+                for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
                     if let Some(item) = self.items.get(idx) {
                         let is_selected = slot == self.selected_index;
                         let shortcut_num = if slot < 9 { Some(slot + 1) } else { None };
@@ -313,6 +349,23 @@ impl ClipboardApp {
                         }
                     }
                     ui.add_space(4.0);
+                }
+
+                if visible_count < filtered_indices.len() {
+                    let remaining = filtered_indices.len() - visible_count;
+                    ui.add_space(4.0);
+                    ui.vertical_centered(|ui| {
+                        if ui
+                            .button(format!(
+                                "Show more ({remaining} remaining — or search to filter)"
+                            ))
+                            .clicked()
+                        {
+                            self.dialogs.history_visible_limit =
+                                visible_limit + super::HISTORY_VISIBLE_BATCH_STEP;
+                        }
+                    });
+                    ui.add_space(8.0);
                 }
 
                 if let Some(slot) = clicked_slot {

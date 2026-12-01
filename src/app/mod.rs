@@ -277,6 +277,43 @@ impl AppServices {
 }
 
 /// Ephemeral dialog and modal interaction state.
+pub(super) const HISTORY_VISIBLE_BATCH_STEP: usize = 150;
+
+/// Computes the total on-disk footprint of the `SQLCipher` database and its WAL/SHM sidecars.
+pub(super) fn db_disk_size_bytes(data_dir: &std::path::Path) -> u64 {
+    [
+        "clipboard_history.db",
+        "clipboard_history.db-wal",
+        "clipboard_history.db-shm",
+    ]
+    .iter()
+    .map(|name| std::fs::metadata(data_dir.join(name)).map_or(0, |m| m.len()))
+    .sum()
+}
+
+/// Formats a byte count into a compact human-readable size label (B, KB, MB, GB).
+pub(super) fn format_byte_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+
+    if bytes >= GB {
+        let whole = bytes / GB;
+        let tenths = (bytes % GB) * 10 / GB;
+        format!("{whole}.{tenths} GB")
+    } else if bytes >= MB {
+        let whole = bytes / MB;
+        let tenths = (bytes % MB) * 10 / MB;
+        format!("{whole}.{tenths} MB")
+    } else if bytes >= KB {
+        let whole = bytes / KB;
+        let tenths = (bytes % KB) * 10 / KB;
+        format!("{whole}.{tenths} KB")
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default)]
 pub(crate) struct DialogState {
@@ -300,6 +337,8 @@ pub(crate) struct DialogState {
     pub(crate) annotation_notes_input: String,
     pub(crate) shell_history_import: shell_history_import::ShellHistoryImportState,
     pub(crate) settings_section: settings_view::SettingsSection,
+    pub(crate) history_visible_limit: usize,
+    pub(crate) db_size_bytes: u64,
 }
 
 /// Stack stepping direction for Paste Next (§7).
@@ -593,7 +632,10 @@ impl ClipboardApp {
             password_gen,
             revealed_secrets: HashSet::new(),
             pending_clipboard_clear: None,
-            dialogs: DialogState::default(),
+            dialogs: DialogState {
+                db_size_bytes: db_disk_size_bytes(&data_dir),
+                ..DialogState::default()
+            },
             scroll_to_selected: false,
             current_is_dark: None,
             title_bar_dark_mode: None,
@@ -621,6 +663,7 @@ impl ClipboardApp {
                 self.filter_counts = FilterCounts::from_items(&self.items);
                 let active_ids: HashSet<i64> = self.items.iter().map(|it| it.id).collect();
                 self.texture_cache.retain_active(&active_ids);
+                self.dialogs.db_size_bytes = db_disk_size_bytes(&self.data_dir);
             }
             Err(error) => {
                 crate::logging::log_message(
@@ -1894,6 +1937,9 @@ impl ClipboardApp {
             self.last_query_cached = self.search_query.clone();
             self.selected_index = 0;
             self.scroll_to_selected = true;
+            if query_changed {
+                self.dialogs.history_visible_limit = HISTORY_VISIBLE_BATCH_STEP;
+            }
         }
     }
 
@@ -1965,6 +2011,7 @@ impl ClipboardApp {
             self.selected_index = 0;
             self.focus_search_input = true;
             self.scroll_to_selected = true;
+            self.dialogs.history_visible_limit = HISTORY_VISIBLE_BATCH_STEP;
         }
     }
 
@@ -2317,24 +2364,29 @@ impl ClipboardApp {
 
     /// Renders the key-storage status shown when no toast is active.
     fn render_storage_status(&self, ui: &mut egui::Ui, is_dark: bool) {
+        let size_segment = if self.dialogs.db_size_bytes > 0 {
+            format!(" • {}", format_byte_size(self.dialogs.db_size_bytes))
+        } else {
+            String::new()
+        };
         let key_status = match self.key_storage_mode {
             crate::crypto::KeyStorageMode::OsKeyring => {
                 format!(
-                    "{} {} entries • SQLCipher encrypted",
+                    "{} {} entries{size_segment} • SQLCipher encrypted",
                     icons::SHIELD_CHECK,
                     self.items.len()
                 )
             }
             crate::crypto::KeyStorageMode::LocalFileFallback => {
                 format!(
-                    "{} {} entries • Local key file (keyring unavailable)",
+                    "{} {} entries{size_segment} • Local key file (keyring unavailable)",
                     icons::WARNING,
                     self.items.len()
                 )
             }
             crate::crypto::KeyStorageMode::LocalFileFallbackDegraded => {
                 format!(
-                    "{} {} entries • Local key file (permissions degraded)",
+                    "{} {} entries{size_segment} • Local key file (permissions degraded)",
                     icons::WARNING,
                     self.items.len()
                 )

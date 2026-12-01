@@ -1229,15 +1229,19 @@ impl ClipboardApp {
             is_dark,
             "History size limit",
             Some("Maximum unpinned items kept before automatic pruning (pinned items are never pruned)"),
-            116.0,
+            124.0,
             |ui| {
                 egui::ComboBox::from_id_salt("max_history_combo")
-                    .selected_text(format!("{max_hist} items"))
-                    .width(104.0)
+                    .selected_text(format_max_history_limit(max_hist))
+                    .width(112.0)
                     .show_ui(ui, |ui| {
-                        for limit in [50, 100, 200, 500, 1000] {
+                        for limit in [50, 100, 200, 500, 1000, 2500, 5000, 10000, 0] {
                             if ui
-                                .selectable_value(&mut max_hist, limit, format!("{limit} items"))
+                                .selectable_value(
+                                    &mut max_hist,
+                                    limit,
+                                    format_max_history_limit(limit),
+                                )
                                 .clicked()
                             {
                                 new_limit = Some(limit);
@@ -1322,13 +1326,18 @@ impl ClipboardApp {
 
         ui.add_space(10.0);
 
+        let vault_subtitle = format!(
+            "clipboard_history.db · {} · {} entries",
+            super::format_byte_size(self.dialogs.db_size_bytes),
+            self.items.len()
+        );
         Self::settings_card(ui, is_dark, |ui| {
             Self::settings_card_header(
                 ui,
                 is_dark,
                 icons::DATABASE,
                 "Vault Storage & Backup",
-                Some("Export or restore encrypted SQLCipher backups, inspect keyring storage, or clear unpinned history."),
+                Some(&vault_subtitle),
             );
             self.render_backup_restore_group(ui, is_dark);
         });
@@ -1790,5 +1799,13 @@ fn format_secret_clear_secs(secs: u64) -> String {
         "Off".to_string()
     } else {
         format!("{secs}s")
+    }
+}
+
+fn format_max_history_limit(limit: usize) -> String {
+    if limit == 0 {
+        "Unlimited".to_string()
+    } else {
+        format!("{limit} items")
     }
 }

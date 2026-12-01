@@ -886,7 +886,11 @@ impl Database {
         limit: usize,
         filter: Option<&str>,
     ) -> Result<Vec<RawRecentRow>, rusqlite::Error> {
-        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let limit_i64 = if limit == 0 {
+            i64::MAX
+        } else {
+            i64::try_from(limit).unwrap_or(i64::MAX)
+        };
         let search_pattern = filter.filter(|s| !s.trim().is_empty()).map(|search| {
             let escaped = search
                 .trim()
