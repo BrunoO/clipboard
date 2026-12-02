@@ -53,7 +53,9 @@ impl TransformCategory {
             Self::Case => {
                 "Convert text or identifiers between uppercase, lowercase, title, camel, snake, and kebab case"
             }
-            Self::Lines => "Sort, deduplicate, remove blank lines, or join lines with commas",
+            Self::Lines => {
+                "Sort, deduplicate, remove blank lines, or join lines with commas or semicolons"
+            }
             Self::Developer => {
                 "Prettify or minify JSON, encode or decode Base64, or quote file paths for your shell"
             }
@@ -131,6 +133,7 @@ pub(crate) enum TextTransform {
     DeduplicateLines,
     RemoveEmptyLines,
     JoinWithComma,
+    JoinWithSemicolon,
 
     // Developer & Encode
     JsonPrettify,
@@ -174,6 +177,7 @@ impl TextTransform {
         Self::DeduplicateLines,
         Self::RemoveEmptyLines,
         Self::JoinWithComma,
+        Self::JoinWithSemicolon,
         // Developer & Encode
         Self::JsonPrettify,
         Self::JsonMinify,
@@ -210,6 +214,7 @@ impl TextTransform {
             Self::DeduplicateLines => ("deduplicate_lines", "Deduplicate Lines"),
             Self::RemoveEmptyLines => ("remove_empty_lines", "Remove Empty Lines"),
             Self::JoinWithComma => ("join_with_comma", "Join Lines with Comma"),
+            Self::JoinWithSemicolon => ("join_with_semicolon", "Join Lines with Semicolon"),
             Self::JsonPrettify => ("json_prettify", "Prettify JSON"),
             Self::JsonMinify => ("json_minify", "Minify JSON"),
             Self::Base64Encode => ("base64_encode", "Base64 Encode"),
@@ -258,7 +263,8 @@ impl TextTransform {
             Self::SortLinesAsc
             | Self::DeduplicateLines
             | Self::RemoveEmptyLines
-            | Self::JoinWithComma => TransformCategory::Lines,
+            | Self::JoinWithComma
+            | Self::JoinWithSemicolon => TransformCategory::Lines,
             Self::JsonPrettify
             | Self::JsonMinify
             | Self::Base64Encode
@@ -319,6 +325,9 @@ impl TextTransform {
             Self::DeduplicateLines => "Remove duplicate lines while preserving original order",
             Self::RemoveEmptyLines => "Filter out empty or blank lines",
             Self::JoinWithComma => "Join non-empty lines with a comma delimiter",
+            Self::JoinWithSemicolon => {
+                "Join non-empty lines with a semicolon delimiter (ideal for email recipients)"
+            }
             Self::JsonPrettify => "Format JSON with clean 2-space indentation",
             Self::JsonMinify => "Compress JSON into a single compact line",
             Self::Base64Encode => "Encode plain text as Base64",
@@ -400,6 +409,12 @@ impl TextTransform {
             Self::JoinWithComma => {
                 format!("{} Copied comma-joined lines to clipboard!", icons::CHECK)
             }
+            Self::JoinWithSemicolon => {
+                format!(
+                    "{} Copied semicolon-joined lines to clipboard!",
+                    icons::CHECK
+                )
+            }
             Self::JsonPrettify => format!("{} Copied formatted JSON to clipboard!", icons::CHECK),
             Self::JsonMinify => format!("{} Copied minified JSON to clipboard!", icons::CHECK),
             Self::Base64Encode => {
@@ -438,7 +453,8 @@ impl TextTransform {
             | Self::SortLinesAsc
             | Self::DeduplicateLines
             | Self::RemoveEmptyLines
-            | Self::JoinWithComma => text.contains('\n'),
+            | Self::JoinWithComma
+            | Self::JoinWithSemicolon => text.contains('\n'),
             Self::CollapseWhitespace => text.chars().any(char::is_whitespace),
             Self::PrepareCodeForAi
             | Self::Uppercase
@@ -555,6 +571,7 @@ impl TextTransform {
             Self::DeduplicateLines => Ok(deduplicate_lines(input)),
             Self::RemoveEmptyLines => Ok(remove_empty_lines(input)),
             Self::JoinWithComma => Ok(join_with_comma(input)),
+            Self::JoinWithSemicolon => Ok(join_with_semicolon(input)),
             Self::JsonPrettify => {
                 crate::code::format_json(input).ok_or(TransformError::InvalidJson)
             }
@@ -691,14 +708,24 @@ fn remove_empty_lines(input: &str) -> String {
         .join("\n")
 }
 
-/// Joins non-empty lines with a comma delimiter.
-fn join_with_comma(input: &str) -> String {
+/// Joins non-empty trimmed lines with the given separator.
+fn join_non_empty_lines(input: &str, separator: &str) -> String {
     input
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(separator)
+}
+
+/// Joins non-empty lines with a comma delimiter.
+fn join_with_comma(input: &str) -> String {
+    join_non_empty_lines(input, ", ")
+}
+
+/// Joins non-empty lines with a semicolon delimiter.
+fn join_with_semicolon(input: &str) -> String {
+    join_non_empty_lines(input, "; ")
 }
 
 /// Minifies JSON payload into a single line.
@@ -3153,6 +3180,13 @@ mod tests {
         assert_eq!(deduplicate_lines(input), "banana\nApple\n\norange");
         assert_eq!(remove_empty_lines(input), "banana\nApple\nbanana\norange");
         assert_eq!(join_with_comma(input), "banana, Apple, banana, orange");
+        assert_eq!(join_with_semicolon(input), "banana; Apple; banana; orange");
+        assert_eq!(
+            TextTransform::JoinWithSemicolon
+                .apply("alice@acme.com\r\n bob@acme.com \r\n\r\ncarol@acme.com\r\n")
+                .unwrap(),
+            "alice@acme.com; bob@acme.com; carol@acme.com"
+        );
     }
 
     #[test]
