@@ -2084,6 +2084,7 @@ pub(super) fn extract_text_from_png(png_bytes: &[u8]) -> Result<String, String> 
 // Outbound native drag-and-drop (OLE DoDragDrop + multi-format IDataObject)
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::ref_as_ptr, clippy::inline_always)]
 mod drag_out {
     use std::cell::Cell;
     use std::ffi::OsStr;
@@ -2583,9 +2584,9 @@ mod drag_out {
             let mut effect = DROPEFFECT_NONE;
 
             NATIVE_DRAG_ACTIVE.store(true, Ordering::Release);
-            let _guard = ActiveDragGuard;
+            let active_guard = ActiveDragGuard;
             let hr = DoDragDrop(&data_object, &drop_source, DROPEFFECT_COPY, &raw mut effect);
-            drop(_guard);
+            drop(active_guard);
 
             if ole_init_ok {
                 OleUninitialize();
@@ -2740,8 +2741,8 @@ mod tests {
         };
         // SAFETY: Exercising our own in-process COM `IDataObject` implementation.
         unsafe {
-            assert_eq!(data_object.QueryGetData(&text_fmt), S_OK);
-            let mut text_medium = data_object.GetData(&text_fmt).unwrap();
+            assert_eq!(data_object.QueryGetData(&raw const text_fmt), S_OK);
+            let mut text_medium = data_object.GetData(&raw const text_fmt).unwrap();
             assert_eq!(text_medium.tymed, hglobal_tymed);
             ReleaseStgMedium(&raw mut text_medium);
 
@@ -2758,8 +2759,8 @@ mod tests {
                 lindex: 0,
                 tymed: istream_tymed,
             };
-            assert_eq!(data_object.QueryGetData(&contents_fmt), S_OK);
-            let mut contents_medium = data_object.GetData(&contents_fmt).unwrap();
+            assert_eq!(data_object.QueryGetData(&raw const contents_fmt), S_OK);
+            let mut contents_medium = data_object.GetData(&raw const contents_fmt).unwrap();
             assert_eq!(contents_medium.tymed, istream_tymed);
             let stream = contents_medium.u.pstm.as_ref().expect("IStream present");
             let mut buf = [0_u8; 32];

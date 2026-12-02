@@ -867,7 +867,7 @@ define_class!(
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no path"))
                 .and_then(|dest| std::fs::write(&dest, &self.ivars().file_bytes));
 
-            if let Ok(()) = write_res {
+            if write_res.is_ok() {
                 completion_handler.call((std::ptr::null_mut(),));
             } else {
                 // POSIX EIO = 5
