@@ -27,6 +27,7 @@ pub(super) enum ItemAction {
     TogglePin(i64),
     EditAnnotation(i64),
     SetPasteNextMarker(i64),
+    StartFormQueue(i64),
     Delete(i64),
     StartDrag {
         item_id: i64,
@@ -46,6 +47,7 @@ struct ItemRenderState {
     is_pulse: bool,
     paste_next_enabled: bool,
     is_next_marker: bool,
+    form_progress: Option<(usize, usize)>,
     is_newest_item: bool,
     is_minimal: bool,
     allow_drag: bool,
@@ -60,6 +62,8 @@ impl ClipboardApp {
         let filtered_indices = self.get_filtered_indices();
 
         egui::CentralPanel::default().show(ui, |ui| {
+            self.render_form_mode_banner(ui, is_dark);
+
             if filtered_indices.is_empty() {
                 if self.is_minimal_ui() {
                     self.render_minimal_empty_state(ui, is_dark);
@@ -71,6 +75,79 @@ impl ClipboardApp {
 
             self.render_items_scroll_area(ui, &filtered_indices, &ctx, is_dark);
         });
+    }
+
+    fn render_form_mode_banner(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let Some((_, current, total, next_cell)) = self.paste_stack.form_queue_status() else {
+            return;
+        };
+        let preview = if next_cell.is_empty() {
+            "(empty cell — advances)".to_string()
+        } else {
+            Self::format_display_preview(next_cell, 40).replace('\n', " ↵ ")
+        };
+        let hotkey = self.settings.paste_next_hotkey_badge().to_string();
+        let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, true);
+
+        let mut do_skip = false;
+        let mut do_reset = false;
+        let mut do_cancel = false;
+
+        egui::Frame::new()
+            .corner_radius(6)
+            .fill(bg_c)
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("FORM {current}/{total}"))
+                            .size(10.5)
+                            .strong()
+                            .color(text_c),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("· Next ({hotkey}): {preview}"))
+                                .size(11.0)
+                                .color(crate::theme::text_primary(is_dark)),
+                        )
+                        .truncate(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(icons::button_icon(icons::X))
+                            .on_hover_text("Exit Form Mode")
+                            .clicked()
+                        {
+                            do_cancel = true;
+                        }
+                        if ui
+                            .small_button("Reset")
+                            .on_hover_text("Restart from cell 1")
+                            .clicked()
+                        {
+                            do_reset = true;
+                        }
+                        if ui
+                            .small_button("Skip")
+                            .on_hover_text("Skip current cell")
+                            .clicked()
+                        {
+                            do_skip = true;
+                        }
+                    });
+                });
+            });
+        ui.add_space(4.0);
+
+        if do_cancel {
+            self.paste_stack.cancel_form_queue();
+        } else if do_reset {
+            self.paste_stack.reset_form_queue();
+        } else if do_skip {
+            self.paste_stack.skip_form_cell();
+        }
     }
 
     fn render_minimal_empty_state(&self, ui: &mut egui::Ui, is_dark: bool) {
@@ -362,6 +439,10 @@ impl ClipboardApp {
         let paste_next_enabled = self.settings.active_paste_next_hotkey().is_some();
         let paste_next_badge = self.settings.paste_next_hotkey_badge().to_string();
         let next_marker_id = self.paste_stack.next_marker;
+        let form_queue_active = self
+            .paste_stack
+            .form_queue_status()
+            .map(|(id, current, total, _)| (id, current, total));
         let stack_mode = self.paste_stack.mode;
         let newest_item_id = self.full_history_ids().first().copied();
         let now = jiff::ZonedDateTime::now().datetime();
@@ -389,6 +470,9 @@ impl ClipboardApp {
                     };
                     let is_selected = slot == self.selected_index;
                     let is_next_marker = next_marker_id == Some(item.id);
+                    let form_progress = form_queue_active.and_then(|(id, current, total)| {
+                        (id == item.id).then_some((current, total))
+                    });
                     let allow_drag = crate::platform::native_drag_supported()
                         && !self.window_state.drag_dispatched_for_press
                         && !crate::platform::is_native_drag_active();
@@ -404,6 +488,7 @@ impl ClipboardApp {
                         }),
                         paste_next_enabled,
                         is_next_marker,
+                        form_progress,
                         is_newest_item: newest_item_id == Some(item.id),
                         is_minimal,
                         allow_drag,
@@ -526,6 +611,9 @@ impl ClipboardApp {
             ItemAction::SetPasteNextMarker(id) => {
                 self.place_paste_next_marker(id);
             }
+            ItemAction::StartFormQueue(id) => {
+                self.start_form_queue_for_item(id);
+            }
             ItemAction::Delete(id) => {
                 let ids_before = self.full_history_ids();
                 if let Err(error) = self.db.delete(id) {
@@ -637,6 +725,46 @@ impl ClipboardApp {
         action
     }
 
+    fn render_paste_next_menu_items(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        if !state.paste_next_enabled || item.kind == ItemKind::Files {
+            return ItemAction::None;
+        }
+        let mut action = ItemAction::None;
+        let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
+        let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
+        if ui
+            .button(format!(
+                "{dir_arrow} Paste next from here ({shortcut_hint})"
+            ))
+            .clicked()
+        {
+            action = ItemAction::SetPasteNextMarker(item.id);
+            ui.close();
+        }
+        if let Some(cells) = crate::transform::extract_form_mode_cells(item) {
+            let count = cells.len();
+            if ui
+                .button(format!(
+                    "{} Form Mode: Queue {count} cells for Paste Next",
+                    icons::STACK
+                ))
+                .on_hover_text(
+                    "Paste each spreadsheet cell one-by-one using Paste Next (empty cells advance without pasting)",
+                )
+                .clicked()
+            {
+                action = ItemAction::StartFormQueue(item.id);
+                ui.close();
+            }
+        }
+        ui.separator();
+        action
+    }
+
     fn attach_card_context_menu(
         response: &egui::Response,
         item: &ClipboardItem,
@@ -645,19 +773,9 @@ impl ClipboardApp {
     ) -> ItemAction {
         let mut context_action = ItemAction::None;
         response.context_menu(|ui| {
-            if state.paste_next_enabled && item.kind != ItemKind::Files {
-                let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
-                let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
-                if ui
-                    .button(format!(
-                        "{dir_arrow} Paste next from here ({shortcut_hint})"
-                    ))
-                    .clicked()
-                {
-                    context_action = ItemAction::SetPasteNextMarker(item.id);
-                    ui.close();
-                }
-                ui.separator();
+            let paste_act = Self::render_paste_next_menu_items(ui, item, state);
+            if !matches!(paste_act, ItemAction::None) {
+                context_action = paste_act;
             }
             let menu_act = Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
             if !matches!(menu_act, ItemAction::None) {
@@ -996,6 +1114,7 @@ impl ClipboardApp {
                 is_pulse: false,
                 paste_next_enabled: false,
                 is_next_marker: false,
+                form_progress: None,
                 is_newest_item: false,
                 is_minimal: false,
                 allow_drag: false,
@@ -1003,6 +1122,34 @@ impl ClipboardApp {
                 now,
             },
         )
+    }
+
+    fn render_form_progress_pill(
+        ui: &mut egui::Ui,
+        current: usize,
+        total: usize,
+        hotkey_badge: &str,
+        is_dark: bool,
+    ) {
+        let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, true);
+        let tip = format!(
+            "Form Mode active ({current}/{total}) — press {hotkey_badge} to paste cells sequentially"
+        );
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(bg_c)
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .inner_margin(egui::Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("FORM {current}/{total}"))
+                        .size(9.5_f32)
+                        .color(text_c)
+                        .strong(),
+                );
+            })
+            .response
+            .on_hover_text(tip);
     }
 
     fn render_next_marker_pill(
@@ -1102,7 +1249,15 @@ impl ClipboardApp {
                     Self::render_shortcut_badge(ui, num, state.is_selected, state.is_dark);
                 }
 
-                if state.paste_next_enabled && state.is_next_marker {
+                if let Some((current, total)) = state.form_progress {
+                    Self::render_form_progress_pill(
+                        ui,
+                        current,
+                        total,
+                        paste_next_badge,
+                        state.is_dark,
+                    );
+                } else if state.paste_next_enabled && state.is_next_marker {
                     Self::render_next_marker_pill(
                         ui,
                         state.stack_mode,
@@ -1152,19 +1307,9 @@ impl ClipboardApp {
 
         let mut overflow_action = ItemAction::None;
         ui.menu_button("⋯", |ui| {
-            if state.paste_next_enabled && item.kind != ItemKind::Files {
-                let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
-                let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
-                if ui
-                    .button(format!(
-                        "{dir_arrow} Paste next from here ({shortcut_hint})"
-                    ))
-                    .clicked()
-                {
-                    overflow_action = ItemAction::SetPasteNextMarker(item.id);
-                    ui.close();
-                }
-                ui.separator();
+            let paste_act = Self::render_paste_next_menu_items(ui, item, state);
+            if !matches!(paste_act, ItemAction::None) {
+                overflow_action = paste_act;
             }
             let menu_action =
                 Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);

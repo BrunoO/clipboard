@@ -35,6 +35,7 @@ Open the `⋯` menu on any text clipboard card to copy a transformed version wit
   * **Prepare Table for AI:** Converts copied TSV (Excel/Sheets/SQL), CSV, or semicolon-separated rows into a clean Markdown pipe table.
   * **Add Line Numbers:** Prefixes each line with right-aligned 1-based line numbers (`1: ...`) so you can reference exact lines in an AI chat.
 * **Excel / Table** *(with native Excel clipboard detection on macOS & Windows)*:
+  * **Sequential Form Mode (Paste Next):** From any copied Excel row/column or table card (`⋯` or right-click → **Form Mode: Queue N cells for Paste Next**), step through individual cells one by one in any web form, CRM, or ERP using your **Paste Next** shortcut (`Cmd+Option+V` / `Ctrl+Alt+V`). Empty cells advance cleanly without pasting to preserve column-to-field alignment, with inline `Skip` / `Reset` / `×` controls.
   * **From Excel / Tabular:** **Transpose (Rows ↔ Columns)**, **Trim & Clean Cells** (strips NBSP/zero-width chars and collapses extra whitespace per cell while preserving quoted multiline cells), and **Deduplicate Rows** — including single-row TSV and single-column Excel selections.
   * **To Excel:** **List → Excel Column**, **List → Excel Row** (from comma-, semicolon-, or newline-separated lists), and **Markdown Table → Excel** (outputs clean tab-separated cells ready to paste directly into Excel).
 * **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace.

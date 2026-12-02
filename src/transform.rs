@@ -2535,6 +2535,54 @@ fn parse_excel_grid(input: &str, allow_single_column: bool) -> Option<Vec<Vec<St
     None
 }
 
+/// Maximum number of cells accepted into a sequential Form Mode Paste Next queue.
+pub(crate) const MAX_FORM_MODE_CELLS: usize = 500;
+
+/// Extracts an ordered list of cells (preserving empty cells for column-to-field alignment)
+/// from a clipboard item for sequential Form Mode pasting via Paste Next.
+///
+/// Supports single-row TSV, multi-row TSV/CSV/semicolon tables (flattened row-by-row),
+/// and single-column native Excel copies (`item.is_excel`).
+#[must_use]
+pub(crate) fn extract_form_mode_cells(item: &ClipboardItem) -> Option<Vec<String>> {
+    if matches!(
+        item.kind,
+        ItemKind::Image | ItemKind::Files | ItemKind::Secret
+    ) {
+        return None;
+    }
+
+    let normalized = strip_invisible_and_normalize_newlines(&item.content);
+    if normalized.trim().is_empty() {
+        return None;
+    }
+
+    let cells: Vec<String> = if normalized.contains('\t') {
+        let rows = parse_tsv_grid(&normalized);
+        if !rows.iter().any(|r| r.len() >= 2) {
+            return None;
+        }
+        rows.into_iter().flatten().collect()
+    } else if let Some(rows) = parse_tabular_rows(&normalized) {
+        rows.into_iter().flatten().collect()
+    } else if item.is_excel {
+        // Single-column Excel selection: preserve internal empty lines as empty cells,
+        // dropping only Excel's trailing newline(s).
+        let mut lines: Vec<String> = normalized.lines().map(ToString::to_string).collect();
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines
+    } else {
+        return None;
+    };
+
+    if cells.len() < 2 || cells.len() > MAX_FORM_MODE_CELLS {
+        return None;
+    }
+    Some(cells)
+}
+
 fn is_excel_transposable(text: &str, is_excel: bool) -> bool {
     let Some(rows) = parse_excel_grid(text, is_excel) else {
         return false;
@@ -3596,6 +3644,59 @@ API_KEY=<YOUR_KEY_HERE>";
                 .apply(&excel_col.content)
                 .unwrap(),
             "100\t200\t100"
+        );
+    }
+
+    #[test]
+    fn test_extract_form_mode_cells_preserves_empty_cells() {
+        let make_item = |kind: ItemKind, content: &str, is_excel: bool| ClipboardItem {
+            id: 41,
+            kind,
+            content: content.to_string(),
+            width: None,
+            height: None,
+            created_at: "2026-01-01".to_string(),
+            embedded_colors: vec![],
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel,
+        };
+
+        // 6-column Excel row with an empty cell in column 4
+        let row = make_item(
+            ItemKind::Text,
+            "Dupont\tJean\tj.dupont@acme.com\t\tCTO\t+33 6 00\r\n",
+            true,
+        );
+        assert_eq!(
+            extract_form_mode_cells(&row),
+            Some(vec![
+                "Dupont".to_string(),
+                "Jean".to_string(),
+                "j.dupont@acme.com".to_string(),
+                String::new(),
+                "CTO".to_string(),
+                "+33 6 00".to_string(),
+            ])
+        );
+
+        // Single-column native Excel copy preserves internal empty cells
+        let col = make_item(ItemKind::Text, "A\n\nC\n", true);
+        assert_eq!(
+            extract_form_mode_cells(&col),
+            Some(vec!["A".to_string(), String::new(), "C".to_string()])
+        );
+
+        // Plain non-Excel text and Secrets are rejected
+        assert_eq!(
+            extract_form_mode_cells(&make_item(ItemKind::Text, "hello\nworld", false)),
+            None
+        );
+        assert_eq!(
+            extract_form_mode_cells(&make_item(ItemKind::Secret, "a\tb\tc", false)),
+            None
         );
     }
 }
