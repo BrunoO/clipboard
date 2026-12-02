@@ -1687,6 +1687,26 @@ pub(super) fn is_clipboard_concealed() -> bool {
     super::windows_concealed_detected(exclude_available, ignore_available, history_excluded)
 }
 
+pub(super) fn is_clipboard_excel() -> bool {
+    static XML_SPREADSHEET_FMT: AtomicU32 = AtomicU32::new(0);
+    static BIFF12_FMT: AtomicU32 = AtomicU32::new(0);
+    static BIFF8_FMT: AtomicU32 = AtomicU32::new(0);
+
+    let formats = [
+        (&XML_SPREADSHEET_FMT, super::WINDOWS_EXCEL_DETECT_FORMATS[0]),
+        (&BIFF12_FMT, super::WINDOWS_EXCEL_DETECT_FORMATS[1]),
+        (&BIFF8_FMT, super::WINDOWS_EXCEL_DETECT_FORMATS[2]),
+    ];
+    for (cache, name) in formats {
+        let fmt_id = cached_clipboard_format(cache, name);
+        // SAFETY: `fmt_id != 0` was registered earlier; `IsClipboardFormatAvailable` only reads the global format table.
+        if fmt_id != 0 && unsafe { IsClipboardFormatAvailable(fmt_id) } != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Appends Windows privacy clipboard formats without clearing the text just written:
 /// - `ExcludeClipboardContentFromMonitorProcessing` (prevents clipboard monitors)
 /// - `CanIncludeInClipboardHistory` = 0 (blocks Win+V local history)

@@ -1528,6 +1528,7 @@ impl ClipboardApp {
 
         let categories = [
             crate::transform::TransformCategory::AiPrompt,
+            crate::transform::TransformCategory::Excel,
             crate::transform::TransformCategory::Cleanup,
             crate::transform::TransformCategory::Case,
             crate::transform::TransformCategory::Lines,
@@ -2804,6 +2805,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
 
         let render_at_width = |width: f32, is_selected: bool| {

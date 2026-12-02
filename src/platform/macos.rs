@@ -455,6 +455,26 @@ pub(super) fn is_clipboard_concealed() -> bool {
     })
 }
 
+pub(super) fn is_clipboard_excel() -> bool {
+    autoreleasepool(|_| {
+        let Some(pasteboard) = general_pasteboard() else {
+            return false;
+        };
+        let Some(types) = pasteboard.types() else {
+            return false;
+        };
+        let markers = [
+            ns_string!("com.microsoft.Excel.Biff12"),
+            ns_string!("com.microsoft.Excel.Biff8"),
+            ns_string!("com.microsoft.Excel.XMLSpreadsheet"),
+            ns_string!("org.openxmlformats.spreadsheetml.sheet"),
+        ];
+        types
+            .iter()
+            .any(|item_type| markers.iter().any(|&marker| &*item_type == marker))
+    })
+}
+
 pub(super) fn read_clipboard_files() -> super::ClipboardFilesRead {
     autoreleasepool(|_| {
         let Some(pasteboard) = general_pasteboard() else {

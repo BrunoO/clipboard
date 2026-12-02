@@ -42,6 +42,7 @@ pub(crate) struct ClipboardItem {
     pub(crate) label: Option<String>,
     pub(crate) notes: Option<String>,
     pub(crate) is_pinned: bool,
+    pub(crate) is_excel: bool,
 }
 
 impl ClipboardItem {
@@ -379,6 +380,7 @@ impl Database {
             "ALTER TABLE clipboard_history ADD COLUMN label TEXT",
             "ALTER TABLE clipboard_history ADD COLUMN notes TEXT",
             "ALTER TABLE clipboard_history ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN is_excel INTEGER NOT NULL DEFAULT 0",
         ] {
             if let Err(e) = conn.execute(sql, []) {
                 if !is_duplicate_column_error(&e) {
@@ -676,7 +678,21 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    #[cfg(test)]
     pub(crate) fn insert(&self, content: &str) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_with_excel(content, false)
+    }
+
+    /// Inserts a new text clipboard entry along with whether it was captured from native
+    /// Microsoft Excel clipboard formats, deduplicating against history.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_with_excel(
+        &self,
+        content: &str,
+        is_excel: bool,
+    ) -> Result<Option<i64>, rusqlite::Error> {
         // Run CPU-bound classification (secret/URL/color/code heuristics) before
         // acquiring the database mutex so UI reads are not blocked.
         let kind_str = self.classify_text_kind(content);
@@ -707,9 +723,17 @@ impl Database {
 
         let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
         tx.execute(
-            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![kind_str, content, now, label, notes, i64::from(is_pinned)],
+            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned, is_excel)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                kind_str,
+                content,
+                now,
+                label,
+                notes,
+                i64::from(is_pinned),
+                i64::from(is_excel)
+            ],
         )?;
 
         let new_id = tx.last_insert_rowid();
@@ -982,6 +1006,7 @@ struct RawRecentRow {
     label: Option<String>,
     notes: Option<String>,
     is_pinned: bool,
+    is_excel: bool,
 }
 
 impl Database {
@@ -1018,12 +1043,13 @@ impl Database {
                 label: row.get(6)?,
                 notes: row.get(7)?,
                 is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
+                is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
             })
         };
 
         if let Some(pattern) = search_pattern {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel
                  FROM clipboard_history
                  WHERE (
                      CASE WHEN kind = 'secret' THEN
@@ -1042,7 +1068,7 @@ impl Database {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel
                  FROM clipboard_history
                  WHERE is_pinned = 1
                     OR id IN (
@@ -1124,6 +1150,7 @@ impl Database {
                     label,
                     notes,
                     is_pinned: r.is_pinned,
+                    is_excel: r.is_excel,
                 }
             })
             .collect()
@@ -2704,5 +2731,28 @@ mod tests {
         assert!(db.get_recent(10, Some("Users")).unwrap().is_empty());
         assert!(db.get_recent(10, Some("alice")).unwrap().is_empty());
         assert!(db.get_recent(10, Some("Private")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_insert_with_excel_persists_and_roundtrips_backup() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("excel_test.db");
+        let backup_path = dir.path().join("excel_backup.db");
+        let key = test_hex_key(91);
+        let db = Database::open(&db_path, &key).unwrap();
+
+        db.insert_with_excel("100\n200\n300", true).unwrap();
+        db.insert("plain text").unwrap();
+
+        let items = db.get_recent(10, None).unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(!items[0].is_excel);
+        assert!(items[1].is_excel);
+
+        db.export_backup(&backup_path, &key).unwrap();
+        let restored = Database::open(&backup_path, &key).unwrap();
+        let restored_items = restored.get_recent(10, None).unwrap();
+        assert!(!restored_items[0].is_excel);
+        assert!(restored_items[1].is_excel);
     }
 }

@@ -215,7 +215,8 @@ fn poll_clipboard_text(
         return PollOutcome::Handled;
     }
 
-    match db.insert(&text) {
+    let is_excel = crate::platform::is_clipboard_excel();
+    match db.insert_with_excel(&text, is_excel) {
         Ok(Some(id)) => {
             log_captured_text(id, &text);
             // Best-effort coalesced wakeup; a full or closed channel needs no action.

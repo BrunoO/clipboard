@@ -360,6 +360,10 @@ pub(super) fn mark_called() -> bool {
     MARK_CALLED.load(Ordering::Acquire)
 }
 
+pub(super) const fn is_clipboard_excel() -> bool {
+    false
+}
+
 /// Detects concealed clipboard entries on X11 (e.g. `KeePassXC`, Bitwarden, 1Password)
 /// by inspecting the `CLIPBOARD` selection's advertised `TARGETS` for
 /// `x-kde-passwordManagerHint`.

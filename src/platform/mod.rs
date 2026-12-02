@@ -798,6 +798,28 @@ pub(crate) fn is_clipboard_concealed() -> bool {
     }
 }
 
+/// Checks if the current OS clipboard advertises native Microsoft Excel formats
+/// (`XML Spreadsheet` / `Biff12` / `Biff8` on Windows; `com.microsoft.Excel.*` /
+/// `org.openxmlformats.spreadsheetml.sheet` on macOS).
+///
+/// Used at capture time so single-column or single-cell Excel copies are recognized
+/// as spreadsheet data without reading heavy binary spreadsheet payloads.
+#[must_use]
+pub(crate) fn is_clipboard_excel() -> bool {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
+        backend::is_clipboard_excel()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+/// Windows clipboard formats whose presence identifies native Microsoft Excel data.
+#[cfg(target_os = "windows")]
+pub(crate) const WINDOWS_EXCEL_DETECT_FORMATS: [&str; 3] = ["XML Spreadsheet", "Biff12", "Biff8"];
+
 /// Which half of the concealed-clipboard contract a platform can honor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConcealedMarkerSupport {
@@ -2113,6 +2135,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         }
     }
 

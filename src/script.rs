@@ -908,6 +908,7 @@ fn parse_script_headers(source: &str, filename: &str) -> ParsedHeaders {
 fn parse_category_name(raw: &str) -> TransformCategory {
     match raw.to_ascii_lowercase().as_str() {
         "ai" | "ai & prompt" | "prompt" => TransformCategory::AiPrompt,
+        "excel" | "excel / table" | "table" | "spreadsheet" => TransformCategory::Excel,
         "cleanup" => TransformCategory::Cleanup,
         "case" => TransformCategory::Case,
         "lines" => TransformCategory::Lines,
@@ -957,6 +958,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         }
     }
 
@@ -973,6 +975,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         }
     }
 

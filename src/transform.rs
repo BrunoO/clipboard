@@ -14,6 +14,7 @@ use crate::icons;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TransformCategory {
     AiPrompt,
+    Excel,
     Cleanup,
     Case,
     Lines,
@@ -27,6 +28,7 @@ impl TransformCategory {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::AiPrompt => "AI & Prompt",
+            Self::Excel => "Excel / Table",
             Self::Cleanup => "Cleanup",
             Self::Case => "Case",
             Self::Lines => "Lines",
@@ -41,6 +43,9 @@ impl TransformCategory {
         match self {
             Self::AiPrompt => {
                 "Clean, sanitize, and format code, logs, or tables for Copilot and AI coding agents"
+            }
+            Self::Excel => {
+                "Transpose, clean, and deduplicate spreadsheet data, or convert lists and Markdown tables for Excel"
             }
             Self::Cleanup => {
                 "Strip source formatting, unwrap hard line breaks, or collapse whitespace"
@@ -100,6 +105,14 @@ pub(crate) enum TextTransform {
     PrepareTableForAi,
     AddLineNumbers,
 
+    // Excel / Table
+    ExcelTranspose,
+    ExcelTrimCleanCells,
+    ExcelDeduplicateRows,
+    ListToExcelColumn,
+    ListToExcelRow,
+    MarkdownTableToExcel,
+
     // Cleanup
     StripFormatting,
     UnwrapLines,
@@ -138,6 +151,13 @@ impl TextTransform {
         Self::PrepareLogForAi,
         Self::PrepareTableForAi,
         Self::AddLineNumbers,
+        // Excel / Table
+        Self::ExcelTranspose,
+        Self::ExcelTrimCleanCells,
+        Self::ExcelDeduplicateRows,
+        Self::ListToExcelColumn,
+        Self::ListToExcelRow,
+        Self::MarkdownTableToExcel,
         // Cleanup
         Self::StripFormatting,
         Self::UnwrapLines,
@@ -171,6 +191,12 @@ impl TextTransform {
             Self::PrepareLogForAi => ("prepare_log_for_ai", "Prepare Log for AI"),
             Self::PrepareTableForAi => ("prepare_table_for_ai", "Prepare Table for AI"),
             Self::AddLineNumbers => ("add_line_numbers", "Add Line Numbers"),
+            Self::ExcelTranspose => ("excel_transpose", "Transpose (Rows ↔ Columns)"),
+            Self::ExcelTrimCleanCells => ("excel_trim_clean_cells", "Trim & Clean Cells"),
+            Self::ExcelDeduplicateRows => ("excel_deduplicate_rows", "Deduplicate Rows"),
+            Self::ListToExcelColumn => ("list_to_excel_column", "List → Excel Column"),
+            Self::ListToExcelRow => ("list_to_excel_row", "List → Excel Row"),
+            Self::MarkdownTableToExcel => ("markdown_table_to_excel", "Markdown Table → Excel"),
             Self::StripFormatting => ("strip_formatting", "Strip Formatting"),
             Self::UnwrapLines => ("unwrap_lines", "Unwrap Hard Line Breaks"),
             Self::CollapseWhitespace => ("collapse_whitespace", "Collapse Whitespace"),
@@ -214,6 +240,12 @@ impl TextTransform {
             | Self::PrepareLogForAi
             | Self::PrepareTableForAi
             | Self::AddLineNumbers => TransformCategory::AiPrompt,
+            Self::ExcelTranspose
+            | Self::ExcelTrimCleanCells
+            | Self::ExcelDeduplicateRows
+            | Self::ListToExcelColumn
+            | Self::ListToExcelRow
+            | Self::MarkdownTableToExcel => TransformCategory::Excel,
             Self::StripFormatting | Self::UnwrapLines | Self::CollapseWhitespace => {
                 TransformCategory::Cleanup
             }
@@ -251,6 +283,24 @@ impl TextTransform {
             }
             Self::AddLineNumbers => {
                 "Prefix each line with a 1-based line number (1: ...) for easy reference in AI chats"
+            }
+            Self::ExcelTranspose => {
+                "Swap rows and columns into Excel-ready tab-separated cells (supports single-row and single-column Excel selections)"
+            }
+            Self::ExcelTrimCleanCells => {
+                "Trim whitespace, strip invisible characters, and collapse extra spaces inside each spreadsheet cell"
+            }
+            Self::ExcelDeduplicateRows => {
+                "Remove duplicate spreadsheet rows while keeping the first occurrence in order"
+            }
+            Self::ListToExcelColumn => {
+                "Convert a comma-, semicolon-, or newline-separated list into a clean Excel column"
+            }
+            Self::ListToExcelRow => {
+                "Convert a comma-, semicolon-, or newline-separated list into a single tab-separated Excel row"
+            }
+            Self::MarkdownTableToExcel => {
+                "Convert a Markdown pipe table into tab-separated cells ready to paste into Excel"
             }
             Self::StripFormatting => {
                 "Strip HTML tags, Markdown syntax, ANSI escape codes, and zero-width characters"
@@ -303,6 +353,30 @@ impl TextTransform {
             Self::AddLineNumbers => {
                 format!("{} Copied numbered lines to clipboard!", icons::CHECK)
             }
+            Self::ExcelTranspose => {
+                format!(
+                    "{} Copied transposed Excel cells to clipboard!",
+                    icons::CHECK
+                )
+            }
+            Self::ExcelTrimCleanCells => {
+                format!("{} Copied cleaned Excel cells to clipboard!", icons::CHECK)
+            }
+            Self::ExcelDeduplicateRows => {
+                format!(
+                    "{} Copied deduplicated Excel rows to clipboard!",
+                    icons::CHECK
+                )
+            }
+            Self::ListToExcelColumn => {
+                format!("{} Copied Excel column to clipboard!", icons::CHECK)
+            }
+            Self::ListToExcelRow => {
+                format!("{} Copied Excel row to clipboard!", icons::CHECK)
+            }
+            Self::MarkdownTableToExcel => {
+                format!("{} Copied Excel table to clipboard!", icons::CHECK)
+            }
             Self::StripFormatting => {
                 format!("{} Copied raw plain text to clipboard!", icons::CHECK)
             }
@@ -344,13 +418,18 @@ impl TextTransform {
     /// Checks if this transform is applicable to the given clipboard item.
     #[must_use]
     pub(crate) fn applies_to(self, item: &ClipboardItem) -> bool {
-        if item.kind == ItemKind::Image {
+        if matches!(item.kind, ItemKind::Image | ItemKind::Files) {
             return false;
         }
         let text = &item.content;
         match self {
             Self::PrepareLogForAi => text.contains('\n') || text.contains('\x1b'),
             Self::PrepareTableForAi => is_likely_tabular(text),
+            Self::ExcelTranspose => is_excel_transposable(text, item.is_excel),
+            Self::ExcelTrimCleanCells => is_excel_cleanable(text, item.is_excel),
+            Self::ExcelDeduplicateRows => is_excel_deduplicatable(text, item.is_excel),
+            Self::ListToExcelColumn | Self::ListToExcelRow => is_convertible_list(text),
+            Self::MarkdownTableToExcel => parse_markdown_table(text).is_some(),
             Self::StripFormatting => has_strippable_formatting(item),
             Self::AddLineNumbers
             | Self::UnwrapLines
@@ -396,6 +475,27 @@ impl TextTransform {
             Self::AddLineNumbers => {
                 format!("{} Copied numbered lines ({summary})", icons::CHECK)
             }
+            Self::ExcelTranspose => {
+                format!("{} Copied transposed Excel cells ({summary})", icons::CHECK)
+            }
+            Self::ExcelTrimCleanCells => {
+                format!("{} Copied cleaned Excel cells ({summary})", icons::CHECK)
+            }
+            Self::ExcelDeduplicateRows => {
+                format!(
+                    "{} Copied deduplicated Excel rows ({summary})",
+                    icons::CHECK
+                )
+            }
+            Self::ListToExcelColumn => {
+                format!("{} Copied Excel column ({summary})", icons::CHECK)
+            }
+            Self::ListToExcelRow => {
+                format!("{} Copied Excel row ({summary})", icons::CHECK)
+            }
+            Self::MarkdownTableToExcel => {
+                format!("{} Copied Excel table ({summary})", icons::CHECK)
+            }
             Self::QuotePathForShell => {
                 format!("{} Copied shell-quoted path ({summary})", icons::CHECK)
             }
@@ -410,6 +510,12 @@ impl TextTransform {
             Self::PrepareLogForAi => Ok(prepare_log_for_ai_detailed(input)),
             Self::PrepareTableForAi => prepare_table_for_ai_detailed(input),
             Self::AddLineNumbers => Ok(add_line_numbers_detailed(input)),
+            Self::ExcelTranspose => excel_transpose_detailed(input),
+            Self::ExcelTrimCleanCells => excel_trim_clean_cells_detailed(input),
+            Self::ExcelDeduplicateRows => excel_deduplicate_rows_detailed(input),
+            Self::ListToExcelColumn => list_to_excel_column_detailed(input),
+            Self::ListToExcelRow => list_to_excel_row_detailed(input),
+            Self::MarkdownTableToExcel => markdown_table_to_excel_detailed(input),
             Self::QuotePathForShell => Ok(quote_paths_for_shell_detailed(
                 input,
                 crate::platform::DEFAULT_SHELL_PATH_STYLE,
@@ -428,6 +534,12 @@ impl TextTransform {
             Self::PrepareLogForAi => Ok(prepare_log_for_ai_detailed(input).text),
             Self::PrepareTableForAi => prepare_table_for_ai_detailed(input).map(|o| o.text),
             Self::AddLineNumbers => Ok(add_line_numbers_detailed(input).text),
+            Self::ExcelTranspose => excel_transpose_detailed(input).map(|o| o.text),
+            Self::ExcelTrimCleanCells => excel_trim_clean_cells_detailed(input).map(|o| o.text),
+            Self::ExcelDeduplicateRows => excel_deduplicate_rows_detailed(input).map(|o| o.text),
+            Self::ListToExcelColumn => list_to_excel_column_detailed(input).map(|o| o.text),
+            Self::ListToExcelRow => list_to_excel_row_detailed(input).map(|o| o.text),
+            Self::MarkdownTableToExcel => markdown_table_to_excel_detailed(input).map(|o| o.text),
             Self::StripFormatting => Ok(strip_source_formatting(input)),
             Self::UnwrapLines => Ok(unwrap_lines(input)),
             Self::CollapseWhitespace => Ok(collapse_whitespace(input)),
@@ -2277,27 +2389,26 @@ fn is_likely_tabular(text: &str) -> bool {
     parse_tabular_rows(text).is_some()
 }
 
-/// Parses TSV, CSV, or semicolon-separated tabular rows (requiring at least 2 rows and 2 columns).
+/// Parses TSV (with RFC 4180 Excel quoting for embedded newlines/tabs/quotes), CSV, or
+/// semicolon-separated tabular rows (requiring at least 2 rows and 2 columns).
 fn parse_tabular_rows(input: &str) -> Option<Vec<Vec<String>>> {
     let normalized = strip_invisible_and_normalize_newlines(input);
+
+    // 1. TSV: unambiguous tab-delimited rows (e.g., copied from Excel, Sheets, or SQL clients)
+    if normalized.contains('\t') {
+        let tsv_rows = parse_tsv_grid(&normalized);
+        let multi_col_rows = tsv_rows.iter().filter(|r| r.len() >= 2).count();
+        if tsv_rows.len() >= 2 && multi_col_rows >= 2 {
+            return Some(tsv_rows);
+        }
+    }
+
     let lines: Vec<&str> = normalized
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
     if lines.len() < 2 {
         return None;
-    }
-
-    // 1. TSV: unambiguous tab-delimited rows (e.g., copied from Excel, Sheets, or SQL clients)
-    let tab_lines = lines.iter().filter(|l| l.contains('\t')).count();
-    if lines[0].contains('\t') && tab_lines >= 2 {
-        let rows: Vec<Vec<String>> = lines
-            .iter()
-            .map(|l| l.split('\t').map(ToString::to_string).collect())
-            .collect();
-        if rows[0].len() >= 2 {
-            return Some(rows);
-        }
     }
 
     // 2. CSV or semicolon-separated with RFC 4180 quoting and consistent column counts
@@ -2316,6 +2427,363 @@ fn parse_tabular_rows(input: &str) -> Option<Vec<Vec<String>>> {
     }
 
     None
+}
+
+/// Parses Excel-style TSV text supporting `"..."`-quoted cells containing embedded newlines,
+/// tabs, or doubled quotes (`""`). Drops trailing empty rows appended by Excel on copy.
+fn parse_tsv_grid(normalized: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut chars = normalized.chars().peekable();
+    let mut in_quotes = false;
+
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cell.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cell.push(ch);
+            }
+            continue;
+        }
+
+        match ch {
+            '"' if cell.is_empty() => in_quotes = true,
+            '\t' => {
+                row.push(std::mem::take(&mut cell));
+            }
+            '\n' => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            _ => cell.push(ch),
+        }
+    }
+
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+
+    while rows
+        .last()
+        .is_some_and(|r| r.iter().all(|c| c.trim().is_empty()))
+    {
+        rows.pop();
+    }
+    rows
+}
+
+/// Formats a single cell for Excel TSV output, quoting it when it contains `\t`, `\n`, `\r`, or `"`.
+fn format_tsv_cell(cell: &str) -> String {
+    if cell.contains(['\t', '\n', '\r', '"']) {
+        format!("\"{}\"", cell.replace('"', "\"\""))
+    } else {
+        cell.to_string()
+    }
+}
+
+/// Formats a 2D grid as Excel-ready TSV.
+fn format_tsv_grid(rows: &[Vec<String>]) -> String {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| format_tsv_cell(cell))
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Parses a spreadsheet grid from TSV (including single-row TSV), CSV/semicolon tables, or
+/// (when `allow_single_column` is true) newline-separated single-column Excel selections.
+fn parse_excel_grid(input: &str, allow_single_column: bool) -> Option<Vec<Vec<String>>> {
+    let normalized = strip_invisible_and_normalize_newlines(input);
+    if normalized.trim().is_empty() {
+        return None;
+    }
+
+    if normalized.contains('\t') {
+        let tsv_rows = parse_tsv_grid(&normalized);
+        if tsv_rows.iter().any(|r| r.len() >= 2) {
+            return Some(tsv_rows);
+        }
+    }
+
+    if let Some(rows) = parse_tabular_rows(&normalized) {
+        return Some(rows);
+    }
+
+    if allow_single_column {
+        let rows: Vec<Vec<String>> = normalized
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| vec![line.to_string()])
+            .collect();
+        if !rows.is_empty() {
+            return Some(rows);
+        }
+    }
+
+    None
+}
+
+fn is_excel_transposable(text: &str, is_excel: bool) -> bool {
+    let Some(rows) = parse_excel_grid(text, is_excel) else {
+        return false;
+    };
+    let max_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    rows.len() >= 2 || max_cols >= 2
+}
+
+fn is_excel_cleanable(text: &str, is_excel: bool) -> bool {
+    parse_excel_grid(text, is_excel).is_some()
+}
+
+fn is_excel_deduplicatable(text: &str, is_excel: bool) -> bool {
+    parse_excel_grid(text, is_excel).is_some_and(|rows| rows.len() >= 2)
+}
+
+fn excel_transpose_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let rows = parse_excel_grid(input, true).ok_or(TransformError::InvalidTable)?;
+    let row_count = rows.len();
+    let col_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if row_count == 0 || col_count == 0 || (row_count == 1 && col_count == 1) {
+        return Err(TransformError::InvalidTable);
+    }
+
+    let mut transposed = Vec::with_capacity(col_count);
+    for col in 0..col_count {
+        let mut new_row = Vec::with_capacity(row_count);
+        for row in &rows {
+            new_row.push(row.get(col).cloned().unwrap_or_default());
+        }
+        transposed.push(new_row);
+    }
+
+    Ok(TransformOutput {
+        text: format_tsv_grid(&transposed),
+        summary: Some(format!("{row_count}×{col_count} → {col_count}×{row_count}")),
+    })
+}
+
+fn clean_single_cell(raw: &str) -> String {
+    let normalized = strip_invisible_and_normalize_newlines(raw);
+    normalized
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+fn excel_trim_clean_cells_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let rows = parse_excel_grid(input, true).ok_or(TransformError::InvalidTable)?;
+    let mut cleaned_cells: usize = 0;
+    let cleaned: Vec<Vec<String>> = rows
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|cell| {
+                    let clean = clean_single_cell(&cell);
+                    if clean != cell {
+                        cleaned_cells += 1;
+                    }
+                    clean
+                })
+                .collect()
+        })
+        .collect();
+
+    let summary = if cleaned_cells == 0 {
+        "cells already clean".to_string()
+    } else if cleaned_cells == 1 {
+        "cleaned 1 cell".to_string()
+    } else {
+        format!("cleaned {cleaned_cells} cells")
+    };
+
+    Ok(TransformOutput {
+        text: format_tsv_grid(&cleaned),
+        summary: Some(summary),
+    })
+}
+
+fn excel_deduplicate_rows_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let rows = parse_excel_grid(input, true).ok_or(TransformError::InvalidTable)?;
+    if rows.len() < 2 {
+        return Err(TransformError::InvalidTable);
+    }
+
+    let original_len = rows.len();
+    let mut seen = std::collections::HashSet::with_capacity(original_len);
+    let mut unique = Vec::with_capacity(original_len);
+    for row in rows {
+        if seen.insert(row.clone()) {
+            unique.push(row);
+        }
+    }
+
+    let removed = original_len - unique.len();
+    let summary = if removed == 0 {
+        format!("{} unique rows", unique.len())
+    } else if removed == 1 {
+        format!("removed 1 duplicate row, {} kept", unique.len())
+    } else {
+        format!("removed {removed} duplicate rows, {} kept", unique.len())
+    };
+
+    Ok(TransformOutput {
+        text: format_tsv_grid(&unique),
+        summary: Some(summary),
+    })
+}
+
+/// Extracts clean list items from a comma-, semicolon-, or newline-separated list for Excel
+/// conversion. Rejects multi-column TSV tables and Markdown pipe tables so those stay tabular.
+fn parse_list_items(input: &str) -> Option<Vec<String>> {
+    let normalized = strip_invisible_and_normalize_newlines(input);
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() || trimmed.contains('\t') || parse_markdown_table(trimmed).is_some() {
+        return None;
+    }
+
+    if trimmed.contains('\n') {
+        let items: Vec<String> = trimmed
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(ToString::to_string)
+            .collect();
+        return (items.len() >= 2).then_some(items);
+    }
+
+    for delimiter in [',', ';'] {
+        if !trimmed.contains(delimiter) {
+            continue;
+        }
+        let items: Vec<String> = parse_delimited_line(trimmed, delimiter)
+            .into_iter()
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+            .collect();
+        if items.len() >= 2 {
+            return Some(items);
+        }
+    }
+
+    None
+}
+
+fn is_convertible_list(text: &str) -> bool {
+    parse_list_items(text).is_some()
+}
+
+fn list_to_excel_column_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let items = parse_list_items(input).ok_or(TransformError::InvalidTable)?;
+    let count = items.len();
+    let text = items
+        .iter()
+        .map(|item| format_tsv_cell(item))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(TransformOutput {
+        text,
+        summary: Some(format!("{count} items → column")),
+    })
+}
+
+fn list_to_excel_row_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let items = parse_list_items(input).ok_or(TransformError::InvalidTable)?;
+    let count = items.len();
+    let text = items
+        .iter()
+        .map(|item| format_tsv_cell(item))
+        .collect::<Vec<_>>()
+        .join("\t");
+    Ok(TransformOutput {
+        text,
+        summary: Some(format!("{count} items → row")),
+    })
+}
+
+/// Splits a single Markdown pipe-table row, honoring escaped pipes (`\|`).
+fn split_markdown_table_row(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if !trimmed.contains('|') {
+        return None;
+    }
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = inner.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek() == Some(&'|') {
+            chars.next();
+            current.push('|');
+        } else if ch == '|' {
+            cells.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(ch);
+        }
+    }
+    cells.push(current.trim().to_string());
+    (cells.len() >= 2).then_some(cells)
+}
+
+fn is_markdown_separator_cell(cell: &str) -> bool {
+    let trimmed = cell.trim();
+    let core = trimmed.strip_prefix(':').unwrap_or(trimmed);
+    let core = core.strip_suffix(':').unwrap_or(core);
+    core.len() >= 3 && core.chars().all(|c| c == '-')
+}
+
+/// Parses a GitHub-Flavored Markdown pipe table (header + alignment separator + ≥ 1 data row).
+fn parse_markdown_table(input: &str) -> Option<Vec<Vec<String>>> {
+    let normalized = strip_invisible_and_normalize_newlines(input);
+    let lines: Vec<&str> = normalized
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.len() < 3 {
+        return None;
+    }
+
+    let header = split_markdown_table_row(lines[0])?;
+    let sep = split_markdown_table_row(lines[1])?;
+    if sep.len() != header.len() || !sep.iter().all(|c| is_markdown_separator_cell(c)) {
+        return None;
+    }
+
+    let mut rows = Vec::with_capacity(lines.len() - 1);
+    rows.push(header);
+    for line in &lines[2..] {
+        let cells = split_markdown_table_row(line)?;
+        rows.push(cells);
+    }
+    Some(rows)
+}
+
+fn markdown_table_to_excel_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let rows = parse_markdown_table(input).ok_or(TransformError::InvalidTable)?;
+    let row_count = rows.len();
+    let col_count = rows.iter().map(Vec::len).max().unwrap_or(0);
+    Ok(TransformOutput {
+        text: format_tsv_grid(&rows),
+        summary: Some(format!("{row_count}×{col_count} table → Excel")),
+    })
 }
 
 /// Parses a single delimited line (CSV / semicolon) supporting quoted fields and `""` escapes.
@@ -2637,6 +3105,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
 
         assert!(TextTransform::JsonPrettify.applies_to(&json_item));
@@ -2663,6 +3132,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
         assert!(!has_strippable_formatting(&clean_item));
 
@@ -2678,6 +3148,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
         assert!(has_strippable_formatting(&ansi_item));
 
@@ -2693,6 +3164,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
         assert!(has_strippable_formatting(&html_item));
 
@@ -2708,6 +3180,7 @@ mod tests {
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
         assert!(!has_strippable_formatting(&image_item));
     }
@@ -2841,6 +3314,7 @@ API_KEY=<YOUR_KEY_HERE>";
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
 
         let single_line = make_item(ItemKind::Text, "hello world");
@@ -2961,6 +3435,7 @@ API_KEY=<YOUR_KEY_HERE>";
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
 
         assert!(TextTransform::QuotePathForShell.applies_to(&make_item("/Users/alice/my file.txt")));
@@ -3015,6 +3490,7 @@ API_KEY=<YOUR_KEY_HERE>";
             label: None,
             notes: None,
             is_pinned: false,
+            is_excel: false,
         };
         assert!(!TextTransform::AddLineNumbers.applies_to(&single_item));
 
@@ -3023,5 +3499,103 @@ API_KEY=<YOUR_KEY_HERE>";
             ..single_item
         };
         assert!(TextTransform::AddLineNumbers.applies_to(&multi_item));
+    }
+
+    #[test]
+    fn test_excel_transpose_trim_and_deduplicate_with_quoted_multiline_cells() {
+        let tsv = "Name\tNote\nAlice\t\"Line 1\nLine 2\"\nBob\t\"He said \"\"hi\"\"\"\n";
+        let transposed = TextTransform::ExcelTranspose
+            .apply_with_summary(tsv)
+            .unwrap();
+        assert_eq!(transposed.summary.as_deref(), Some("3×2 → 2×3"));
+        assert_eq!(
+            transposed.text,
+            "Name\tAlice\tBob\nNote\t\"Line 1\nLine 2\"\t\"He said \"\"hi\"\"\""
+        );
+
+        // Single-row TSV transposes to a column
+        let row_out = TextTransform::ExcelTranspose.apply("Q1\tQ2\tQ3").unwrap();
+        assert_eq!(row_out, "Q1\nQ2\nQ3");
+
+        // Trim & Clean Cells strips NBSP, zero-width chars, and collapses extra spaces per cell
+        let messy = "  Name\u{00A0} \t  Role  \n  Alice   Smith \t  Admin\u{200B}  ";
+        let cleaned = TextTransform::ExcelTrimCleanCells
+            .apply_with_summary(messy)
+            .unwrap();
+        assert_eq!(cleaned.text, "Name\tRole\nAlice Smith\tAdmin");
+        assert_eq!(cleaned.summary.as_deref(), Some("cleaned 4 cells"));
+
+        // Deduplicate Rows preserves first occurrence and order
+        let dupes = "A\t1\nB\t2\nA\t1\nC\t3\nB\t2\n";
+        let deduped = TextTransform::ExcelDeduplicateRows
+            .apply_with_summary(dupes)
+            .unwrap();
+        assert_eq!(deduped.text, "A\t1\nB\t2\nC\t3");
+        assert_eq!(
+            deduped.summary.as_deref(),
+            Some("removed 2 duplicate rows, 3 kept")
+        );
+    }
+
+    #[test]
+    fn test_list_and_markdown_table_to_excel() {
+        let comma = " apple,  banana , cherry ";
+        assert_eq!(
+            TextTransform::ListToExcelColumn.apply(comma).unwrap(),
+            "apple\nbanana\ncherry"
+        );
+        assert_eq!(
+            TextTransform::ListToExcelRow.apply(comma).unwrap(),
+            "apple\tbanana\tcherry"
+        );
+
+        let newline_list = "  first \n\n second \n third ";
+        assert_eq!(
+            TextTransform::ListToExcelRow.apply(newline_list).unwrap(),
+            "first\tsecond\tthird"
+        );
+
+        let md = "| Name | Formula | Value |\n| :--- | :---: | ---: |\n| A | a \\| b | 10 |\n| B | c | 20 |";
+        let out = TextTransform::MarkdownTableToExcel
+            .apply_with_summary(md)
+            .unwrap();
+        assert_eq!(out.text, "Name\tFormula\tValue\nA\ta | b\t10\nB\tc\t20");
+        assert_eq!(out.summary.as_deref(), Some("3×3 table → Excel"));
+    }
+
+    #[test]
+    fn test_excel_single_column_applicability_uses_is_excel_flag() {
+        let make_item = |content: &str, is_excel: bool| ClipboardItem {
+            id: 40,
+            kind: ItemKind::Text,
+            content: content.to_string(),
+            width: None,
+            height: None,
+            created_at: "2026-01-01".to_string(),
+            embedded_colors: vec![],
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel,
+        };
+
+        let plain_col = make_item("100\n200\n300", false);
+        assert!(!TextTransform::ExcelTranspose.applies_to(&plain_col));
+        assert!(!TextTransform::ExcelTrimCleanCells.applies_to(&plain_col));
+        assert!(!TextTransform::ExcelDeduplicateRows.applies_to(&plain_col));
+        // Ordinary newline lists still offer List -> Excel Row/Column
+        assert!(TextTransform::ListToExcelRow.applies_to(&plain_col));
+
+        let excel_col = make_item("100\n200\n100", true);
+        assert!(TextTransform::ExcelTranspose.applies_to(&excel_col));
+        assert!(TextTransform::ExcelTrimCleanCells.applies_to(&excel_col));
+        assert!(TextTransform::ExcelDeduplicateRows.applies_to(&excel_col));
+        assert_eq!(
+            TextTransform::ExcelTranspose
+                .apply(&excel_col.content)
+                .unwrap(),
+            "100\t200\t100"
+        );
     }
 }
