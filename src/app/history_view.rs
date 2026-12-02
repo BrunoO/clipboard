@@ -612,7 +612,7 @@ impl ClipboardApp {
                 self.place_paste_next_marker(id);
             }
             ItemAction::StartFormQueue(id) => {
-                self.start_form_queue_for_item(id);
+                self.start_form_queue_for_item(id, ctx);
             }
             ItemAction::Delete(id) => {
                 let ids_before = self.full_history_ids();

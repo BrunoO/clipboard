@@ -428,7 +428,9 @@ impl TextTransform {
             Self::ExcelTranspose => is_excel_transposable(text, item.is_excel),
             Self::ExcelTrimCleanCells => is_excel_cleanable(text, item.is_excel),
             Self::ExcelDeduplicateRows => is_excel_deduplicatable(text, item.is_excel),
-            Self::ListToExcelColumn | Self::ListToExcelRow => is_convertible_list(text),
+            Self::ListToExcelColumn | Self::ListToExcelRow => {
+                !matches!(item.kind, ItemKind::Code | ItemKind::Url) && is_convertible_list(text)
+            }
             Self::MarkdownTableToExcel => parse_markdown_table(text).is_some(),
             Self::StripFormatting => has_strippable_formatting(item),
             Self::AddLineNumbers
@@ -2430,7 +2432,8 @@ fn parse_tabular_rows(input: &str) -> Option<Vec<Vec<String>>> {
 }
 
 /// Parses Excel-style TSV text supporting `"..."`-quoted cells containing embedded newlines,
-/// tabs, or doubled quotes (`""`). Drops trailing empty rows appended by Excel on copy.
+/// tabs, or doubled quotes (`""`). Falls back to literal tab splitting if an unclosed quote
+/// would otherwise swallow the rest of the table. Drops trailing empty rows appended by Excel.
 fn parse_tsv_grid(normalized: &str) -> Vec<Vec<String>> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut row: Vec<String> = Vec::new();
@@ -2466,7 +2469,13 @@ fn parse_tsv_grid(normalized: &str) -> Vec<Vec<String>> {
         }
     }
 
-    if !cell.is_empty() || !row.is_empty() {
+    if in_quotes {
+        // Unclosed quote would have swallowed subsequent tabs/rows — fall back to literal TSV.
+        rows = normalized
+            .lines()
+            .map(|line| line.split('\t').map(ToString::to_string).collect())
+            .collect();
+    } else if !cell.is_empty() || !row.is_empty() {
         row.push(cell);
         rows.push(row);
     }
@@ -2506,18 +2515,25 @@ fn format_tsv_grid(rows: &[Vec<String>]) -> String {
 /// (when `allow_single_column` is true) newline-separated single-column Excel selections.
 fn parse_excel_grid(input: &str, allow_single_column: bool) -> Option<Vec<Vec<String>>> {
     let normalized = strip_invisible_and_normalize_newlines(input);
+    parse_excel_grid_normalized(&normalized, allow_single_column)
+}
+
+fn parse_excel_grid_normalized(
+    normalized: &str,
+    allow_single_column: bool,
+) -> Option<Vec<Vec<String>>> {
     if normalized.trim().is_empty() {
         return None;
     }
 
     if normalized.contains('\t') {
-        let tsv_rows = parse_tsv_grid(&normalized);
+        let tsv_rows = parse_tsv_grid(normalized);
         if tsv_rows.iter().any(|r| r.len() >= 2) {
             return Some(tsv_rows);
         }
     }
 
-    if let Some(rows) = parse_tabular_rows(&normalized) {
+    if let Some(rows) = parse_tabular_rows(normalized) {
         return Some(rows);
     }
 
@@ -2634,7 +2650,10 @@ fn clean_single_cell(raw: &str) -> String {
 }
 
 fn excel_trim_clean_cells_detailed(input: &str) -> Result<TransformOutput, TransformError> {
-    let rows = parse_excel_grid(input, true).ok_or(TransformError::InvalidTable)?;
+    // Normalize only line endings before splitting so NBSP / zero-width chars remain visible
+    // to `clean != cell` and are accurately reflected in the cleaned-cell summary.
+    let raw_lf = input.replace("\r\n", "\n").replace('\r', "\n");
+    let rows = parse_excel_grid_normalized(&raw_lf, true).ok_or(TransformError::InvalidTable)?;
     let mut cleaned_cells: usize = 0;
     let cleaned: Vec<Vec<String>> = rows
         .into_iter()
@@ -2695,8 +2714,31 @@ fn excel_deduplicate_rows_detailed(input: &str) -> Result<TransformOutput, Trans
     })
 }
 
+fn looks_like_prose_sentence(s: &str) -> bool {
+    s.split_whitespace().count() > 12 && s.ends_with(['.', '?', '!'])
+}
+
+fn looks_like_delimited_list(items: &[String]) -> bool {
+    if items.len() < 2 {
+        return false;
+    }
+    if items.len() == 2 {
+        return items.iter().all(|item| {
+            item.chars().count() <= 40
+                && item.split_whitespace().count() <= 5
+                && !item.ends_with(['.', '?', '!'])
+        });
+    }
+    let total_chars: usize = items.iter().map(|item| item.chars().count()).sum();
+    let long_clause_count = items
+        .iter()
+        .filter(|item| item.split_whitespace().count() > 10)
+        .count();
+    total_chars / items.len() <= 80 && long_clause_count * 2 < items.len()
+}
+
 /// Extracts clean list items from a comma-, semicolon-, or newline-separated list for Excel
-/// conversion. Rejects multi-column TSV tables and Markdown pipe tables so those stay tabular.
+/// conversion. Rejects multi-column TSV tables, Markdown pipe tables, and ordinary prose.
 fn parse_list_items(input: &str) -> Option<Vec<String>> {
     let normalized = strip_invisible_and_normalize_newlines(input);
     let trimmed = normalized.trim();
@@ -2711,7 +2753,14 @@ fn parse_list_items(input: &str) -> Option<Vec<String>> {
             .filter(|line| !line.is_empty())
             .map(ToString::to_string)
             .collect();
-        return (items.len() >= 2).then_some(items);
+        if items.len() < 2 || items.iter().any(|line| line.chars().count() > 120) {
+            return None;
+        }
+        let prose_lines = items
+            .iter()
+            .filter(|line| looks_like_prose_sentence(line))
+            .count();
+        return (prose_lines * 2 < items.len()).then_some(items);
     }
 
     for delimiter in [',', ';'] {
@@ -2723,7 +2772,7 @@ fn parse_list_items(input: &str) -> Option<Vec<String>> {
             .map(|item| item.trim().to_string())
             .filter(|item| !item.is_empty())
             .collect();
-        if items.len() >= 2 {
+        if looks_like_delimited_list(&items) {
             return Some(items);
         }
     }
@@ -3698,5 +3747,71 @@ API_KEY=<YOUR_KEY_HERE>";
             extract_form_mode_cells(&make_item(ItemKind::Secret, "a\tb\tc", false)),
             None
         );
+    }
+
+    #[test]
+    fn test_list_to_excel_rejects_prose_code_and_urls() {
+        let make_item = |kind: ItemKind, content: &str| ClipboardItem {
+            id: 42,
+            kind,
+            content: content.to_string(),
+            width: None,
+            height: None,
+            created_at: "2026-01-01".to_string(),
+            embedded_colors: vec![],
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel: false,
+        };
+
+        // Ordinary prose with a comma should not trigger List -> Excel
+        let prose_comma = make_item(ItemKind::Text, "Hello, how are you doing today?");
+        assert!(!TextTransform::ListToExcelColumn.applies_to(&prose_comma));
+        assert!(!TextTransform::ListToExcelRow.applies_to(&prose_comma));
+
+        // Multiline prose paragraphs should not trigger List -> Excel
+        let prose_multiline = make_item(
+            ItemKind::Text,
+            "This is the first complete sentence in a paragraph that definitely has more than twelve words.\nThis is the second complete sentence in a paragraph that also has more than twelve words.",
+        );
+        assert!(!TextTransform::ListToExcelColumn.applies_to(&prose_multiline));
+
+        // Code and URL items should not trigger List -> Excel
+        let code_item = make_item(ItemKind::Code, "let a = 1;\nlet b = 2;");
+        assert!(!TextTransform::ListToExcelColumn.applies_to(&code_item));
+        let url_item = make_item(ItemKind::Url, "https://example.com/?a=1,2");
+        assert!(!TextTransform::ListToExcelRow.applies_to(&url_item));
+
+        // Genuine short comma/semicolon/newline lists still apply
+        let short_list = make_item(ItemKind::Text, "Alice, Bob");
+        assert!(TextTransform::ListToExcelColumn.applies_to(&short_list));
+        let semi_list = make_item(ItemKind::Text, "Paris; Lyon; Marseille");
+        assert!(TextTransform::ListToExcelRow.applies_to(&semi_list));
+    }
+
+    #[test]
+    fn test_tsv_unclosed_quote_falls_back_safely() {
+        let raw = "\"24in monitor\t199\nMouse\t49";
+        let transposed = TextTransform::ExcelTranspose.apply(raw).unwrap();
+        assert_eq!(transposed, "\"\"\"24in monitor\"\tMouse\n199\t49");
+    }
+
+    #[test]
+    fn test_excel_trim_clean_counts_nbsp_and_zero_width_chars() {
+        let nbsp_row = "Alice\u{00A0}Smith\tBob";
+        let out = TextTransform::ExcelTrimCleanCells
+            .apply_with_summary(nbsp_row)
+            .unwrap();
+        assert_eq!(out.text, "Alice Smith\tBob");
+        assert_eq!(out.summary.as_deref(), Some("cleaned 1 cell"));
+
+        let zwsp_row = "Admin\u{200B}\tUser";
+        let out_zwsp = TextTransform::ExcelTrimCleanCells
+            .apply_with_summary(zwsp_row)
+            .unwrap();
+        assert_eq!(out_zwsp.text, "Admin\tUser");
+        assert_eq!(out_zwsp.summary.as_deref(), Some("cleaned 1 cell"));
     }
 }

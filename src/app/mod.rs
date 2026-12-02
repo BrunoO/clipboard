@@ -2160,7 +2160,7 @@ impl ClipboardApp {
         }
     }
 
-    pub(super) fn start_form_queue_for_item(&mut self, id: i64) {
+    pub(super) fn start_form_queue_for_item(&mut self, id: i64, ctx: &egui::Context) {
         let Some(item) = self.items.iter().find(|i| i.id == id) else {
             return;
         };
@@ -2178,6 +2178,9 @@ impl ClipboardApp {
             "{} Form Mode ready ({count} cells) — press {badge} to paste cell-by-cell",
             icons::CHECK
         ));
+        if self.settings.hide_on_copy {
+            self.hide_window(ctx, true, false);
+        }
     }
 
     fn handle_paste_next(&mut self, ctx: &egui::Context) {
@@ -2191,6 +2194,21 @@ impl ClipboardApp {
         if self.paste_stack.form_queue.is_some() {
             match self.paste_stack.take_next_form_cell() {
                 FormCellStep::Submit { seq, text } => {
+                    if text.len() > crate::monitor::MAX_TEXT_LENGTH {
+                        crate::logging::log_message(
+                            "WARN",
+                            "Paste Next Form Mode skipped oversized cell",
+                        );
+                        self.paste_stack.on_failed(seq);
+                        self.paste_stack.skip_form_cell();
+                        if self.window_state.is_visible {
+                            self.show_warning_toast(&format!(
+                                "{} Skipped oversized Form Mode cell.",
+                                icons::WARNING
+                            ));
+                        }
+                        return;
+                    }
                     crate::platform::submit_paste_next(crate::platform::PasteNextJob {
                         seq,
                         payload: crate::platform::PasteNextPayload::Text {
