@@ -780,32 +780,33 @@ define_class!(
             let type_str = pb_type.to_string();
             let payload = &self.ivars().payload;
 
-            if type_str == "public.utf8-plain-text" {
-                if let Some(ref text) = payload.text {
-                    let ns_str = NSString::from_str(text);
-                    return Some(ns_str.into_super().into_super());
-                }
+            let in_memory: Option<Retained<AnyObject>> = if type_str == "public.utf8-plain-text" {
+                payload
+                    .text
+                    .as_deref()
+                    .map(|text| NSString::from_str(text).into_super().into_super())
             } else if type_str == "public.url" {
-                if let Some(ref url_str) = payload.url {
+                payload.url.as_deref().and_then(|url_str| {
                     let ns_url_str = NSString::from_str(url_str);
-                    if let Some(ns_url) = NSURL::URLWithString(&ns_url_str) {
-                        // SAFETY: `NSURL` conforms to `NSPasteboardWriting`.
-                        let plist: Option<Retained<AnyObject>> =
-                            unsafe { msg_send![&*ns_url, pasteboardPropertyListForType: pb_type] };
-                        if plist.is_some() {
-                            return plist;
-                        }
-                    }
-                }
+                    let ns_url = NSURL::URLWithString(&ns_url_str)?;
+                    // SAFETY: `NSURL` conforms to `NSPasteboardWriting`.
+                    unsafe { msg_send![&*ns_url, pasteboardPropertyListForType: pb_type] }
+                })
             } else if type_str == "public.png" {
-                if let Some(ref png) = payload.png_bytes {
-                    let ns_data = NSData::with_bytes(png);
-                    return Some(ns_data.into_super().into_super());
-                }
-            }
+                payload
+                    .png_bytes
+                    .as_deref()
+                    .map(|png| NSData::with_bytes(png).into_super().into_super())
+            } else {
+                None
+            };
 
-            // SAFETY: Delegate file-promise pasteboard types to `NSFilePromiseProvider`.
-            unsafe { msg_send![super(self), pasteboardPropertyListForType: pb_type] }
+            if in_memory.is_some() {
+                in_memory
+            } else {
+                // SAFETY: Delegate file-promise pasteboard types to `NSFilePromiseProvider`.
+                unsafe { msg_send![super(self), pasteboardPropertyListForType: pb_type] }
+            }
         }
     }
 );
