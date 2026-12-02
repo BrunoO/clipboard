@@ -38,6 +38,7 @@ pub(crate) struct ClipboardItem {
     pub(crate) height: Option<u32>,
     pub(crate) created_at: String,
     pub(crate) embedded_colors: Vec<crate::color::ParsedColor>,
+    pub(crate) file_refs: Vec<crate::files::FileRef>,
     pub(crate) label: Option<String>,
     pub(crate) notes: Option<String>,
     pub(crate) is_pinned: bool,
@@ -91,13 +92,10 @@ impl ClipboardItem {
         crate::color::parse_color(&self.content)
     }
 
-    /// Parses stored file references when this entry is [`ItemKind::Files`].
+    /// Returns the precomputed file references when this entry is [`ItemKind::Files`].
     #[must_use]
-    pub(crate) fn file_refs(&self) -> Option<Vec<crate::files::FileRef>> {
-        if self.kind != ItemKind::Files {
-            return None;
-        }
-        crate::files::parse_file_list(&self.content)
+    pub(crate) fn file_refs(&self) -> &[crate::files::FileRef] {
+        &self.file_refs
     }
 
     /// Returns the precomputed distinct colors embedded within the text or code content.
@@ -1030,6 +1028,8 @@ impl Database {
                  WHERE (
                      CASE WHEN kind = 'secret' THEN
                          (COALESCE(label, '') LIKE ?1 ESCAPE '\\' OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\')
+                     WHEN kind = 'files' THEN
+                         1
                      ELSE
                          (content LIKE ?1 ESCAPE '\\' OR COALESCE(label, '') LIKE ?1 ESCAPE '\\' OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\')
                      END
@@ -1091,6 +1091,11 @@ impl Database {
                 } else {
                     Vec::new()
                 };
+                let file_refs = if kind == ItemKind::Files {
+                    crate::files::parse_file_list(&r.content).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let label = r.label.and_then(|s| {
                     let trimmed = s.trim().to_string();
                     if trimmed.is_empty() {
@@ -1115,12 +1120,27 @@ impl Database {
                     height: r.height,
                     created_at: r.created_at,
                     embedded_colors,
+                    file_refs,
                     label,
                     notes,
                     is_pinned: r.is_pinned,
                 }
             })
             .collect()
+    }
+
+    fn files_item_matches_query(item: &ClipboardItem, query_lower: &str) -> bool {
+        item.file_refs
+            .iter()
+            .any(|entry| entry.display_name.to_lowercase().contains(query_lower))
+            || item
+                .label
+                .as_deref()
+                .is_some_and(|l| l.to_lowercase().contains(query_lower))
+            || item
+                .notes
+                .as_deref()
+                .is_some_and(|n| n.to_lowercase().contains(query_lower))
     }
 
     /// Fetches the most recent clipboard entries, optionally filtered by search text.
@@ -1133,7 +1153,14 @@ impl Database {
         filter: Option<&str>,
     ) -> Result<Vec<ClipboardItem>, rusqlite::Error> {
         let raw_rows = self.fetch_raw_recent_rows(limit, filter)?;
-        Ok(Self::classify_raw_rows(raw_rows))
+        let mut items = Self::classify_raw_rows(raw_rows);
+        if let Some(query) = filter.map(str::trim).filter(|s| !s.is_empty()) {
+            let query_lower = query.to_lowercase();
+            items.retain(|item| {
+                item.kind != ItemKind::Files || Self::files_item_matches_query(item, &query_lower)
+            });
+        }
+        Ok(items)
     }
 
     /// Loads the PNG bytes for a single image entry only when the UI needs them.
@@ -2646,12 +2673,36 @@ mod tests {
         assert_eq!(restored_items[0].kind, ItemKind::Files);
         assert!(restored_items[0].is_pinned);
         assert_eq!(restored_items[0].label.as_deref(), Some("Release Bundle"));
-        let refs = restored_items[0].file_refs().expect("valid file refs");
+        let refs = restored_items[0].file_refs();
         assert_eq!(refs.len(), 3);
         assert_eq!(refs[0].display_name, "report.pdf");
         assert!(!refs[0].is_dir_hint);
         assert_eq!(refs[1].display_name, "docs");
         assert!(refs[1].is_dir_hint);
         assert_eq!(refs[2].url, refs[0].url);
+    }
+
+    #[test]
+    fn test_files_search_matches_decoded_filenames_and_ignores_hidden_paths() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(&dir.path().join("files_search.db"), &test_hex_key(89)).unwrap();
+
+        let urls = vec!["file:///Users/alice/Private/My%20Report%20caf%C3%A9.pdf".to_string()];
+        let serialized = crate::files::serialize_file_urls(&urls).unwrap();
+        let id = db.insert_files(&serialized).unwrap().expect("inserted");
+        db.set_item_annotation(id, Some("Q4 Deck"), Some("finance"))
+            .unwrap();
+
+        // Decoded spaces and Unicode filenames match
+        assert_eq!(db.get_recent(10, Some("My Report")).unwrap().len(), 1);
+        assert_eq!(db.get_recent(10, Some("café")).unwrap().len(), 1);
+        // Annotations still match
+        assert_eq!(db.get_recent(10, Some("Q4 Deck")).unwrap().len(), 1);
+        assert_eq!(db.get_recent(10, Some("finance")).unwrap().len(), 1);
+        // JSON boilerplate and hidden parent directory names do NOT match
+        assert!(db.get_recent(10, Some("files")).unwrap().is_empty());
+        assert!(db.get_recent(10, Some("Users")).unwrap().is_empty());
+        assert!(db.get_recent(10, Some("alice")).unwrap().is_empty());
+        assert!(db.get_recent(10, Some("Private")).unwrap().is_empty());
     }
 }

@@ -593,7 +593,7 @@ impl ClipboardApp {
                 ItemAction::None
             }
             ItemKind::Files => {
-                Self::render_files_content(ui, item, state.is_dark);
+                Self::render_files_content(ui, item, state.is_dark, state.is_minimal);
                 ItemAction::None
             }
         };
@@ -904,7 +904,7 @@ impl ClipboardApp {
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
-        let count = item.file_refs().map_or(0, |v| v.len());
+        let count = item.file_refs().len();
         let meta = if count == 1 {
             "• 1 item".to_string()
         } else {
@@ -2530,21 +2530,49 @@ impl ClipboardApp {
         }
     }
 
-    fn render_files_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) {
+    fn render_files_content(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        is_minimal: bool,
+    ) {
         const MAX_PREVIEW_FILES: usize = 3;
 
-        let Some(files) = item.file_refs() else {
+        let files = item.file_refs();
+        if files.is_empty() {
             ui.label(
                 egui::RichText::new("Invalid file reference entry")
                     .size(11.5)
                     .color(crate::theme::text_secondary(is_dark)),
             );
             return;
-        };
+        }
 
         let (accent_c, _, _) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
         let text_primary = crate::theme::text_primary(is_dark);
         let text_secondary = crate::theme::text_secondary(is_dark);
+
+        if is_minimal {
+            let first = &files[0];
+            let icon = if first.is_dir_hint {
+                icons::FOLDER
+            } else {
+                icons::FILE_GENERIC
+            };
+            let summary = if files.len() > 1 {
+                format!("{}  (+{} more)", first.display_name, files.len() - 1)
+            } else {
+                first.display_name.clone()
+            };
+            ui.horizontal(|ui| {
+                ui.label(icons::outlined(icon).size(12.5).color(accent_c));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(summary).size(12.0).color(text_primary))
+                        .truncate(),
+                );
+            });
+            return;
+        }
 
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -2731,6 +2759,7 @@ mod tests {
             height: None,
             created_at: "2026-11-27 00:35:34".to_string(),
             embedded_colors: Vec::new(),
+            file_refs: Vec::new(),
             label: None,
             notes: None,
             is_pinned: false,
