@@ -2565,11 +2565,16 @@ fn parse_excel_grid_normalized(
     }
 
     if allow_single_column {
-        let rows: Vec<Vec<String>> = normalized
+        let mut rows: Vec<Vec<String>> = normalized
             .lines()
-            .filter(|line| !line.trim().is_empty())
             .map(|line| vec![line.to_string()])
             .collect();
+        while rows
+            .last()
+            .is_some_and(|r| r.iter().all(|c| c.trim().is_empty()))
+        {
+            rows.pop();
+        }
         if !rows.is_empty() {
             return Some(rows);
         }
@@ -3847,5 +3852,21 @@ API_KEY=<YOUR_KEY_HERE>";
             .unwrap();
         assert_eq!(out_zwsp.text, "Admin\tUser");
         assert_eq!(out_zwsp.summary.as_deref(), Some("cleaned 1 cell"));
+    }
+
+    #[test]
+    fn test_excel_single_column_preserves_internal_empty_cells() {
+        let col = "A\r\nB\r\n\r\nD\r\nE\r\n";
+        assert_eq!(
+            TextTransform::ExcelTranspose.apply(col).unwrap(),
+            "A\tB\t\tD\tE"
+        );
+
+        let dirty_col = "  A  \r\n\r\n  C  \r\n";
+        let cleaned = TextTransform::ExcelTrimCleanCells
+            .apply_with_summary(dirty_col)
+            .unwrap();
+        assert_eq!(cleaned.text, "A\n\nC");
+        assert_eq!(cleaned.summary.as_deref(), Some("cleaned 2 cells"));
     }
 }
