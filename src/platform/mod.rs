@@ -2109,6 +2109,7 @@ mod tests {
             height: None,
             created_at: "2026-12-01 20:45:00".to_string(),
             embedded_colors: Vec::new(),
+            file_refs: Vec::new(),
             label: None,
             notes: None,
             is_pinned: false,
