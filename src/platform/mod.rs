@@ -735,7 +735,7 @@ pub(crate) fn clipboard_change_token() -> Option<u64> {
 
 /// Outcome of probing the OS clipboard for a native copied-file list.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) enum ClipboardFilesRead {
     /// No native file-list clipboard format is currently present.
     NotAvailable,
