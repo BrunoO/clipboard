@@ -1,6 +1,6 @@
 # File Clipboard History — First-Version Specification
 
-**Status:** Draft
+**Status:** Implemented (v1 — macOS & Windows; Linux deferred; zero filesystem probing; filenames-only card preview without full-path reveal UI)
 **Scope:** Capture and replay ordinary copied filesystem references; do not copy or archive file contents.
 
 ## 1. Problem and Goal

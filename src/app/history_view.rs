@@ -15,6 +15,7 @@ pub(super) enum ItemAction {
     },
     CopyColor(String, String),
     CopyImage(i64),
+    CopyFiles(String),
     ExtractTextFromImage(i64),
     RunImageScript {
         item_id: i64,
@@ -90,46 +91,55 @@ impl ClipboardApp {
         });
     }
 
+    const fn empty_state_copy(filter: ContentFilter) -> (&'static str, &'static str, &'static str) {
+        match filter {
+            ContentFilter::All => (
+                icons::SHIELD_CHECK,
+                "Your Encrypted Vault is Ready",
+                "Copy text, code, colors, or screenshots in any application to securely save them here.",
+            ),
+            ContentFilter::Text => (
+                icons::FILE_TEXT,
+                "No Plain Text Clippings",
+                "Text clips you copy will appear here with instant formatting tools.",
+            ),
+            ContentFilter::Links => (
+                icons::LINK,
+                "No Links Saved Yet",
+                "URLs you copy will be bookmarked here with 1-click browser launch.",
+            ),
+            ContentFilter::Code => (
+                icons::CODE,
+                "No Code Snippets Found",
+                "Programming snippets will be automatically highlighted with syntax colors.",
+            ),
+            ContentFilter::Colors => (
+                icons::PALETTE,
+                "No Colors Captured",
+                "HEX, RGB, HSL, and CSS color codes will render as interactive enameled swatches.",
+            ),
+            ContentFilter::Files => (
+                icons::FOLDER,
+                "No Files Captured",
+                "Copy files or folders in Finder or File Explorer to save references here.",
+            ),
+            ContentFilter::Pinned => (
+                icons::PUSH_PIN,
+                "No Pinned Items Yet",
+                "Pin important clips, snippets, links, images, or save secrets to keep them protected from pruning and Clear All.",
+            ),
+            ContentFilter::Image => (
+                icons::IMAGE,
+                "No Images Captured",
+                "Screenshots and images copied to your clipboard will be previewed here.",
+            ),
+        }
+    }
+
     fn render_empty_state_card(&mut self, ui: &mut egui::Ui, filter: ContentFilter, is_dark: bool) {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
-            let (empty_icon, empty_title, empty_hint) = match filter {
-                ContentFilter::All => (
-                    icons::SHIELD_CHECK,
-                    "Your Encrypted Vault is Ready",
-                    "Copy text, code, colors, or screenshots in any application to securely save them here.",
-                ),
-                ContentFilter::Text => (
-                    icons::FILE_TEXT,
-                    "No Plain Text Clippings",
-                    "Text clips you copy will appear here with instant formatting tools.",
-                ),
-                ContentFilter::Links => (
-                    icons::LINK,
-                    "No Links Saved Yet",
-                    "URLs you copy will be bookmarked here with 1-click browser launch.",
-                ),
-                ContentFilter::Code => (
-                    icons::CODE,
-                    "No Code Snippets Found",
-                    "Programming snippets will be automatically highlighted with syntax colors.",
-                ),
-                ContentFilter::Colors => (
-                    icons::PALETTE,
-                    "No Colors Captured",
-                    "HEX, RGB, HSL, and CSS color codes will render as interactive enameled swatches.",
-                ),
-                ContentFilter::Pinned => (
-                    icons::PUSH_PIN,
-                    "No Pinned Items Yet",
-                    "Pin important clips, snippets, links, images, or save secrets to keep them protected from pruning and Clear All.",
-                ),
-                ContentFilter::Image => (
-                    icons::IMAGE,
-                    "No Images Captured",
-                    "Screenshots and images copied to your clipboard will be previewed here.",
-                ),
-            };
+            let (empty_icon, empty_title, empty_hint) = Self::empty_state_copy(filter);
 
             let card_fill = crate::theme::card_fill(is_dark, false);
             let card_stroke = crate::theme::card_stroke(is_dark, false);
@@ -190,7 +200,12 @@ impl ClipboardApp {
                         ui.horizontal_wrapped(|ui| {
                             let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
                             Self::render_tip_chip(ui, &format!("{mod_name}+C"), "Capture", is_dark);
-                            Self::render_tip_chip(ui, &format!("{mod_name}+1..9"), "Paste", is_dark);
+                            Self::render_tip_chip(
+                                ui,
+                                &format!("{mod_name}+1..9"),
+                                "Paste",
+                                is_dark,
+                            );
                             Self::render_tip_chip(ui, "ESC", "Dismiss", is_dark);
                         });
                     });
@@ -298,6 +313,7 @@ impl ClipboardApp {
                 | ItemAction::CopyTransformed { .. }
                 | ItemAction::CopyColor(_, _)
                 | ItemAction::CopyImage(_)
+                | ItemAction::CopyFiles(_)
         )
     }
 
@@ -442,6 +458,7 @@ impl ClipboardApp {
                 self.show_toast(&format!("{} Copied {name}: {val}", icons::CHECK));
             }
             ItemAction::CopyImage(id) => self.copy_image_by_id(id, ctx),
+            ItemAction::CopyFiles(serialized) => self.copy_files_to_clipboard(&serialized, ctx),
             ItemAction::ExtractTextFromImage(id) => self.start_image_ocr(id, ctx),
             ItemAction::RunImageScript {
                 item_id,
@@ -575,6 +592,10 @@ impl ClipboardApp {
                 );
                 ItemAction::None
             }
+            ItemKind::Files => {
+                Self::render_files_content(ui, item, state.is_dark);
+                ItemAction::None
+            }
         };
         if !matches!(content_action, ItemAction::None) {
             action = content_action;
@@ -611,7 +632,7 @@ impl ClipboardApp {
     ) -> ItemAction {
         let mut context_action = ItemAction::None;
         response.context_menu(|ui| {
-            if state.paste_next_enabled {
+            if state.paste_next_enabled && item.kind != ItemKind::Files {
                 let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
                 let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
                 if ui
@@ -877,6 +898,23 @@ impl ClipboardApp {
         Self::render_badge_meta(ui, None, &item.created_at, is_dark, now);
     }
 
+    fn render_files_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let count = item.file_refs().map_or(0, |v| v.len());
+        let meta = if count == 1 {
+            "• 1 item".to_string()
+        } else {
+            format!("• {count} items")
+        };
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
+        crate::theme::render_pill_tag(ui, icons::FOLDER, "Files", text_c, bg_c, stroke_c);
+        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+    }
+
     fn render_item_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -888,6 +926,7 @@ impl ClipboardApp {
             ItemKind::Url => Self::render_url_badge(ui, item, is_dark, now),
             ItemKind::Code => Self::render_code_badge(ui, item, is_dark, now),
             ItemKind::Color => Self::render_color_badge(ui, item, is_dark, now),
+            ItemKind::Files => Self::render_files_badge(ui, item, is_dark, now),
             ItemKind::Secret => Self::render_secret_badge(ui, item, is_dark, now),
             ItemKind::Image => Self::render_image_badge(ui, item, is_dark, now),
         }
@@ -1072,7 +1111,7 @@ impl ClipboardApp {
 
         let mut overflow_action = ItemAction::None;
         ui.menu_button("⋯", |ui| {
-            if state.paste_next_enabled {
+            if state.paste_next_enabled && item.kind != ItemKind::Files {
                 let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
                 let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
                 if ui
@@ -1172,7 +1211,9 @@ impl ClipboardApp {
         state: ItemRenderState,
     ) -> ItemAction {
         let show_quick_actions = state.is_selected || ui.rect_contains_pointer(ui.max_rect());
-        if !(state.paste_next_enabled && !state.is_next_marker && show_quick_actions) {
+        if item.kind == ItemKind::Files
+            || !(state.paste_next_enabled && !state.is_next_marker && show_quick_actions)
+        {
             return ItemAction::None;
         }
         let is_fifo_target = !state.is_newest_item;
@@ -1230,7 +1271,7 @@ impl ClipboardApp {
     }
 
     fn render_secret_toggle_button(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
-        if item.kind != ItemKind::Image {
+        if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
             let is_secret = item.kind == ItemKind::Secret;
             let (lock_icon, lock_tip) = if is_secret {
                 (
@@ -1267,6 +1308,7 @@ impl ClipboardApp {
             }
             ItemKind::Secret => ItemAction::CopySecret(item.content.clone()),
             ItemKind::Image => ItemAction::CopyImage(item.id),
+            ItemKind::Files => ItemAction::CopyFiles(item.content.clone()),
         }
     }
 
@@ -1432,7 +1474,7 @@ impl ClipboardApp {
         is_revealed: bool,
         scripts: Option<&crate::script::ScriptRegistry>,
     ) -> ItemAction {
-        if item.kind == ItemKind::Image {
+        if matches!(item.kind, ItemKind::Image | ItemKind::Files) {
             return ItemAction::None;
         }
 
@@ -1670,7 +1712,7 @@ impl ClipboardApp {
     ) -> ItemAction {
         let mut action = ItemAction::None;
 
-        if item.kind != ItemKind::Image {
+        if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
             let is_secret = item.kind == ItemKind::Secret;
             let secret_label = if is_secret {
                 format!(
@@ -2486,6 +2528,54 @@ impl ClipboardApp {
                     .color(crate::theme::text_secondary(is_dark)),
             );
         }
+    }
+
+    fn render_files_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) {
+        const MAX_PREVIEW_FILES: usize = 3;
+
+        let Some(files) = item.file_refs() else {
+            ui.label(
+                egui::RichText::new("Invalid file reference entry")
+                    .size(11.5)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+            return;
+        };
+
+        let (accent_c, _, _) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
+        let text_primary = crate::theme::text_primary(is_dark);
+        let text_secondary = crate::theme::text_secondary(is_dark);
+
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for entry in files.iter().take(MAX_PREVIEW_FILES) {
+                let icon = if entry.is_dir_hint {
+                    icons::FOLDER
+                } else {
+                    icons::FILE_GENERIC
+                };
+                ui.horizontal(|ui| {
+                    ui.label(icons::outlined(icon).size(13.0).color(accent_c));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&entry.display_name)
+                                .size(12.0)
+                                .color(text_primary),
+                        )
+                        .truncate(),
+                    );
+                });
+            }
+            if files.len() > MAX_PREVIEW_FILES {
+                let remaining = files.len() - MAX_PREVIEW_FILES;
+                ui.label(
+                    egui::RichText::new(format!("and {remaining} more"))
+                        .size(11.0)
+                        .italics()
+                        .color(text_secondary),
+                );
+            }
+        });
     }
 }
 

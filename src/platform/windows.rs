@@ -24,8 +24,8 @@ use windows_sys::Win32::Security::{
     TokenIntegrityLevel, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
-    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{
@@ -43,8 +43,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_SETVERSION, NINF_KEY, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICONDATAW_0, NOTIFYICON_VERSION_4,
+    DragQueryFileW, Shell_NotifyIconW, HDROP, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD,
+    NIM_DELETE, NIM_SETVERSION, NINF_KEY, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICONDATAW_0,
+    NOTIFYICON_VERSION_4,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, BringWindowToTop, ChangeWindowMessageFilterEx,
@@ -1518,10 +1519,138 @@ fn is_clipboard_history_excluded(history_id: u32) -> bool {
     }
 }
 
+const CF_HDROP: u32 = 15;
+const MAX_WINDOWS_PATH_UTF16_LEN: usize = 32_768;
+
 pub(super) fn clipboard_change_token() -> Option<u64> {
     // SAFETY: `GetClipboardSequenceNumber` takes no pointers and only reads a Win32 counter.
     let seq = unsafe { GetClipboardSequenceNumber() };
     (seq != 0).then(|| u64::from(seq))
+}
+
+pub(super) fn read_clipboard_files() -> super::ClipboardFilesRead {
+    // SAFETY: `IsClipboardFormatAvailable` only queries the global clipboard format table.
+    if unsafe { IsClipboardFormatAvailable(CF_HDROP) } == 0 {
+        return super::ClipboardFilesRead::NotAvailable;
+    }
+
+    // SAFETY: `OpenClipboard` is checked; `DragQueryFileW` buffers are sized to the reported
+    // length + 1 (bounded by `MAX_WINDOWS_PATH_UTF16_LEN`); `CloseClipboard` always runs.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return super::ClipboardFilesRead::Occupied;
+        }
+        let result = read_cf_hdrop_while_open();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// # Safety
+/// Caller must hold the Win32 clipboard open via `OpenClipboard`.
+unsafe fn read_cf_hdrop_while_open() -> super::ClipboardFilesRead {
+    let hdrop: HDROP = GetClipboardData(CF_HDROP);
+    if hdrop.is_null() {
+        return super::ClipboardFilesRead::Rejected;
+    }
+
+    let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, std::ptr::null_mut(), 0);
+    if count == 0 || (count as usize) > crate::files::MAX_FILE_REFS {
+        return super::ClipboardFilesRead::Rejected;
+    }
+
+    let mut urls = Vec::with_capacity(count as usize);
+    for idx in 0..count {
+        let char_len = DragQueryFileW(hdrop, idx, std::ptr::null_mut(), 0) as usize;
+        if char_len == 0 || char_len > MAX_WINDOWS_PATH_UTF16_LEN {
+            return super::ClipboardFilesRead::Rejected;
+        }
+        let mut buf = vec![0u16; char_len + 1];
+        let written = DragQueryFileW(
+            hdrop,
+            idx,
+            buf.as_mut_ptr(),
+            u32::try_from(buf.len()).unwrap_or(u32::MAX),
+        ) as usize;
+        if written == 0 || written > char_len {
+            return super::ClipboardFilesRead::Rejected;
+        }
+        let Ok(path) = String::from_utf16(&buf[..written]) else {
+            return super::ClipboardFilesRead::Rejected;
+        };
+        let Ok(url) = crate::files::windows_path_to_file_url(&path) else {
+            return super::ClipboardFilesRead::Rejected;
+        };
+        urls.push(url);
+    }
+
+    if crate::files::serialize_file_urls(&urls).is_err() {
+        return super::ClipboardFilesRead::Rejected;
+    }
+    super::ClipboardFilesRead::Files(urls)
+}
+
+pub(super) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> {
+    if crate::files::serialize_file_urls(file_urls).is_err() {
+        return Err("File reference list is invalid or exceeds size limits.".to_string());
+    }
+
+    let mut paths = Vec::with_capacity(file_urls.len());
+    for raw in file_urls {
+        let path = crate::files::file_url_to_windows_path(raw)
+            .map_err(|_| "File reference cannot be represented as a Windows path.".to_string())?;
+        paths.push(path);
+    }
+    let payload = crate::files::build_windows_cf_hdrop_bytes(&paths)
+        .map_err(|_| "Failed to encode Windows file list payload.".to_string())?;
+
+    // SAFETY: `OpenClipboard` is retried and checked; `GlobalAlloc`/`GlobalLock`/`GlobalUnlock`
+    // are checked; `hmem` is freed if `SetClipboardData` fails; `CloseClipboard` always runs.
+    unsafe {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Err("System clipboard is currently busy.".to_string());
+        }
+
+        let write_result = write_cf_hdrop_while_open(&payload);
+        let _ = CloseClipboard();
+        write_result
+    }
+}
+
+/// # Safety
+/// Caller must hold the Win32 clipboard open via `OpenClipboard`.
+unsafe fn write_cf_hdrop_while_open(payload: &[u8]) -> Result<(), String> {
+    if EmptyClipboard() == 0 {
+        return Err("Failed to clear Windows clipboard.".to_string());
+    }
+
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, payload.len());
+    if hmem.is_null() {
+        return Err("Failed to allocate clipboard memory.".to_string());
+    }
+
+    let ptr = GlobalLock(hmem);
+    if ptr.is_null() {
+        let _ = GlobalFree(hmem);
+        return Err("Failed to lock clipboard memory.".to_string());
+    }
+
+    std::ptr::copy_nonoverlapping(payload.as_ptr(), ptr.cast::<u8>(), payload.len());
+    let _ = GlobalUnlock(hmem);
+
+    if SetClipboardData(CF_HDROP, hmem).is_null() {
+        let _ = GlobalFree(hmem);
+        return Err("Failed to write file references to Windows clipboard.".to_string());
+    }
+    Ok(())
 }
 
 pub(super) fn is_clipboard_concealed() -> bool {

@@ -231,6 +231,14 @@ pub(super) fn simulate_paste() {
     });
 }
 
+pub(super) const fn read_clipboard_files() -> super::ClipboardFilesRead {
+    super::ClipboardFilesRead::NotAvailable
+}
+
+pub(super) fn write_clipboard_files(_file_urls: &[String]) -> Result<(), String> {
+    Err("File clipboard replay is not supported on Linux yet.".to_string())
+}
+
 fn modifier_keysyms(modifiers: global_hotkey::hotkey::Modifiers) -> Vec<u32> {
     const XK_SHIFT_L: u32 = 0xffe1;
     const XK_SHIFT_R: u32 = 0xffe2;

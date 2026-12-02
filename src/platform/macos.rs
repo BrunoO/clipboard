@@ -15,7 +15,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     ns_string, NSArray, NSData, NSDictionary, NSError, NSNotification, NSNotificationCenter,
-    NSNumber, NSString,
+    NSNumber, NSString, NSURL,
 };
 
 static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
@@ -445,6 +445,95 @@ pub(super) fn is_clipboard_concealed() -> bool {
             }
         }
         false
+    })
+}
+
+pub(super) fn read_clipboard_files() -> super::ClipboardFilesRead {
+    autoreleasepool(|_| {
+        let Some(pasteboard) = general_pasteboard() else {
+            return super::ClipboardFilesRead::NotAvailable;
+        };
+        let file_url_type = ns_string!("public.file-url");
+        let has_file_urls = pasteboard
+            .types()
+            .is_some_and(|types| types.iter().any(|t| &*t == file_url_type));
+        if !has_file_urls {
+            return super::ClipboardFilesRead::NotAvailable;
+        }
+
+        // SAFETY: `-[NSPasteboard pasteboardItems]` is a standard AppKit getter returning
+        // `NSArray<NSPasteboardItem *> * _Nullable`.
+        let items: Option<Retained<NSArray<AnyObject>>> =
+            unsafe { msg_send![&*pasteboard, pasteboardItems] };
+        let Some(items) = items else {
+            return super::ClipboardFilesRead::Rejected;
+        };
+
+        let mut urls = Vec::new();
+        for item in items {
+            // SAFETY: `-[NSPasteboardItem stringForType:]` returns `NSString * _Nullable`.
+            let raw: Option<Retained<NSString>> =
+                unsafe { msg_send![&*item, stringForType: file_url_type] };
+            let Some(raw_ns) = raw else {
+                continue;
+            };
+            if urls.len() >= crate::files::MAX_FILE_REFS {
+                return super::ClipboardFilesRead::Rejected;
+            }
+            let Some(ns_url) = NSURL::URLWithString(&raw_ns) else {
+                return super::ClipboardFilesRead::Rejected;
+            };
+            let resolved = if ns_url.isFileReferenceURL() {
+                match ns_url.filePathURL() {
+                    Some(path_url) => path_url,
+                    None => return super::ClipboardFilesRead::Rejected,
+                }
+            } else {
+                ns_url
+            };
+            let Some(abs) = resolved.absoluteString() else {
+                return super::ClipboardFilesRead::Rejected;
+            };
+            let Ok(canonical) = crate::files::normalize_file_url(&abs.to_string()) else {
+                return super::ClipboardFilesRead::Rejected;
+            };
+            urls.push(canonical);
+        }
+
+        if urls.is_empty() || crate::files::serialize_file_urls(&urls).is_err() {
+            return super::ClipboardFilesRead::Rejected;
+        }
+        super::ClipboardFilesRead::Files(urls)
+    })
+}
+
+pub(super) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> {
+    if crate::files::serialize_file_urls(file_urls).is_err() {
+        return Err("File reference list is invalid or exceeds size limits.".to_string());
+    }
+
+    autoreleasepool(|_| {
+        let pasteboard =
+            general_pasteboard().ok_or_else(|| "System pasteboard is unavailable.".to_string())?;
+
+        let mut ns_urls = Vec::with_capacity(file_urls.len());
+        for raw in file_urls {
+            let ns_str = NSString::from_str(raw);
+            let ns_url = NSURL::URLWithString(&ns_str)
+                .ok_or_else(|| "Invalid file reference URL.".to_string())?;
+            ns_urls.push(ns_url);
+        }
+
+        let objects = NSArray::from_retained_slice(&ns_urls);
+        pasteboard.clearContents();
+        // SAFETY: `objects` is a valid `NSArray<NSURL *>` and `NSURL` conforms to
+        // `NSPasteboardWriting`; AppKit writes standard copy-only file URLs.
+        let ok: bool = unsafe { msg_send![&*pasteboard, writeObjects: &*objects] };
+        if ok {
+            Ok(())
+        } else {
+            Err("Failed to write file references to the macOS pasteboard.".to_string())
+        }
     })
 }
 

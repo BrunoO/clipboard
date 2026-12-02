@@ -58,6 +58,18 @@ pub(crate) fn start_clipboard_monitor(
                     continue;
                 }
 
+                match poll_clipboard_files(&db, &notify_tx, &ctx, &mut state) {
+                    PollOutcome::Handled => {
+                        state.change_token = change_token;
+                        continue;
+                    }
+                    PollOutcome::Occupied => {
+                        // Clipboard is transiently locked by another process; retry next tick.
+                        continue;
+                    }
+                    PollOutcome::NotAvailable => {}
+                }
+
                 match poll_clipboard_text(&mut clipboard, &db, &notify_tx, &ctx, &mut state) {
                     PollOutcome::Handled => {
                         state.change_token = change_token;
@@ -87,9 +99,11 @@ pub(crate) fn start_clipboard_monitor(
 struct MonitorState {
     last_copied_text: Option<String>,
     last_copied_image_hash: Option<u64>,
+    last_copied_files: Option<String>,
     change_token: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PollOutcome {
     Handled,
     NotAvailable,
@@ -117,6 +131,63 @@ fn init_clipboard_with_retry(shutdown_rx: &std::sync::mpsc::Receiver<()>) -> Opt
     }
 }
 
+fn poll_clipboard_files(
+    db: &Database,
+    notify_tx: &SyncSender<()>,
+    ctx: &egui::Context,
+    state: &mut MonitorState,
+) -> PollOutcome {
+    let read = crate::platform::read_clipboard_files();
+    handle_clipboard_files_read(read, db, notify_tx, ctx, state)
+}
+
+fn handle_clipboard_files_read(
+    read: crate::platform::ClipboardFilesRead,
+    db: &Database,
+    notify_tx: &SyncSender<()>,
+    ctx: &egui::Context,
+    state: &mut MonitorState,
+) -> PollOutcome {
+    let urls = match read {
+        crate::platform::ClipboardFilesRead::NotAvailable => return PollOutcome::NotAvailable,
+        crate::platform::ClipboardFilesRead::Occupied => return PollOutcome::Occupied,
+        crate::platform::ClipboardFilesRead::Rejected => {
+            // Do not fall through and capture rejected/oversized file-list payloads as text.
+            return PollOutcome::Handled;
+        }
+        crate::platform::ClipboardFilesRead::Files(urls) => urls,
+    };
+
+    let Ok(serialized) = crate::files::serialize_file_urls(&urls) else {
+        return PollOutcome::Handled;
+    };
+
+    if state.last_copied_files.as_deref() == Some(serialized.as_str()) {
+        return PollOutcome::Handled;
+    }
+
+    state.last_copied_files = Some(serialized.clone());
+    state.last_copied_text = None;
+    state.last_copied_image_hash = None;
+
+    if db.take_if_skipped(&SkipCaptureCandidate::Files(&serialized)) {
+        return PollOutcome::Handled;
+    }
+
+    match db.insert_files(&serialized) {
+        Ok(Some(id)) => {
+            log_captured_files(id, urls.len());
+            let _ = notify_tx.try_send(());
+            ctx.request_repaint();
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("⚠️ Failed to save file references to database: {e}");
+        }
+    }
+    PollOutcome::Handled
+}
+
 fn poll_clipboard_text(
     clipboard: &mut Clipboard,
     db: &Database,
@@ -138,6 +209,7 @@ fn poll_clipboard_text(
 
     state.last_copied_text = Some(text.clone());
     state.last_copied_image_hash = None;
+    state.last_copied_files = None;
 
     if db.take_if_skipped(&SkipCaptureCandidate::Text(&text)) {
         return PollOutcome::Handled;
@@ -187,6 +259,7 @@ fn poll_clipboard_image(
     }
     state.last_copied_image_hash = Some(fingerprint);
     state.last_copied_text = None;
+    state.last_copied_files = None;
 
     if db.take_if_skipped(&SkipCaptureCandidate::Image(fingerprint)) {
         return PollOutcome::Handled;
@@ -221,6 +294,14 @@ fn poll_clipboard_image(
 }
 
 #[cfg(debug_assertions)]
+fn log_captured_files(id: i64, count: usize) {
+    println!("📁 Captured new file-list clipboard entry [id: {id}] ({count} refs; paths withheld)");
+}
+
+#[cfg(not(debug_assertions))]
+const fn log_captured_files(_id: i64, _count: usize) {}
+
+#[cfg(debug_assertions)]
 fn log_captured_text(id: i64, text: &str) {
     let classification = if crate::secret::is_likely_secret(text) {
         "secret-like"
@@ -236,3 +317,76 @@ fn log_captured_text(id: i64, text: &str) {
 
 #[cfg(not(debug_assertions))]
 const fn log_captured_text(_id: i64, _text: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{ItemKind, SkipCaptureTarget};
+    use crate::platform::ClipboardFilesRead;
+
+    #[test]
+    fn files_read_captures_deduplicates_skips_and_blocks_rejected_fallthrough() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Database::open(&dir.path().join("test.db"), "test-key").expect("open db");
+        let ctx = egui::Context::default();
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut state = MonitorState::default();
+
+        // Rejected file lists must return Handled so the monitor does not fall through to text.
+        assert_eq!(
+            handle_clipboard_files_read(ClipboardFilesRead::Rejected, &db, &tx, &ctx, &mut state),
+            PollOutcome::Handled
+        );
+        assert!(db.get_recent(10, None).unwrap().is_empty());
+
+        // Valid file list is captured once and notifies UI.
+        let urls = vec![
+            "file:///Users/alice/report.pdf".to_string(),
+            "file:///Users/alice/notes/".to_string(),
+        ];
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(urls.clone()),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert!(rx.try_recv().is_ok());
+
+        let items = db.get_recent(10, None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].kind, ItemKind::Files);
+
+        // Identical consecutive read is deduplicated without another UI wakeup.
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(urls),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert!(rx.try_recv().is_err());
+
+        // Skip-capture target suppresses re-capturing a replayed file list.
+        let replay_urls = vec!["file:///Users/alice/replayed.txt".to_string()];
+        let serialized = crate::files::serialize_file_urls(&replay_urls).unwrap();
+        db.skip_next_capture(SkipCaptureTarget::Files(serialized));
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(replay_urls),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert_eq!(db.get_recent(10, None).unwrap().len(), 1);
+    }
+}

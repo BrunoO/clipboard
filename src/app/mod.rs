@@ -117,6 +117,7 @@ pub(crate) enum ContentFilter {
     Links,
     Code,
     Colors,
+    Files,
     Pinned,
     Image,
 }
@@ -136,6 +137,7 @@ struct FilterCounts {
     links: usize,
     code: usize,
     colors: usize,
+    files: usize,
     pinned: usize,
     images: usize,
 }
@@ -152,6 +154,7 @@ impl FilterCounts {
                 ItemKind::Url => counts.links += 1,
                 ItemKind::Code => counts.code += 1,
                 ItemKind::Color => counts.colors += 1,
+                ItemKind::Files => counts.files += 1,
                 ItemKind::Secret => {}
                 ItemKind::Image => counts.images += 1,
             }
@@ -1406,6 +1409,33 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn copy_files_to_clipboard(&mut self, serialized: &str, ctx: &egui::Context) {
+        let Some(urls) = crate::files::parse_file_urls(serialized) else {
+            self.show_warning_toast(&format!(
+                "{} File reference list is invalid or corrupted.",
+                icons::WARNING
+            ));
+            return;
+        };
+
+        self.db
+            .skip_next_capture(crate::db::SkipCaptureTarget::Files(serialized.to_string()));
+        match crate::platform::write_clipboard_files(&urls) {
+            Ok(()) => {
+                let msg = format!(
+                    "{} {}",
+                    icons::CHECK,
+                    crate::files::format_copy_toast(urls.len())
+                );
+                self.finish_copy(ctx, &msg, self.settings.hide_on_copy);
+            }
+            Err(err) => {
+                self.db.clear_skip_capture();
+                self.show_error_toast(&format!("{} {err}", icons::WARNING));
+            }
+        }
+    }
+
     fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
         let png_bytes = match self.db.get_image_data(id) {
             Ok(Some(bytes)) => bytes,
@@ -1535,11 +1565,15 @@ impl ClipboardApp {
             }
             let copy_action = self.items.get(item_idx).map(|item| match item.kind {
                 ItemKind::Image => ItemAction::CopyImage(item.id),
+                ItemKind::Files => ItemAction::CopyFiles(item.content.clone()),
                 ItemKind::Secret => ItemAction::CopySecret(item.content.clone()),
                 _ => ItemAction::CopyText(item.content.clone()),
             });
             match copy_action {
                 Some(ItemAction::CopyImage(id)) => self.copy_image_by_id(id, ctx),
+                Some(ItemAction::CopyFiles(serialized)) => {
+                    self.copy_files_to_clipboard(&serialized, ctx);
+                }
                 Some(ItemAction::CopySecret(secret)) => self.copy_secret_to_clipboard(&secret, ctx),
                 Some(ItemAction::CopyText(text)) => self.copy_text_to_clipboard(&text, ctx),
                 _ => {}
@@ -1556,13 +1590,18 @@ impl ClipboardApp {
         if let Some(&item_idx) = filtered_indices.get(slot) {
             if let Some(item) = self.items.get(item_idx) {
                 self.copied_item_pulse = Some((item.id, Instant::now()));
-                if item.kind == ItemKind::Image {
-                    self.copy_image_by_id(item.id, ctx);
-                } else {
-                    let raw = crate::transform::strip_source_formatting(&item.content);
-                    let is_secret = item.kind == ItemKind::Secret;
-                    let toast = format!("{} Copied raw plain text to clipboard!", icons::CHECK);
-                    self.copy_transformed_to_clipboard(&raw, &toast, is_secret, ctx);
+                match item.kind {
+                    ItemKind::Image => self.copy_image_by_id(item.id, ctx),
+                    ItemKind::Files => {
+                        let serialized = item.content.clone();
+                        self.copy_files_to_clipboard(&serialized, ctx);
+                    }
+                    _ => {
+                        let raw = crate::transform::strip_source_formatting(&item.content);
+                        let is_secret = item.kind == ItemKind::Secret;
+                        let toast = format!("{} Copied raw plain text to clipboard!", icons::CHECK);
+                        self.copy_transformed_to_clipboard(&raw, &toast, is_secret, ctx);
+                    }
                 }
             }
         }
@@ -1596,7 +1635,7 @@ impl ClipboardApp {
     fn toggle_secret_filtered_item(&mut self, filtered_indices: &[usize], ctx: &egui::Context) {
         if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
             if let Some(item) = self.items.get(item_idx) {
-                if item.kind != ItemKind::Image {
+                if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
                     let make_secret = item.kind != ItemKind::Secret;
                     let id = item.id;
                     self.dispatch_item_action(ItemAction::ToggleSecret(id, make_secret), ctx);
@@ -1749,7 +1788,13 @@ impl ClipboardApp {
     pub(super) fn full_history_ids(&self) -> Vec<i64> {
         self.db
             .get_recent(MAX_LOADED_HISTORY_ROWS, None)
-            .map(|items| items.into_iter().map(|i| i.id).collect())
+            .map(|items| {
+                items
+                    .into_iter()
+                    .filter(|i| i.kind != ItemKind::Files)
+                    .map(|i| i.id)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -1760,6 +1805,13 @@ impl ClipboardApp {
 
     pub(super) fn place_paste_next_marker(&mut self, id: i64) {
         let full_ids = self.full_history_ids();
+        if !full_ids.contains(&id) {
+            self.show_warning_toast(&format!(
+                "{} File items are not included in Paste Next.",
+                icons::WARNING
+            ));
+            return;
+        }
         self.paste_stack.place_marker(id, &full_ids);
         let mode_label = match self.paste_stack.mode {
             StackMode::Lifo => "LIFO ↓",
@@ -1778,25 +1830,15 @@ impl ClipboardApp {
         }
     }
 
-    fn handle_paste_next(&mut self, ctx: &egui::Context) {
-        if self.settings.has_hotkey_collision() {
-            return;
-        }
-        let Some(parsed_hk) = self.settings.paste_next_hotkey_parsed() else {
-            return;
-        };
-        let Ok(full_items) = self.db.get_recent(MAX_LOADED_HISTORY_ROWS, None) else {
-            return;
-        };
-        let full_ids: Vec<i64> = full_items.iter().map(|i| i.id).collect();
-        let Some(target_id) = self.paste_stack.next_target_id(&full_ids) else {
-            return;
-        };
-        let Some(item) = full_items.into_iter().find(|i| i.id == target_id) else {
-            return;
-        };
-
-        let (payload, secret_to_clear) = match item.kind {
+    fn build_paste_next_payload(
+        &mut self,
+        item: ClipboardItem,
+    ) -> Option<(
+        crate::platform::PasteNextPayload,
+        Option<zeroize::Zeroizing<String>>,
+    )> {
+        match item.kind {
+            ItemKind::Files => None,
             ItemKind::Image => {
                 let png_bytes = match self.db.get_image_data(item.id) {
                     Ok(Some(bytes)) => bytes,
@@ -1805,25 +1847,25 @@ impl ClipboardApp {
                             "WARN",
                             "Paste Next skipped: image data missing",
                         );
-                        return;
+                        return None;
                     }
                     Err(e) => {
                         crate::logging::log_message(
                             "WARN",
                             &format!("Paste Next skipped: failed to load image ({e})"),
                         );
-                        return;
+                        return None;
                     }
                 };
                 match crate::media::png_to_rgba(&png_bytes) {
-                    Ok((width, height, rgba)) => (
+                    Ok((width, height, rgba)) => Some((
                         crate::platform::PasteNextPayload::Image {
                             width,
                             height,
                             rgba,
                         },
                         None,
-                    ),
+                    )),
                     Err(e) => {
                         crate::logging::log_message(
                             "WARN",
@@ -1835,7 +1877,7 @@ impl ClipboardApp {
                                 icons::WARNING
                             ));
                         }
-                        return;
+                        None
                     }
                 }
             }
@@ -1855,16 +1897,43 @@ impl ClipboardApp {
                             icons::WARNING
                         ));
                     }
-                    return;
+                    return None;
                 }
                 let conceal = item.kind == ItemKind::Secret;
                 let text = zeroize::Zeroizing::new(item.content);
                 let secret_to_clear = conceal.then(|| text.clone());
-                (
+                Some((
                     crate::platform::PasteNextPayload::Text { text, conceal },
                     secret_to_clear,
-                )
+                ))
             }
+        }
+    }
+
+    fn handle_paste_next(&mut self, ctx: &egui::Context) {
+        if self.settings.has_hotkey_collision() {
+            return;
+        }
+        let Some(parsed_hk) = self.settings.paste_next_hotkey_parsed() else {
+            return;
+        };
+        let Ok(full_items) = self.db.get_recent(MAX_LOADED_HISTORY_ROWS, None) else {
+            return;
+        };
+        let full_ids: Vec<i64> = full_items
+            .iter()
+            .filter(|i| i.kind != ItemKind::Files)
+            .map(|i| i.id)
+            .collect();
+        let Some(target_id) = self.paste_stack.next_target_id(&full_ids) else {
+            return;
+        };
+        let Some(item) = full_items.into_iter().find(|i| i.id == target_id) else {
+            return;
+        };
+
+        let Some((payload, secret_to_clear)) = self.build_paste_next_payload(item) else {
+            return;
         };
 
         let seq = self
@@ -2046,6 +2115,7 @@ impl ClipboardApp {
             ContentFilter::Links => "Links",
             ContentFilter::Code => "Code",
             ContentFilter::Colors => "Colors",
+            ContentFilter::Files => "Files",
             ContentFilter::Pinned => "Pinned",
             ContentFilter::Image => "Images",
         };
@@ -2056,6 +2126,7 @@ impl ClipboardApp {
             (ContentFilter::Code, "Code", counts.code),
             (ContentFilter::Links, "Links", counts.links),
             (ContentFilter::Colors, "Colors", counts.colors),
+            (ContentFilter::Files, "Files", counts.files),
             (ContentFilter::Image, "Images", counts.images),
         ];
 
@@ -2139,6 +2210,7 @@ impl ClipboardApp {
                     "Colors",
                     counts.colors,
                 ),
+                (ContentFilter::Files, icons::FOLDER, "Files", counts.files),
                 (
                     ContentFilter::Pinned,
                     icons::PUSH_PIN,
@@ -2611,6 +2683,7 @@ impl ClipboardApp {
                     ContentFilter::Colors => {
                         item.kind == ItemKind::Color || !item.embedded_colors().is_empty()
                     }
+                    ContentFilter::Files => item.kind == ItemKind::Files,
                     ContentFilter::Pinned => item.is_pinned,
                     ContentFilter::Image => item.kind == ItemKind::Image,
                 };

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) enum ItemKind {
     Text,
     Image,
+    Files,
     Url,
     Code,
     Color,
@@ -45,7 +46,10 @@ pub(crate) struct ClipboardItem {
 impl ClipboardItem {
     /// Attempts to parse the item content as an HTTP/HTTPS URL.
     pub(crate) fn parsed_url(&self) -> Option<url::Url> {
-        if self.kind == ItemKind::Image || self.kind == ItemKind::Secret {
+        if matches!(
+            self.kind,
+            ItemKind::Image | ItemKind::Files | ItemKind::Secret
+        ) {
             return None;
         }
         let trimmed = self.content.trim();
@@ -67,11 +71,10 @@ impl ClipboardItem {
 
     /// Detects if the item content is a recognized programming language or data format.
     pub(crate) fn code_language(&self) -> Option<crate::code::CodeLanguage> {
-        if self.kind == ItemKind::Image
-            || self.kind == ItemKind::Url
-            || self.kind == ItemKind::Color
-            || self.kind == ItemKind::Secret
-        {
+        if matches!(
+            self.kind,
+            ItemKind::Image | ItemKind::Files | ItemKind::Url | ItemKind::Color | ItemKind::Secret
+        ) {
             return None;
         }
         crate::code::detect_code_language(&self.content)
@@ -79,13 +82,22 @@ impl ClipboardItem {
 
     /// Parses the item content as a color if recognized.
     pub(crate) fn parsed_color(&self) -> Option<crate::color::ParsedColor> {
-        if self.kind == ItemKind::Image
-            || self.kind == ItemKind::Url
-            || self.kind == ItemKind::Secret
-        {
+        if matches!(
+            self.kind,
+            ItemKind::Image | ItemKind::Files | ItemKind::Url | ItemKind::Secret
+        ) {
             return None;
         }
         crate::color::parse_color(&self.content)
+    }
+
+    /// Parses stored file references when this entry is [`ItemKind::Files`].
+    #[must_use]
+    pub(crate) fn file_refs(&self) -> Option<Vec<crate::files::FileRef>> {
+        if self.kind != ItemKind::Files {
+            return None;
+        }
+        crate::files::parse_file_list(&self.content)
     }
 
     /// Returns the precomputed distinct colors embedded within the text or code content.
@@ -192,12 +204,14 @@ impl From<rusqlite::Error> for PinnedImportError {
 pub(crate) enum SkipCaptureTarget {
     Text(zeroize::Zeroizing<String>),
     Image(u64),
+    Files(String),
 }
 
 /// Zero-allocation borrowed candidate checked by the monitor against a pending [`SkipCaptureTarget`].
 pub(crate) enum SkipCaptureCandidate<'a> {
     Text(&'a str),
     Image(u64),
+    Files(&'a str),
 }
 
 impl SkipCaptureTarget {
@@ -207,8 +221,10 @@ impl SkipCaptureTarget {
                 expected.as_str() == *actual
             }
             (Self::Image(expected), SkipCaptureCandidate::Image(actual)) => expected == actual,
-            (Self::Text(_), SkipCaptureCandidate::Image(_))
-            | (Self::Image(_), SkipCaptureCandidate::Text(_)) => false,
+            (Self::Files(expected), SkipCaptureCandidate::Files(actual)) => {
+                expected.as_str() == *actual
+            }
+            _ => false,
         }
     }
 }
@@ -824,6 +840,67 @@ impl Database {
         Ok(Some(new_id))
     }
 
+    fn existing_files_metadata(
+        tx: &rusqlite::Transaction<'_>,
+        content: &str,
+    ) -> Result<Option<AnnotationMeta>> {
+        Self::query_annotation_meta(
+            tx,
+            "SELECT label, notes, is_pinned
+             FROM clipboard_history
+             WHERE content = ?1 AND kind = 'files'
+             ORDER BY id DESC LIMIT 1",
+            params![content],
+        )
+    }
+
+    /// Inserts a validated serialized file-reference list (`kind = 'files'`), deduplicating
+    /// against existing file entries while preserving annotations and pin state.
+    ///
+    /// Returns `Ok(None)` if the payload is invalid/oversized or already the most recent entry.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_files(
+        &self,
+        serialized_urls: &str,
+    ) -> Result<Option<i64>, rusqlite::Error> {
+        if crate::files::parse_file_list(serialized_urls).is_none() {
+            return Ok(None);
+        }
+
+        let (now, max_limit) = self.insert_context();
+
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+
+        if let Some((last_kind, last_content)) = Self::last_text_entry(&tx)? {
+            if last_kind == "files" && last_content == serialized_urls {
+                return Ok(None);
+            }
+        }
+
+        let existing = Self::existing_files_metadata(&tx, serialized_urls)?;
+        tx.execute(
+            "DELETE FROM clipboard_history WHERE content = ?1 AND kind = 'files'",
+            params![serialized_urls],
+        )?;
+
+        let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
+        tx.execute(
+            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned)
+             VALUES ('files', ?1, ?2, ?3, ?4, ?5)",
+            params![serialized_urls, now, label, notes, i64::from(is_pinned)],
+        )?;
+
+        let new_id = tx.last_insert_rowid();
+
+        Self::prune_in_tx(&tx, max_limit)?;
+        tx.commit()?;
+
+        Ok(Some(new_id))
+    }
+
     /// Inserts a new image clipboard entry, deduplicating against history.
     /// If an identical image was already the most recent, returns `Ok(None)`.
     /// If an identical image exists earlier in history, deletes the stale copy and
@@ -990,6 +1067,7 @@ impl Database {
             .map(|r| {
                 let kind = match r.kind_str.as_str() {
                     "image" => ItemKind::Image,
+                    "files" => ItemKind::Files,
                     "url" => ItemKind::Url,
                     "code" => ItemKind::Code,
                     "color" => ItemKind::Color,
@@ -1076,7 +1154,7 @@ impl Database {
         }
     }
 
-    /// Toggles whether a non-image history entry is classified as `secret`.
+    /// Toggles whether a non-image, non-files history entry is classified as `secret`.
     ///
     /// # Errors
     /// Returns the underlying SQLite error if the lookup or `UPDATE` fails.
@@ -1088,7 +1166,7 @@ impl Database {
             return Ok(());
         };
         let kind_str: String = row.get(0)?;
-        if kind_str == "image" {
+        if kind_str == "image" || kind_str == "files" {
             return Ok(());
         }
         let content: String = row.get(1)?;
@@ -2519,5 +2597,61 @@ mod tests {
         db.skip_next_capture(SkipCaptureTarget::Image(42));
         db.clear_skip_capture();
         assert!(!db.take_if_skipped(&SkipCaptureCandidate::Image(42)));
+    }
+
+    #[test]
+    fn test_insert_files_dedup_backup_and_no_secret_toggle() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("files_test.db");
+        let backup_path = dir.path().join("files_backup.db");
+        let key = test_hex_key(88);
+        let db = Database::open(&db_path, &key).unwrap();
+
+        let urls = vec![
+            "file:///Users/alice/report.pdf".to_string(),
+            "file:///Users/alice/docs/".to_string(),
+            "file:///Users/alice/report.pdf".to_string(),
+        ];
+        let serialized = crate::files::serialize_file_urls(&urls).unwrap();
+
+        // Invalid payload is rejected
+        assert_eq!(db.insert_files("not-json").unwrap(), None);
+
+        // First insert succeeds
+        let id1 = db.insert_files(&serialized).unwrap().expect("inserted");
+        // Consecutive duplicate is skipped
+        assert_eq!(db.insert_files(&serialized).unwrap(), None);
+
+        // Annotate, pin, and verify set_item_secret cannot reclassify Files as Secret
+        db.set_item_annotation(id1, Some("Release Bundle"), Some("v1"))
+            .unwrap();
+        db.toggle_item_pin(id1).unwrap();
+        db.set_item_secret(id1, true).unwrap();
+
+        let items = db.get_recent(10, None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].kind, ItemKind::Files);
+        assert!(items[0].is_pinned);
+        assert_eq!(items[0].label.as_deref(), Some("Release Bundle"));
+
+        // Intervening text item followed by re-copying the same file list promotes & preserves metadata
+        db.insert("ordinary text").unwrap();
+        let id2 = db.insert_files(&serialized).unwrap().expect("promoted");
+        assert!(id2 > id1);
+
+        // Backup and reopen preserves ItemKind::Files, order, and duplicates
+        db.export_backup(&backup_path, &key).unwrap();
+        let restored = Database::open(&backup_path, &key).unwrap();
+        let restored_items = restored.get_recent(10, None).unwrap();
+        assert_eq!(restored_items[0].kind, ItemKind::Files);
+        assert!(restored_items[0].is_pinned);
+        assert_eq!(restored_items[0].label.as_deref(), Some("Release Bundle"));
+        let refs = restored_items[0].file_refs().expect("valid file refs");
+        assert_eq!(refs.len(), 3);
+        assert_eq!(refs[0].display_name, "report.pdf");
+        assert!(!refs[0].is_dir_hint);
+        assert_eq!(refs[1].display_name, "docs");
+        assert!(refs[1].is_dir_hint);
+        assert_eq!(refs[2].url, refs[0].url);
     }
 }

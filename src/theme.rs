@@ -640,6 +640,18 @@ pub(crate) const fn category_pill_colors(
                 Color32::from_rgb(170, 230, 190),
             ),
         ),
+        crate::db::ItemKind::Files => (
+            (
+                Color32::from_rgb(95, 220, 225),
+                Color32::from_rgb(18, 48, 52),
+                Color32::from_rgb(35, 110, 120),
+            ),
+            (
+                Color32::from_rgb(10, 108, 116),
+                Color32::from_rgb(226, 247, 249),
+                Color32::from_rgb(165, 222, 228),
+            ),
+        ),
         crate::db::ItemKind::Secret => (
             (
                 Color32::from_rgb(255, 200, 95),
@@ -801,7 +813,11 @@ pub(crate) fn render_segmented_tab(
     .stroke(stroke)
     .corner_radius(pill_rounding());
 
-    ui.add(button)
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(6.5, 3.0);
+        ui.add(button)
+    })
+    .inner
 }
 
 #[cfg(test)]

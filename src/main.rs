@@ -5,6 +5,7 @@ mod code;
 mod color;
 mod crypto;
 mod db;
+mod files;
 mod hotkey;
 mod icons;
 mod instance;
@@ -469,6 +470,7 @@ mod tests {
                             (icons::LINK, "Links", 12),
                             (icons::CODE, "Code", 15),
                             (icons::PALETTE, "Colors", 8),
+                            (icons::FOLDER, "Files", 6),
                             (icons::PUSH_PIN, "Pinned", 10),
                             (icons::IMAGE, "Images", 12),
                         ];
@@ -482,7 +484,7 @@ mod tests {
         });
         output.textures_delta.clear();
 
-        assert_eq!(tab_rects.len(), 7);
+        assert_eq!(tab_rects.len(), 8);
         let first_y = tab_rects[0].1.min.y;
         let max_x = tab_rects
             .iter()

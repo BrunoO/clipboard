@@ -733,6 +733,55 @@ pub(crate) fn clipboard_change_token() -> Option<u64> {
     }
 }
 
+/// Outcome of probing the OS clipboard for a native copied-file list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+pub(crate) enum ClipboardFilesRead {
+    /// No native file-list clipboard format is currently present.
+    NotAvailable,
+    /// Clipboard is transiently locked by another process; retry on next tick.
+    Occupied,
+    /// A native file-list format was present and decoded into canonical `file://` URLs.
+    Files(Vec<String>),
+    /// A native file-list format was present, but was malformed, used an unsupported scheme,
+    /// or exceeded count/byte limits. Callers must not fall through to text capture.
+    Rejected,
+}
+
+/// Reads the native copied-files list from the OS clipboard, if present.
+///
+/// Supported on macOS (`NSPasteboard` file URLs) and Windows (`CF_HDROP`).
+/// Returns [`ClipboardFilesRead::NotAvailable`] on platforms without v1 file-list support.
+#[must_use]
+pub(crate) fn read_clipboard_files() -> ClipboardFilesRead {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
+        backend::read_clipboard_files()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        ClipboardFilesRead::NotAvailable
+    }
+}
+
+/// Writes canonical `file://` URLs back to the OS clipboard using the platform's native
+/// copied-files representation (always with copy semantics, never cut/move).
+///
+/// # Errors
+/// Returns an error string if validation fails, the platform is unsupported, or the OS
+/// clipboard rejects the write. Never includes file paths in the error message.
+pub(crate) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    {
+        backend::write_clipboard_files(file_urls)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = file_urls;
+        Err("File clipboard replay is not supported on this platform.".to_string())
+    }
+}
+
 /// Checks if the current clipboard content is marked as concealed or transient
 /// by password managers (e.g. 1Password, Bitwarden, `KeePass`, `KeePassXC`, macOS Keychain).
 #[must_use]
