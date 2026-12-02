@@ -55,6 +55,15 @@ struct ItemRenderState {
     now: jiff::civil::DateTime,
 }
 
+struct CardRenderCtx<'a> {
+    db: &'a Database,
+    texture_cache: &'a mut ImageTextureCache,
+    image_decode_budget: &'a mut usize,
+    ctx: &'a egui::Context,
+    paste_next_badge: &'a str,
+    scripts: Option<&'a crate::script::ScriptRegistry>,
+}
+
 impl ClipboardApp {
     pub(super) fn render_central_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let ctx = ui.ctx().clone();
@@ -496,17 +505,16 @@ impl ClipboardApp {
                         now,
                     };
 
-                    let (item_action, clicked) = Self::render_clipboard_item(
-                        ui,
-                        item,
-                        &self.db,
-                        &mut self.texture_cache,
-                        &mut image_decode_budget,
+                    let mut render_ctx = CardRenderCtx {
+                        db: &self.db,
+                        texture_cache: &mut self.texture_cache,
+                        image_decode_budget: &mut image_decode_budget,
                         ctx,
-                        &paste_next_badge,
-                        Some(&self.script_registry),
-                        state,
-                    );
+                        paste_next_badge: &paste_next_badge,
+                        scripts: Some(&self.script_registry),
+                    };
+                    let (item_action, clicked) =
+                        Self::render_clipboard_item(ui, item, &mut render_ctx, state);
 
                     if clicked {
                         clicked_slot = Some(slot);
@@ -652,20 +660,19 @@ impl ClipboardApp {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_item_card_inner(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
-        db: &Database,
-        texture_cache: &mut ImageTextureCache,
-        image_decode_budget: &mut usize,
-        ctx: &egui::Context,
-        paste_next_badge: &str,
-        scripts: Option<&crate::script::ScriptRegistry>,
+        render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState,
     ) -> ItemAction {
-        let mut action =
-            Self::render_item_header_with_stack(ui, item, paste_next_badge, scripts, state);
+        let mut action = Self::render_item_header_with_stack(
+            ui,
+            item,
+            render_ctx.paste_next_badge,
+            render_ctx.scripts,
+            state,
+        );
 
         ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
 
@@ -685,10 +692,10 @@ impl ClipboardApp {
                 Self::render_image_content(
                     ui,
                     item,
-                    db,
-                    texture_cache,
-                    image_decode_budget,
-                    ctx,
+                    render_ctx.db,
+                    render_ctx.texture_cache,
+                    render_ctx.image_decode_budget,
+                    render_ctx.ctx,
                     state.is_dark,
                 );
                 ItemAction::None
@@ -820,16 +827,10 @@ impl ClipboardApp {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_clipboard_item(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
-        db: &Database,
-        texture_cache: &mut ImageTextureCache,
-        image_decode_budget: &mut usize,
-        ctx: &egui::Context,
-        paste_next_badge: &str,
-        scripts: Option<&crate::script::ScriptRegistry>,
+        render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState,
     ) -> (ItemAction, bool) {
         const DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -865,17 +866,7 @@ impl ClipboardApp {
                     .inner_margin(card_margin)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        Self::render_item_card_inner(
-                            ui,
-                            item,
-                            db,
-                            texture_cache,
-                            image_decode_budget,
-                            ctx,
-                            paste_next_badge,
-                            scripts,
-                            state,
-                        )
+                        Self::render_item_card_inner(ui, item, render_ctx, state)
                     })
                     .inner
             },
@@ -888,7 +879,8 @@ impl ClipboardApp {
             card_resp.scroll_to_me(Some(egui::Align::Center));
         }
 
-        let context_action = Self::attach_card_context_menu(&card_resp, item, scripts, state);
+        let context_action =
+            Self::attach_card_context_menu(&card_resp, item, render_ctx.scripts, state);
         if !matches!(context_action, ItemAction::None) {
             action = context_action;
         }
@@ -903,7 +895,7 @@ impl ClipboardApp {
             && matches!(action, ItemAction::None)
             && card_resp.dragged_by(egui::PointerButton::Primary)
         {
-            let drag_pos = ctx.input(|i| {
+            let drag_pos = render_ctx.ctx.input(|i| {
                 let origin = i.pointer.press_origin()?;
                 let current = i.pointer.interact_pos()?;
                 (origin.distance(current) >= DRAG_THRESHOLD_PX).then_some(current)
@@ -2047,7 +2039,67 @@ impl ClipboardApp {
             });
     }
 
-    #[allow(clippy::too_many_lines)]
+    fn render_code_header_bar(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        lang: crate::code::CodeLanguage,
+        is_dark: bool,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+        ui.horizontal(|ui| {
+            let (dot_rect, _) =
+                ui.allocate_exact_size(egui::vec2(36.0, 10.0), egui::Sense::hover());
+            let p = ui.painter();
+            let cy = dot_rect.center().y;
+            let r = 3.5_f32;
+            p.circle_filled(
+                egui::pos2(dot_rect.min.x + 4.0, cy),
+                r,
+                egui::Color32::from_rgb(255, 95, 86),
+            );
+            p.circle_filled(
+                egui::pos2(dot_rect.min.x + 15.0, cy),
+                r,
+                egui::Color32::from_rgb(255, 189, 46),
+            );
+            p.circle_filled(
+                egui::pos2(dot_rect.min.x + 26.0, cy),
+                r,
+                egui::Color32::from_rgb(39, 201, 63),
+            );
+
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(lang.name())
+                    .monospace()
+                    .size(10.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+
+            if lang == crate::code::CodeLanguage::Json {
+                if let Some(pretty) = crate::code::format_json(&item.content) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
+                            .on_hover_text("Copy formatted JSON with indentation")
+                            .clicked()
+                        {
+                            action = ItemAction::CopyTransformed {
+                                content: pretty,
+                                toast: format!(
+                                    "{} Copied formatted JSON to clipboard!",
+                                    icons::CHECK
+                                ),
+                                is_secret: item.kind == ItemKind::Secret,
+                            };
+                        }
+                    });
+                }
+            }
+        });
+        action
+    }
+
     fn render_code_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) -> ItemAction {
         let lang = item
             .code_language()
@@ -2077,61 +2129,7 @@ impl ClipboardApp {
                 bottom: 8,
             })
             .show(ui, |ui| {
-                // Mini-IDE window bar
-                ui.horizontal(|ui| {
-                    let (dot_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(36.0, 10.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    let cy = dot_rect.center().y;
-                    let r = 3.5_f32;
-                    p.circle_filled(
-                        egui::pos2(dot_rect.min.x + 4.0, cy),
-                        r,
-                        egui::Color32::from_rgb(255, 95, 86),
-                    );
-                    p.circle_filled(
-                        egui::pos2(dot_rect.min.x + 15.0, cy),
-                        r,
-                        egui::Color32::from_rgb(255, 189, 46),
-                    );
-                    p.circle_filled(
-                        egui::pos2(dot_rect.min.x + 26.0, cy),
-                        r,
-                        egui::Color32::from_rgb(39, 201, 63),
-                    );
-
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(lang.name())
-                            .monospace()
-                            .size(10.0)
-                            .color(crate::theme::text_secondary(is_dark)),
-                    );
-
-                    if lang == crate::code::CodeLanguage::Json {
-                        if let Some(pretty) = crate::code::format_json(&item.content) {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
-                                        .on_hover_text("Copy formatted JSON with indentation")
-                                        .clicked()
-                                    {
-                                        action = ItemAction::CopyTransformed {
-                                            content: pretty,
-                                            toast: format!(
-                                                "{} Copied formatted JSON to clipboard!",
-                                                icons::CHECK
-                                            ),
-                                            is_secret: item.kind == ItemKind::Secret,
-                                        };
-                                    }
-                                },
-                            );
-                        }
-                    }
-                });
+                action = Self::render_code_header_bar(ui, item, lang, is_dark);
 
                 ui.add_space(3.0);
                 let sep_color = if is_dark {

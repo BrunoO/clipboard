@@ -28,7 +28,10 @@ pub(crate) enum FileListError {
     TooManyReferences,
     PayloadTooLarge,
     InvalidUrl,
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "used by Windows platform backend and cross-platform unit tests"
+    )]
     InvalidPath,
 }
 
@@ -209,7 +212,10 @@ const fn hex_val(b: u8) -> Option<u8> {
 }
 
 /// Percent-encodes a single filesystem path segment for inclusion in a `file://` URL.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "used by Windows platform backend and cross-platform unit tests"
+)]
 fn percent_encode_segment(segment: &str, out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for &b in segment.as_bytes() {
@@ -225,7 +231,10 @@ fn percent_encode_segment(segment: &str, out: &mut String) {
 
 /// Converts a Windows absolute path (drive-letter, UNC, or `\\?\` extended-length) into a
 /// canonical `file://` URL purely via string parsing (zero filesystem I/O).
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "used by Windows platform backend and cross-platform unit tests"
+)]
 pub(crate) fn windows_path_to_file_url(raw_path: &str) -> Result<String, FileListError> {
     if raw_path.is_empty() || raw_path.contains('\0') {
         return Err(FileListError::InvalidPath);
@@ -272,7 +281,10 @@ pub(crate) fn windows_path_to_file_url(raw_path: &str) -> Result<String, FileLis
     normalize_file_url(&url_str)
 }
 
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "used by Windows platform backend and cross-platform unit tests"
+)]
 fn unc_to_file_url(rest: &str) -> Result<String, FileListError> {
     let mut parts = rest.split(['\\', '/']);
     let host = parts
@@ -306,7 +318,10 @@ fn unc_to_file_url(rest: &str) -> Result<String, FileListError> {
 
 /// Converts a canonical `file://` URL back into a Windows path (drive-letter or UNC) purely via
 /// string parsing (zero filesystem I/O).
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "used by Windows platform backend and cross-platform unit tests"
+)]
 pub(crate) fn file_url_to_windows_path(raw_url: &str) -> Result<String, FileListError> {
     let canonical = normalize_file_url(raw_url)?;
     let parsed = Url::parse(&canonical).map_err(|_| FileListError::InvalidUrl)?;
@@ -359,7 +374,10 @@ pub(crate) fn file_url_to_windows_path(raw_url: &str) -> Result<String, FileList
 
 /// Builds a Win32 `CF_HDROP` payload (`DROPFILES` 20-byte header with `fWide = 1`, followed by
 /// UTF-16LE NUL-terminated paths and a final terminating NUL).
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "used by Windows platform backend and cross-platform unit tests"
+)]
 pub(crate) fn build_windows_cf_hdrop_bytes(paths: &[String]) -> Result<Vec<u8>, FileListError> {
     const DROPFILES_HEADER_BYTES: usize = 20;
 
