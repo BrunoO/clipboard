@@ -2201,14 +2201,16 @@ mod drag_out {
         desc.nFileSizeHigh = u32::try_from(file_size >> 32).unwrap_or(0);
         desc.nFileSizeLow = u32::try_from(file_size & 0xFFFF_FFFF).unwrap_or(0);
 
-        let max_chars = desc.cFileName.len().saturating_sub(1);
+        let mut name_buf = [0_u16; 260];
+        let max_chars = name_buf.len().saturating_sub(1);
         for (idx, unit) in OsStr::new(filename)
             .encode_wide()
             .take(max_chars)
             .enumerate()
         {
-            desc.cFileName[idx] = unit;
+            name_buf[idx] = unit;
         }
+        desc.cFileName = name_buf;
 
         let size = std::mem::size_of::<FILEGROUPDESCRIPTORW>();
         // SAFETY: `FILEGROUPDESCRIPTORW` is a plain-old-data C struct initialized via `Default`.
@@ -2707,6 +2709,7 @@ mod tests {
 
     #[test]
     fn test_windows_drag_data_object_text_and_virtual_file() {
+        use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::S_OK;
         use windows::Win32::System::Com::{

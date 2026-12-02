@@ -867,19 +867,18 @@ define_class!(
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no path"))
                 .and_then(|dest| std::fs::write(&dest, &self.ivars().file_bytes));
 
-            match write_res {
-                Ok(()) => completion_handler.call((std::ptr::null_mut(),)),
-                Err(_) => {
-                    // POSIX EIO = 5
-                    let err = unsafe {
-                        NSError::errorWithDomain_code_userInfo(
-                            ns_string!("NSPOSIXErrorDomain"),
-                            5,
-                            None,
-                        )
-                    };
-                    completion_handler.call((Retained::as_ptr(&err).cast_mut(),));
-                }
+            if let Ok(()) = write_res {
+                completion_handler.call((std::ptr::null_mut(),));
+            } else {
+                // POSIX EIO = 5
+                let err = unsafe {
+                    NSError::errorWithDomain_code_userInfo(
+                        ns_string!("NSPOSIXErrorDomain"),
+                        5,
+                        None,
+                    )
+                };
+                completion_handler.call((Retained::as_ptr(&err).cast_mut(),));
             }
         }
 
@@ -1053,9 +1052,12 @@ pub(super) fn start_native_drag(
                 msg_send![NSDraggingItem::alloc(), initWithPasteboardWriter: &*provider];
 
             let bounds = view.bounds();
-            let view_x = f64::from(pointer_pos.x) - preview_size.width * 0.5;
-            let view_y =
-                (bounds.size.height - f64::from(pointer_pos.y)) - preview_size.height * 0.5;
+            let view_x = f64::mul_add(preview_size.width, -0.5, f64::from(pointer_pos.x));
+            let view_y = f64::mul_add(
+                preview_size.height,
+                -0.5,
+                bounds.size.height - f64::from(pointer_pos.y),
+            );
             let frame = NSRect::new(NSPoint::new(view_x, view_y), preview_size);
             dragging_item.setDraggingFrame_contents(frame, Some(&preview_img));
 
