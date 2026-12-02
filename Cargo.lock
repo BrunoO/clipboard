@@ -767,6 +767,7 @@ name = "cipherclipboard"
 version = "0.4.0"
 dependencies = [
  "arboard",
+ "block2 0.6.2",
  "crossbeam-channel",
  "dirs",
  "dispatch2",
@@ -792,6 +793,7 @@ dependencies = [
  "url",
  "webbrowser",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "winresource",
  "x11rb 0.14.0",

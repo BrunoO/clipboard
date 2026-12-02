@@ -1,22 +1,29 @@
 #![allow(unsafe_code)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use block2::DynBlock;
 use objc2::rc::{autoreleasepool, Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, NSObject};
-use objc2::{define_class, msg_send, sel, ClassType, MainThreadMarker, MainThreadOnly};
+use objc2::{
+    define_class, msg_send, sel, AnyThread, ClassType, DefinedClass, MainThreadMarker,
+    MainThreadOnly,
+};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationDidBecomeActiveNotification,
-    NSApplicationDidUnhideNotification, NSPasteboard, NSRunningApplication, NSWorkspace,
+    NSApplicationDidUnhideNotification, NSDraggingItem, NSEvent, NSEventModifierFlags, NSEventType,
+    NSFilePromiseProvider, NSImage, NSPasteboard, NSRunningApplication, NSView, NSWindow,
+    NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, NSArray, NSData, NSDictionary, NSError, NSNotification, NSNotificationCenter,
-    NSNumber, NSString, NSURL,
+    NSNumber, NSOperationQueue, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL,
 };
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
 static REPAINT_CTX: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
@@ -676,6 +683,464 @@ pub(super) fn extract_text_from_png(png_bytes: &[u8]) -> Result<String, String> 
     })
 }
 
+// ---------------------------------------------------------------------------
+// Outbound native drag-and-drop (NSFilePromiseProvider + multi-format pasteboard)
+// ---------------------------------------------------------------------------
+
+static NATIVE_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NATIVE_DRAG_ENDED: AtomicBool = AtomicBool::new(false);
+static NEXT_DRAG_ID: AtomicU64 = AtomicU64::new(1);
+
+struct RetainedDragSession {
+    id: u64,
+    started_at: std::time::Instant,
+    _provider: Retained<CipherDragPromiseProvider>,
+    _delegate: Retained<CipherDragDelegate>,
+}
+
+thread_local! {
+    static MAIN_NS_VIEW: Cell<*mut AnyObject> = const { Cell::new(std::ptr::null_mut()) };
+    static ACTIVE_DRAG_SESSIONS: RefCell<Vec<RetainedDragSession>> = const {
+        RefCell::new(Vec::new())
+    };
+}
+
+fn prune_drag_sessions(remove_id: Option<u64>) {
+    const MAX_RETAINED_SESSIONS: usize = 8;
+    const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+    ACTIVE_DRAG_SESSIONS.with(|cell| {
+        let mut sessions = cell.borrow_mut();
+        sessions.retain(|s| {
+            remove_id.is_none_or(|id| s.id != id) && s.started_at.elapsed() < SESSION_TTL
+        });
+        if sessions.len() > MAX_RETAINED_SESSIONS {
+            let overflow = sessions.len() - MAX_RETAINED_SESSIONS;
+            sessions.drain(..overflow);
+        }
+    });
+}
+
+pub(super) fn register_main_window(cc: &eframe::CreationContext<'_>) {
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    if let Ok(handle) = cc.window_handle() {
+        if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
+            MAIN_NS_VIEW.with(|cell| {
+                cell.set(appkit.ns_view.as_ptr().cast::<AnyObject>());
+            });
+        }
+    }
+}
+
+pub(super) fn is_native_drag_active() -> bool {
+    NATIVE_DRAG_ACTIVE.load(Ordering::Acquire)
+}
+
+pub(super) fn take_native_drag_ended() -> bool {
+    NATIVE_DRAG_ENDED.swap(false, Ordering::AcqRel)
+}
+
+const fn pasteboard_types_for_payload(kind: super::DragPayloadKind) -> &'static [&'static str] {
+    match kind {
+        super::DragPayloadKind::Url => &["public.url", "public.utf8-plain-text"],
+        super::DragPayloadKind::Text => &["public.utf8-plain-text"],
+        super::DragPayloadKind::Image => &["public.png"],
+    }
+}
+
+const fn promise_uti_for_payload(kind: super::DragPayloadKind) -> &'static str {
+    match kind {
+        super::DragPayloadKind::Url => "com.apple.web-internet-location",
+        super::DragPayloadKind::Image => "public.png",
+        super::DragPayloadKind::Text => "public.plain-text",
+    }
+}
+
+struct DragPromiseIvars {
+    payload: super::DragPayload,
+}
+
+define_class!(
+    // SAFETY:
+    // - `NSFilePromiseProvider` is designed to be subclassed to add extra pasteboard types.
+    // - `CipherDragPromiseProvider` does not implement `Drop`.
+    #[unsafe(super(NSFilePromiseProvider))]
+    #[thread_kind = AnyThread]
+    #[ivars = DragPromiseIvars]
+    #[name = "CipherDragPromiseProvider"]
+    struct CipherDragPromiseProvider;
+
+    impl CipherDragPromiseProvider {
+        #[unsafe(method_id(writableTypesForPasteboard:))]
+        fn writable_types_for_pasteboard(
+            &self,
+            pasteboard: &NSPasteboard,
+        ) -> Retained<NSArray<NSString>> {
+            // SAFETY: Calling superclass `writableTypesForPasteboard:` on `NSFilePromiseProvider`.
+            let super_types: Retained<NSArray<NSString>> =
+                unsafe { msg_send![super(self), writableTypesForPasteboard: pasteboard] };
+
+            let mut ordered: Vec<Retained<NSString>> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
+
+            // Advertise in-memory pasteboard types FIRST so text/image/URL targets prefer them.
+            for &uti in pasteboard_types_for_payload(self.ivars().payload.kind) {
+                if seen.insert(uti.to_string()) {
+                    ordered.push(NSString::from_str(uti));
+                }
+            }
+            for item in super_types {
+                let s = item.to_string();
+                if seen.insert(s) {
+                    ordered.push(item);
+                }
+            }
+
+            NSArray::from_retained_slice(&ordered)
+        }
+
+        #[unsafe(method_id(pasteboardPropertyListForType:))]
+        fn pasteboard_property_list_for_type(
+            &self,
+            pb_type: &NSString,
+        ) -> Option<Retained<AnyObject>> {
+            let type_str = pb_type.to_string();
+            let payload = &self.ivars().payload;
+
+            let in_memory: Option<Retained<AnyObject>> = if type_str == "public.utf8-plain-text" {
+                payload
+                    .text
+                    .as_deref()
+                    .map(|text| NSString::from_str(text).into_super().into_super())
+            } else if type_str == "public.url" {
+                payload.url.as_deref().and_then(|url_str| {
+                    let ns_url_str = NSString::from_str(url_str);
+                    let ns_url = NSURL::URLWithString(&ns_url_str)?;
+                    // SAFETY: `NSURL` conforms to `NSPasteboardWriting`.
+                    unsafe { msg_send![&*ns_url, pasteboardPropertyListForType: pb_type] }
+                })
+            } else if type_str == "public.png" {
+                payload
+                    .png_bytes
+                    .as_deref()
+                    .map(|png| NSData::with_bytes(png).into_super().into_super())
+            } else {
+                None
+            };
+
+            if in_memory.is_some() {
+                in_memory
+            } else {
+                // SAFETY: Delegate file-promise pasteboard types to `NSFilePromiseProvider`.
+                unsafe { msg_send![super(self), pasteboardPropertyListForType: pb_type] }
+            }
+        }
+    }
+);
+
+impl CipherDragPromiseProvider {
+    fn new(payload: super::DragPayload, delegate: &CipherDragDelegate) -> Retained<Self> {
+        let uti = NSString::from_str(promise_uti_for_payload(payload.kind));
+        let this = Self::alloc().set_ivars(DragPromiseIvars { payload });
+        // SAFETY: `initWithFileType:delegate:` is the designated initializer of `NSFilePromiseProvider`.
+        unsafe { msg_send![super(this), initWithFileType: &*uti, delegate: delegate] }
+    }
+}
+
+struct DragDelegateIvars {
+    session_id: u64,
+    filename: String,
+    file_bytes: Vec<u8>,
+    queue: Retained<NSOperationQueue>,
+}
+
+define_class!(
+    // SAFETY:
+    // - `NSObject` has no subclassing requirements.
+    // - `CipherDragDelegate` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = AnyThread]
+    #[ivars = DragDelegateIvars]
+    #[name = "CipherDragDelegate"]
+    struct CipherDragDelegate;
+
+    impl CipherDragDelegate {
+        #[unsafe(method_id(filePromiseProvider:fileNameForType:))]
+        fn file_name_for_type(
+            &self,
+            _provider: &AnyObject,
+            _file_type: &NSString,
+        ) -> Retained<NSString> {
+            NSString::from_str(&self.ivars().filename)
+        }
+
+        #[unsafe(method_id(operationQueueForFilePromiseProvider:))]
+        fn operation_queue_for_provider(
+            &self,
+            _provider: &AnyObject,
+        ) -> Retained<NSOperationQueue> {
+            self.ivars().queue.clone()
+        }
+
+        #[unsafe(method(filePromiseProvider:writePromiseToURL:completionHandler:))]
+        fn write_promise_to_url(
+            &self,
+            _provider: &AnyObject,
+            url: &NSURL,
+            completion_handler: &DynBlock<dyn Fn(*mut NSError)>,
+        ) {
+            autoreleasepool(|_| {
+                let write_res = url
+                    .path()
+                    .map(|p| PathBuf::from(p.to_string()))
+                    .ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "no path")
+                    })
+                    .and_then(|dest| std::fs::write(&dest, &self.ivars().file_bytes));
+
+                if write_res.is_ok() {
+                    completion_handler.call((std::ptr::null_mut(),));
+                } else {
+                    // POSIX EIO = 5
+                    let err = unsafe {
+                        NSError::errorWithDomain_code_userInfo(
+                            ns_string!("NSPOSIXErrorDomain"),
+                            5,
+                            None,
+                        )
+                    };
+                    completion_handler.call((Retained::as_ptr(&err).cast_mut(),));
+                }
+
+                let session_id = self.ivars().session_id;
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    prune_drag_sessions(Some(session_id));
+                });
+            });
+        }
+
+        #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+        fn source_operation_mask(&self, _session: &AnyObject, _context: isize) -> usize {
+            // NSDragOperationCopy = 1 (copy-only; never move or delete)
+            1
+        }
+
+        #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+        fn dragging_session_ended(
+            &self,
+            _session: &AnyObject,
+            _screen_point: NSPoint,
+            operation: usize,
+        ) {
+            NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
+            NATIVE_DRAG_ENDED.store(true, Ordering::Release);
+
+            // If the drag was cancelled (`NSDragOperationNone == 0`), release the session
+            // immediately. Otherwise keep the delegate retained until `writePromiseToURL:`
+            // completes asynchronously (or ages out for non-file drops).
+            let remove_id = (operation == 0).then_some(self.ivars().session_id);
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                prune_drag_sessions(remove_id);
+                request_repaint();
+            });
+        }
+    }
+);
+
+impl CipherDragDelegate {
+    fn new(session_id: u64, filename: String, file_bytes: Vec<u8>) -> Retained<Self> {
+        let queue = NSOperationQueue::new();
+        let this = Self::alloc().set_ivars(DragDelegateIvars {
+            session_id,
+            filename,
+            file_bytes,
+            queue,
+        });
+        // SAFETY: `CipherDragDelegate` inherits from `NSObject`; `init` is valid.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Resolves the main `NSView` and its owning `NSWindow` on the main thread.
+///
+/// # Safety
+/// Must be called on the main thread inside an active autorelease pool.
+unsafe fn resolve_main_view_and_window(
+    mtm: MainThreadMarker,
+) -> Option<(Retained<NSView>, Retained<NSWindow>)> {
+    let cached = MAIN_NS_VIEW.with(Cell::get);
+    if !cached.is_null() {
+        let view_ptr = cached.cast::<NSView>();
+        if let Some(view) = Retained::retain(view_ptr) {
+            if let Some(window) = view.window() {
+                return Some((view, window));
+            }
+        }
+    }
+
+    let ns_app = NSApplication::sharedApplication(mtm);
+    for window in ns_app.windows() {
+        if window.canBecomeMainWindow() {
+            if let Some(view) = window.contentView() {
+                return Some((view, window));
+            }
+        }
+    }
+    None
+}
+
+/// Resolves the current mouse drag `NSEvent`, synthesizing one if `eframe` is running
+/// inside a `RedrawRequested` frame where `NSApp.currentEvent` is not a mouse event.
+///
+/// # Safety
+/// Must be called on the main thread inside an active autorelease pool.
+unsafe fn resolve_drag_event(
+    mtm: MainThreadMarker,
+    window: &NSWindow,
+) -> Option<Retained<NSEvent>> {
+    let ns_app = NSApplication::sharedApplication(mtm);
+    if let Some(ev) = ns_app.currentEvent() {
+        let ty = ev.r#type();
+        if ty == NSEventType::LeftMouseDown || ty == NSEventType::LeftMouseDragged {
+            return Some(ev);
+        }
+    }
+
+    let screen_loc = NSEvent::mouseLocation();
+    let window_loc = window.convertPointFromScreen(screen_loc);
+    let uptime = NSProcessInfo::processInfo().systemUptime();
+    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::LeftMouseDragged,
+        window_loc,
+        NSEventModifierFlags::empty(),
+        uptime,
+        window.windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
+}
+
+/// Builds a compact `NSImage` drag preview for `payload`.
+///
+/// # Safety
+/// Must be called on the main thread inside an active autorelease pool.
+unsafe fn build_drag_preview_image(payload: &super::DragPayload) -> (Retained<NSImage>, NSSize) {
+    const MAX_THUMB: f64 = 64.0;
+    const BADGE_SIZE: f64 = 32.0;
+
+    if let Some(ref png) = payload.png_bytes {
+        if crate::media::png_header_within_bounds(png) {
+            let ns_data = NSData::with_bytes(png);
+            if let Some(img) = NSImage::initWithData(NSImage::alloc(), &ns_data) {
+                let orig = img.size();
+                if orig.width > 0.0 && orig.height > 0.0 {
+                    let scale = (MAX_THUMB / orig.width)
+                        .min(MAX_THUMB / orig.height)
+                        .min(1.0);
+                    let size = NSSize::new(
+                        (orig.width * scale).max(16.0),
+                        (orig.height * scale).max(16.0),
+                    );
+                    img.setSize(size);
+                    return (img, size);
+                }
+            }
+        }
+    }
+
+    let symbol = match payload.kind {
+        super::DragPayloadKind::Url => ns_string!("link"),
+        super::DragPayloadKind::Image => ns_string!("photo"),
+        super::DragPayloadKind::Text => ns_string!("doc.text"),
+    };
+    let size = NSSize::new(BADGE_SIZE, BADGE_SIZE);
+    if let Some(img) = NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, None) {
+        img.setSize(size);
+        return (img, size);
+    }
+
+    let fallback = NSImage::initWithSize(NSImage::alloc(), size);
+    (fallback, size)
+}
+
+pub(super) fn start_native_drag(
+    payload: super::DragPayload,
+    pointer_pos: eframe::egui::Pos2,
+) -> Result<super::DragOutcome, super::DragError> {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return Err(super::DragError::WindowUnavailable);
+    };
+
+    autoreleasepool(|_| {
+        // SAFETY: Guarded by `MainThreadMarker` and wrapped in `autoreleasepool`.
+        unsafe {
+            let Some((view, window)) = resolve_main_view_and_window(mtm) else {
+                return Err(super::DragError::WindowUnavailable);
+            };
+            let Some(event) = resolve_drag_event(mtm, &window) else {
+                return Err(super::DragError::Platform(
+                    "Unable to acquire macOS drag event".to_string(),
+                ));
+            };
+
+            let (preview_img, preview_size) = build_drag_preview_image(&payload);
+            let session_id = NEXT_DRAG_ID.fetch_add(1, Ordering::Relaxed);
+            let delegate = CipherDragDelegate::new(
+                session_id,
+                payload.suggested_filename.clone(),
+                payload.file_bytes.clone(),
+            );
+            let provider = CipherDragPromiseProvider::new(payload, &delegate);
+
+            let dragging_item: Retained<NSDraggingItem> =
+                msg_send![NSDraggingItem::alloc(), initWithPasteboardWriter: &*provider];
+
+            let bounds = view.bounds();
+            let view_x = f64::mul_add(preview_size.width, -0.5, f64::from(pointer_pos.x));
+            let view_y = f64::mul_add(
+                preview_size.height,
+                -0.5,
+                bounds.size.height - f64::from(pointer_pos.y),
+            );
+            let frame = NSRect::new(NSPoint::new(view_x, view_y), preview_size);
+            dragging_item.setDraggingFrame_contents(frame, Some(&preview_img));
+
+            let items = NSArray::from_retained_slice(&[dragging_item]);
+
+            prune_drag_sessions(None);
+            NATIVE_DRAG_ACTIVE.store(true, Ordering::Release);
+            ACTIVE_DRAG_SESSIONS.with(|cell| {
+                cell.borrow_mut().push(RetainedDragSession {
+                    id: session_id,
+                    started_at: std::time::Instant::now(),
+                    _provider: provider,
+                    _delegate: delegate.clone(),
+                });
+            });
+
+            let session: Option<Retained<AnyObject>> = msg_send![
+                &*view,
+                beginDraggingSessionWithItems: &*items,
+                event: &*event,
+                source: &*delegate
+            ];
+            if session.is_none() {
+                NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
+                prune_drag_sessions(Some(session_id));
+                return Err(super::DragError::Platform(
+                    "AppKit declined to start dragging session".to_string(),
+                ));
+            }
+
+            Ok(super::DragOutcome::Completed)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,5 +1157,41 @@ mod tests {
 
         *lock_or_recover(&mutex, "test") = 42;
         assert_eq!(*lock_or_recover(&mutex, "test-assert"), 42);
+    }
+
+    #[test]
+    fn pasteboard_type_ordering_prioritizes_in_memory_formats() {
+        assert_eq!(
+            pasteboard_types_for_payload(super::super::DragPayloadKind::Text),
+            &["public.utf8-plain-text"]
+        );
+        assert_eq!(
+            pasteboard_types_for_payload(super::super::DragPayloadKind::Url),
+            &["public.url", "public.utf8-plain-text"]
+        );
+        assert_eq!(
+            pasteboard_types_for_payload(super::super::DragPayloadKind::Image),
+            &["public.png"]
+        );
+        assert_eq!(
+            promise_uti_for_payload(super::super::DragPayloadKind::Url),
+            "com.apple.web-internet-location"
+        );
+    }
+
+    #[test]
+    fn start_native_drag_off_main_thread_returns_window_unavailable() {
+        let payload = super::super::DragPayload {
+            kind: super::super::DragPayloadKind::Text,
+            suggested_filename: "clipboard-text-20261201-120000.txt".to_string(),
+            file_bytes: b"hello".to_vec(),
+            text: Some("hello".to_string()),
+            url: None,
+            png_bytes: None,
+        };
+        let handle =
+            std::thread::spawn(move || start_native_drag(payload, eframe::egui::Pos2::ZERO));
+        let result = handle.join().unwrap();
+        assert_eq!(result, Err(super::super::DragError::WindowUnavailable));
     }
 }

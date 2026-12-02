@@ -28,6 +28,10 @@ pub(super) enum ItemAction {
     EditAnnotation(i64),
     SetPasteNextMarker(i64),
     Delete(i64),
+    StartDrag {
+        item_id: i64,
+        pointer_pos: egui::Pos2,
+    },
     ShowWarning(String),
 }
 
@@ -44,6 +48,7 @@ struct ItemRenderState {
     is_next_marker: bool,
     is_newest_item: bool,
     is_minimal: bool,
+    allow_drag: bool,
     stack_mode: super::StackMode,
     now: jiff::civil::DateTime,
 }
@@ -384,6 +389,9 @@ impl ClipboardApp {
                     };
                     let is_selected = slot == self.selected_index;
                     let is_next_marker = next_marker_id == Some(item.id);
+                    let allow_drag = crate::platform::native_drag_supported()
+                        && !self.window_state.drag_dispatched_for_press
+                        && !crate::platform::is_native_drag_active();
                     let state = ItemRenderState {
                         is_selected,
                         shortcut_num: (slot < 9).then_some(slot + 1),
@@ -398,6 +406,7 @@ impl ClipboardApp {
                         is_next_marker,
                         is_newest_item: newest_item_id == Some(item.id),
                         is_minimal,
+                        allow_drag,
                         stack_mode,
                         now,
                     };
@@ -459,6 +468,10 @@ impl ClipboardApp {
             }
             ItemAction::CopyImage(id) => self.copy_image_by_id(id, ctx),
             ItemAction::CopyFiles(serialized) => self.copy_files_to_clipboard(&serialized, ctx),
+            ItemAction::StartDrag {
+                item_id,
+                pointer_pos,
+            } => self.start_item_drag(item_id, pointer_pos, ctx),
             ItemAction::ExtractTextFromImage(id) => self.start_image_ocr(id, ctx),
             ItemAction::RunImageScript {
                 item_id,
@@ -701,6 +714,8 @@ impl ClipboardApp {
         scripts: Option<&crate::script::ScriptRegistry>,
         state: ItemRenderState,
     ) -> (ItemAction, bool) {
+        const DRAG_THRESHOLD_PX: f32 = 6.0;
+
         let stroke = crate::theme::card_stroke(state.is_dark, state.is_selected);
         let fill = crate::theme::card_fill(state.is_dark, state.is_selected);
         let rounding = crate::theme::card_rounding();
@@ -710,11 +725,18 @@ impl ClipboardApp {
         } else {
             egui::Margin::same(8)
         };
+        let can_drag = crate::platform::native_drag_supported()
+            && crate::platform::is_item_draggable(item.kind);
+        let card_sense = if can_drag {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
 
         let scope_resp = ui.scope_builder(
             egui::UiBuilder::new()
                 .id_salt(("history_card", item.id))
-                .sense(egui::Sense::click()),
+                .sense(card_sense),
             |ui| {
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::Frame::group(ui.style())
@@ -756,6 +778,24 @@ impl ClipboardApp {
         let double_clicked = card_resp.double_clicked();
         if double_clicked && matches!(action, ItemAction::None) {
             action = Self::item_copy_action(item);
+        }
+
+        if can_drag
+            && state.allow_drag
+            && matches!(action, ItemAction::None)
+            && card_resp.dragged_by(egui::PointerButton::Primary)
+        {
+            let drag_pos = ctx.input(|i| {
+                let origin = i.pointer.press_origin()?;
+                let current = i.pointer.interact_pos()?;
+                (origin.distance(current) >= DRAG_THRESHOLD_PX).then_some(current)
+            });
+            if let Some(pointer_pos) = drag_pos {
+                action = ItemAction::StartDrag {
+                    item_id: item.id,
+                    pointer_pos,
+                };
+            }
         }
 
         let clicked = card_resp.clicked()
@@ -958,6 +998,7 @@ impl ClipboardApp {
                 is_next_marker: false,
                 is_newest_item: false,
                 is_minimal: false,
+                allow_drag: false,
                 stack_mode: super::StackMode::Lifo,
                 now,
             },
