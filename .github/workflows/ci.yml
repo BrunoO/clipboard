@@ -82,25 +82,15 @@ jobs:
       - name: Run unit and integration tests
         run: cargo test --all-targets --locked --verbose
 
-  macos-quit-smoke:
-    name: macOS quit smoke test
-    runs-on: macos-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set up Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
-
-      - name: Build debug binary
+      - name: Build debug binary for macOS quit smoke test
+        if: runner.os == 'macOS'
         run: cargo build --locked
 
       # Guards against AppKit/winit teardown crashes on quit (e.g. the uncaught
       # NSRangeException from _NSTouchBarFinderObservation). The debug-only
       # CIPHERCLIPBOARD_SMOKE_QUIT_MS hook triggers the same quit path as the UI button.
-      - name: Launch and quit the app
+      - name: Run macOS quit smoke test
+        if: runner.os == 'macOS'
         run: |
           export HOME="$RUNNER_TEMP/smoke-home"
           mkdir -p "$HOME"
