@@ -748,6 +748,10 @@ pub(super) const fn is_native_drag_active() -> bool {
     false
 }
 
+pub(super) const fn take_native_drag_ended() -> bool {
+    false
+}
+
 #[allow(clippy::unnecessary_wraps)]
 pub(super) fn start_native_drag(
     _payload: super::DragPayload,

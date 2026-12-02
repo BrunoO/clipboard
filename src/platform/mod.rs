@@ -1519,6 +1519,7 @@ pub(crate) enum DragOutcome {
 #[allow(dead_code)]
 pub(crate) enum DragError {
     SecretBlocked,
+    UnsupportedKind,
     MissingImageData,
     InvalidUrl,
     WindowUnavailable,
@@ -1529,6 +1530,7 @@ impl std::fmt::Display for DragError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SecretBlocked => write!(f, "Secret entries cannot be dragged"),
+            Self::UnsupportedKind => write!(f, "This entry type cannot be dragged"),
             Self::MissingImageData => write!(f, "Image data is unavailable for dragging"),
             Self::InvalidUrl => write!(f, "URL is not a valid http/https address"),
             Self::WindowUnavailable => write!(f, "Application window is unavailable for dragging"),
@@ -1650,8 +1652,10 @@ pub(crate) fn build_drag_payload(
     image_png: Option<Vec<u8>>,
     now: jiff::civil::DateTime,
 ) -> Result<DragPayload, DragError> {
-    if !is_item_draggable(item.kind) {
-        return Err(DragError::SecretBlocked);
+    match item.kind {
+        crate::db::ItemKind::Secret => return Err(DragError::SecretBlocked),
+        crate::db::ItemKind::Files => return Err(DragError::UnsupportedKind),
+        _ => {}
     }
 
     let code_lang = if item.kind == crate::db::ItemKind::Code {
@@ -1732,7 +1736,8 @@ pub(crate) fn build_drag_payload(
                 png_bytes: None,
             })
         }
-        crate::db::ItemKind::Secret | crate::db::ItemKind::Files => Err(DragError::SecretBlocked),
+        crate::db::ItemKind::Secret => Err(DragError::SecretBlocked),
+        crate::db::ItemKind::Files => Err(DragError::UnsupportedKind),
     }
 }
 
@@ -1802,6 +1807,14 @@ pub(crate) fn rgba_to_cf_dib(
 #[must_use]
 pub(crate) fn is_native_drag_active() -> bool {
     backend::is_native_drag_active()
+}
+
+/// Consumes and returns `true` once after a native outbound drag session ends
+/// (needed on macOS where `beginDraggingSessionWithItems` is non-blocking so
+/// `hide_on_blur` grace timers refresh when the drag actually finishes).
+#[must_use]
+pub(crate) fn take_native_drag_ended() -> bool {
+    backend::take_native_drag_ended()
 }
 
 /// Starts a native OS outbound drag-and-drop session for `payload`.
@@ -2249,5 +2262,43 @@ mod tests {
 
         assert!(rgba_to_cf_dib(0, 2, &[]).is_err());
         assert!(rgba_to_cf_dib(2, 2, &[0; 4]).is_err());
+    }
+
+    #[test]
+    fn test_build_drag_payload_url_and_files_and_png_bounds() {
+        let now = jiff::civil::date(2026, 12, 1).at(20, 45, 9, 0);
+
+        let files_item = test_item(crate::db::ItemKind::Files, r#"["file:///tmp/a.txt"]"#);
+        assert!(!is_item_draggable(files_item.kind));
+        assert_eq!(
+            build_drag_payload(&files_item, None, now),
+            Err(DragError::UnsupportedKind)
+        );
+
+        let url_item = test_item(crate::db::ItemKind::Url, "https://example.com/docs");
+        assert!(is_item_draggable(url_item.kind));
+        let url_payload = build_drag_payload(&url_item, None, now).unwrap();
+        assert_eq!(url_payload.kind, DragPayloadKind::Url);
+        assert_eq!(url_payload.url.as_deref(), Some("https://example.com/docs"));
+        assert_eq!(
+            url_payload.text.as_deref(),
+            Some("https://example.com/docs")
+        );
+        assert!(String::from_utf8(url_payload.file_bytes)
+            .unwrap()
+            .contains("https://example.com/docs"));
+
+        let bad_url_item = test_item(crate::db::ItemKind::Url, "not-a-valid-url");
+        let fallback_payload = build_drag_payload(&bad_url_item, None, now).unwrap();
+        assert_eq!(fallback_payload.kind, DragPayloadKind::Text);
+        assert_eq!(
+            fallback_payload.suggested_filename,
+            "clipboard-link-20261201-204509.txt"
+        );
+        assert_eq!(fallback_payload.url, None);
+
+        let valid_png = crate::media::rgba_to_png(2, 2, &[255; 16]).unwrap();
+        assert!(crate::media::png_header_within_bounds(&valid_png));
+        assert!(!crate::media::png_header_within_bounds(b"not a png"));
     }
 }

@@ -2086,7 +2086,7 @@ pub(super) fn extract_text_from_png(png_bytes: &[u8]) -> Result<String, String> 
 
 #[allow(clippy::ref_as_ptr, clippy::inline_always)]
 mod drag_out {
-    use std::cell::Cell;
+    use std::cell::{Cell, OnceCell};
     use std::ffi::OsStr;
     use std::mem::ManuallyDrop;
     use std::os::windows::ffi::OsStrExt;
@@ -2094,8 +2094,9 @@ mod drag_out {
 
     use windows::core::{implement, Error, Ref, Result as WinResult, BOOL, HRESULT, PCWSTR};
     use windows::Win32::Foundation::{
-        DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
-        DV_E_LINDEX, DV_E_TYMED, E_NOTIMPL, E_OUTOFMEMORY, E_UNEXPECTED, HGLOBAL, S_FALSE, S_OK,
+        GlobalFree, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS,
+        DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_NOTIMPL, E_OUTOFMEMORY, E_UNEXPECTED, HGLOBAL,
+        S_FALSE, S_OK,
     };
     use windows::Win32::System::Com::{
         IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumFORMATETC_Impl,
@@ -2116,16 +2117,22 @@ mod drag_out {
     use super::super::{DragError, DragOutcome, DragPayload, DragPayloadKind};
 
     static NATIVE_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static NATIVE_DRAG_ENDED: AtomicBool = AtomicBool::new(false);
 
     struct ActiveDragGuard;
     impl Drop for ActiveDragGuard {
         fn drop(&mut self) {
             NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
+            NATIVE_DRAG_ENDED.store(true, Ordering::Release);
         }
     }
 
     pub(super) fn is_native_drag_active() -> bool {
         NATIVE_DRAG_ACTIVE.load(Ordering::Acquire)
+    }
+
+    pub(super) fn take_native_drag_ended() -> bool {
+        NATIVE_DRAG_ENDED.swap(false, Ordering::AcqRel)
     }
 
     fn cached_format(cache: &AtomicU32, name: &str) -> u16 {
@@ -2172,6 +2179,7 @@ mod drag_out {
             let hglobal = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
             let ptr = GlobalLock(hglobal);
             if ptr.is_null() {
+                let _ = GlobalFree(Some(hglobal));
                 return Err(Error::from(E_OUTOFMEMORY));
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
@@ -2296,7 +2304,7 @@ mod drag_out {
     #[implement(IDataObject)]
     pub(super) struct CipherDataObject {
         payload: DragPayload,
-        dib_bytes: Option<Vec<u8>>,
+        dib_bytes: OnceCell<Option<Vec<u8>>>,
         formats: Vec<FORMATETC>,
         cf_fgd: u16,
         cf_contents: u16,
@@ -2310,11 +2318,6 @@ mod drag_out {
             let cf_contents = cf_file_contents();
             let cf_url = cf_inet_url_w();
             let cf_png = cf_png();
-
-            let dib_bytes = payload.png_bytes.as_deref().and_then(|png| {
-                let (w, h, rgba) = crate::media::png_to_rgba(png).ok()?;
-                super::super::rgba_to_cf_dib(w, h, &rgba).ok()
-            });
 
             let hglobal_tymed = u32::try_from(TYMED_HGLOBAL.0).unwrap_or(1);
             let istream_tymed = u32::try_from(TYMED_ISTREAM.0).unwrap_or(4);
@@ -2336,10 +2339,10 @@ mod drag_out {
                     }
                 }
                 DragPayloadKind::Image => {
-                    if cf_png != 0 && payload.png_bytes.is_some() {
-                        formats.push(make_formatetc(cf_png, hglobal_tymed, -1));
-                    }
-                    if dib_bytes.is_some() {
+                    if payload.png_bytes.is_some() {
+                        if cf_png != 0 {
+                            formats.push(make_formatetc(cf_png, hglobal_tymed, -1));
+                        }
                         formats.push(make_formatetc(CF_DIB.0, hglobal_tymed, -1));
                     }
                 }
@@ -2351,7 +2354,7 @@ mod drag_out {
 
             Self {
                 payload,
-                dib_bytes,
+                dib_bytes: OnceCell::new(),
                 formats,
                 cf_fgd,
                 cf_contents,
@@ -2436,6 +2439,11 @@ mod drag_out {
             if req.cfFormat == CF_DIB.0 {
                 let dib = self
                     .dib_bytes
+                    .get_or_init(|| {
+                        let png = self.payload.png_bytes.as_deref()?;
+                        let (w, h, rgba) = crate::media::png_to_rgba(png).ok()?;
+                        super::super::rgba_to_cf_dib(w, h, &rgba).ok()
+                    })
                     .as_deref()
                     .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
                 let hglobal = alloc_hglobal(dib)?;
@@ -2592,6 +2600,13 @@ mod drag_out {
                 OleUninitialize();
             }
 
+            // `DoDragDrop` consumes `WM_LBUTTONUP` in its modal loop; notify our main
+            // window so `winit`/`egui` cleanly releases primary pointer state.
+            if let Some(hwnd) = super::cached_main_window() {
+                let _ = super::PostMessageW(hwnd, super::WM_CANCELMODE, 0, 0);
+                let _ = super::PostMessageW(hwnd, super::WM_LBUTTONUP, 0, 0);
+            }
+
             if hr == DRAGDROP_S_DROP {
                 Ok(DragOutcome::Completed)
             } else if hr == DRAGDROP_S_CANCEL {
@@ -2608,6 +2623,10 @@ mod drag_out {
 
 pub(super) fn is_native_drag_active() -> bool {
     drag_out::is_native_drag_active()
+}
+
+pub(super) fn take_native_drag_ended() -> bool {
+    drag_out::take_native_drag_ended()
 }
 
 pub(super) fn start_native_drag(
@@ -2772,6 +2791,114 @@ mod tests {
             );
             assert_eq!(&buf[..usize::try_from(read_len).unwrap()], b"hello drag");
             ReleaseStgMedium(&raw mut contents_medium);
+
+            let fgd_wide: Vec<u16> = std::ffi::OsStr::new("FileGroupDescriptorW")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let cf_fgd =
+                u16::try_from(RegisterClipboardFormatW(PCWSTR(fgd_wide.as_ptr()))).unwrap();
+            let fgd_fmt = FORMATETC {
+                cfFormat: cf_fgd,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: hglobal_tymed,
+            };
+            assert_eq!(data_object.QueryGetData(&raw const fgd_fmt), S_OK);
+            let mut fgd_medium = data_object.GetData(&raw const fgd_fmt).unwrap();
+            assert_eq!(fgd_medium.tymed, hglobal_tymed);
+            ReleaseStgMedium(&raw mut fgd_medium);
+        }
+    }
+
+    #[test]
+    fn test_windows_drag_data_object_url_and_lazy_image_dib() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::S_OK;
+        use windows::Win32::System::Com::{
+            IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
+        };
+        use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+        use windows::Win32::System::Ole::{ReleaseStgMedium, CF_DIB, CF_UNICODETEXT};
+
+        let hglobal_tymed = u32::try_from(TYMED_HGLOBAL.0).unwrap_or(1);
+
+        let url_payload = super::super::DragPayload {
+            kind: super::super::DragPayloadKind::Url,
+            suggested_filename: "clipboard-link-20261201-204509.url".to_string(),
+            file_bytes: b"[InternetShortcut]\r\nURL=https://example.com/\r\n".to_vec(),
+            text: Some("https://example.com/".to_string()),
+            url: Some("https://example.com/".to_string()),
+            png_bytes: None,
+        };
+        let url_obj: IDataObject = super::drag_out::CipherDataObject::new(url_payload).into();
+
+        let png = crate::media::rgba_to_png(2, 2, &[255; 16]).unwrap();
+        let img_payload = super::super::DragPayload {
+            kind: super::super::DragPayloadKind::Image,
+            suggested_filename: "clipboard-image-20261201-204509.png".to_string(),
+            file_bytes: png.clone(),
+            text: None,
+            url: None,
+            png_bytes: Some(png),
+        };
+        let img_obj: IDataObject = super::drag_out::CipherDataObject::new(img_payload).into();
+
+        // SAFETY: Exercising our own in-process COM `IDataObject` implementations.
+        unsafe {
+            let url_wide: Vec<u16> = std::ffi::OsStr::new("UniformResourceLocatorW")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let cf_url =
+                u16::try_from(RegisterClipboardFormatW(PCWSTR(url_wide.as_ptr()))).unwrap();
+            let url_fmt = FORMATETC {
+                cfFormat: cf_url,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: hglobal_tymed,
+            };
+            let text_fmt = FORMATETC {
+                cfFormat: CF_UNICODETEXT.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: hglobal_tymed,
+            };
+            assert_eq!(url_obj.QueryGetData(&raw const url_fmt), S_OK);
+            assert_eq!(url_obj.QueryGetData(&raw const text_fmt), S_OK);
+            let mut url_medium = url_obj.GetData(&raw const url_fmt).unwrap();
+            assert_eq!(url_medium.tymed, hglobal_tymed);
+            ReleaseStgMedium(&raw mut url_medium);
+
+            let png_wide: Vec<u16> = std::ffi::OsStr::new("PNG")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let cf_png =
+                u16::try_from(RegisterClipboardFormatW(PCWSTR(png_wide.as_ptr()))).unwrap();
+            let png_fmt = FORMATETC {
+                cfFormat: cf_png,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: hglobal_tymed,
+            };
+            let dib_fmt = FORMATETC {
+                cfFormat: CF_DIB.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: hglobal_tymed,
+            };
+            assert_eq!(img_obj.QueryGetData(&raw const png_fmt), S_OK);
+            assert_eq!(img_obj.QueryGetData(&raw const dib_fmt), S_OK);
+            let mut dib_medium = img_obj.GetData(&raw const dib_fmt).unwrap();
+            assert_eq!(dib_medium.tymed, hglobal_tymed);
+            ReleaseStgMedium(&raw mut dib_medium);
         }
     }
 }

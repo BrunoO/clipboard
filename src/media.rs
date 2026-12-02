@@ -94,6 +94,26 @@ pub(crate) fn rgba_to_png(width: usize, height: usize, rgba: &[u8]) -> Result<Ve
     Ok(png_bytes)
 }
 
+/// Inspects only the PNG header and returns `true` iff the image has non-zero dimensions
+/// within [`MAX_IMAGE_PIXELS`], without allocating a pixel buffer.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[must_use]
+pub(crate) fn png_header_within_bounds(png_bytes: &[u8]) -> bool {
+    let Ok((header_w, header_h)) =
+        image::ImageReader::with_format(Cursor::new(png_bytes), image::ImageFormat::Png)
+            .into_dimensions()
+    else {
+        return false;
+    };
+    let Ok(width) = usize::try_from(header_w) else {
+        return false;
+    };
+    let Ok(height) = usize::try_from(header_h) else {
+        return false;
+    };
+    width > 0 && height > 0 && width.saturating_mul(height) <= MAX_IMAGE_PIXELS
+}
+
 /// Decodes PNG bytes into (width, height, raw RGBA bytes), validating header dimensions
 /// and applying decoder memory limits *before* allocating the pixel buffer.
 ///

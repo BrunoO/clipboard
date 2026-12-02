@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use block2::DynBlock;
@@ -21,7 +21,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     ns_string, NSArray, NSData, NSDictionary, NSError, NSNotification, NSNotificationCenter,
-    NSNumber, NSOperationQueue, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSNumber, NSOperationQueue, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -688,12 +688,37 @@ pub(super) fn extract_text_from_png(png_bytes: &[u8]) -> Result<String, String> 
 // ---------------------------------------------------------------------------
 
 static NATIVE_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
+static NATIVE_DRAG_ENDED: AtomicBool = AtomicBool::new(false);
+static NEXT_DRAG_ID: AtomicU64 = AtomicU64::new(1);
+
+struct RetainedDragSession {
+    id: u64,
+    started_at: std::time::Instant,
+    _provider: Retained<CipherDragPromiseProvider>,
+    _delegate: Retained<CipherDragDelegate>,
+}
 
 thread_local! {
     static MAIN_NS_VIEW: Cell<*mut AnyObject> = const { Cell::new(std::ptr::null_mut()) };
-    static ACTIVE_DRAG_STATE: RefCell<
-        Option<(Retained<CipherDragPromiseProvider>, Retained<CipherDragDelegate>)>,
-    > = const { RefCell::new(None) };
+    static ACTIVE_DRAG_SESSIONS: RefCell<Vec<RetainedDragSession>> = const {
+        RefCell::new(Vec::new())
+    };
+}
+
+fn prune_drag_sessions(remove_id: Option<u64>) {
+    const MAX_RETAINED_SESSIONS: usize = 8;
+    const SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+    ACTIVE_DRAG_SESSIONS.with(|cell| {
+        let mut sessions = cell.borrow_mut();
+        sessions.retain(|s| {
+            remove_id.is_none_or(|id| s.id != id) && s.started_at.elapsed() < SESSION_TTL
+        });
+        if sessions.len() > MAX_RETAINED_SESSIONS {
+            let overflow = sessions.len() - MAX_RETAINED_SESSIONS;
+            sessions.drain(..overflow);
+        }
+    });
 }
 
 pub(super) fn register_main_window(cc: &eframe::CreationContext<'_>) {
@@ -711,6 +736,10 @@ pub(super) fn register_main_window(cc: &eframe::CreationContext<'_>) {
 
 pub(super) fn is_native_drag_active() -> bool {
     NATIVE_DRAG_ACTIVE.load(Ordering::Acquire)
+}
+
+pub(super) fn take_native_drag_ended() -> bool {
+    NATIVE_DRAG_ENDED.swap(false, Ordering::AcqRel)
 }
 
 const fn pasteboard_types_for_payload(kind: super::DragPayloadKind) -> &'static [&'static str] {
@@ -821,6 +850,7 @@ impl CipherDragPromiseProvider {
 }
 
 struct DragDelegateIvars {
+    session_id: u64,
     filename: String,
     file_bytes: Vec<u8>,
     queue: Retained<NSOperationQueue>,
@@ -861,25 +891,34 @@ define_class!(
             url: &NSURL,
             completion_handler: &DynBlock<dyn Fn(*mut NSError)>,
         ) {
-            let write_res = url
-                .path()
-                .map(|p| PathBuf::from(p.to_string()))
-                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no path"))
-                .and_then(|dest| std::fs::write(&dest, &self.ivars().file_bytes));
+            autoreleasepool(|_| {
+                let write_res = url
+                    .path()
+                    .map(|p| PathBuf::from(p.to_string()))
+                    .ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "no path")
+                    })
+                    .and_then(|dest| std::fs::write(&dest, &self.ivars().file_bytes));
 
-            if write_res.is_ok() {
-                completion_handler.call((std::ptr::null_mut(),));
-            } else {
-                // POSIX EIO = 5
-                let err = unsafe {
-                    NSError::errorWithDomain_code_userInfo(
-                        ns_string!("NSPOSIXErrorDomain"),
-                        5,
-                        None,
-                    )
-                };
-                completion_handler.call((Retained::as_ptr(&err).cast_mut(),));
-            }
+                if write_res.is_ok() {
+                    completion_handler.call((std::ptr::null_mut(),));
+                } else {
+                    // POSIX EIO = 5
+                    let err = unsafe {
+                        NSError::errorWithDomain_code_userInfo(
+                            ns_string!("NSPOSIXErrorDomain"),
+                            5,
+                            None,
+                        )
+                    };
+                    completion_handler.call((Retained::as_ptr(&err).cast_mut(),));
+                }
+
+                let session_id = self.ivars().session_id;
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    prune_drag_sessions(Some(session_id));
+                });
+            });
         }
 
         #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
@@ -893,14 +932,17 @@ define_class!(
             &self,
             _session: &AnyObject,
             _screen_point: NSPoint,
-            _operation: usize,
+            operation: usize,
         ) {
             NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
-            // Defer releasing retained session objects until after AppKit unwinds this callback.
-            dispatch2::DispatchQueue::main().exec_async(|| {
-                ACTIVE_DRAG_STATE.with(|cell| {
-                    *cell.borrow_mut() = None;
-                });
+            NATIVE_DRAG_ENDED.store(true, Ordering::Release);
+
+            // If the drag was cancelled (`NSDragOperationNone == 0`), release the session
+            // immediately. Otherwise keep the delegate retained until `writePromiseToURL:`
+            // completes asynchronously (or ages out for non-file drops).
+            let remove_id = (operation == 0).then_some(self.ivars().session_id);
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                prune_drag_sessions(remove_id);
                 request_repaint();
             });
         }
@@ -908,9 +950,10 @@ define_class!(
 );
 
 impl CipherDragDelegate {
-    fn new(filename: String, file_bytes: Vec<u8>) -> Retained<Self> {
+    fn new(session_id: u64, filename: String, file_bytes: Vec<u8>) -> Retained<Self> {
         let queue = NSOperationQueue::new();
         let this = Self::alloc().set_ivars(DragDelegateIvars {
+            session_id,
             filename,
             file_bytes,
             queue,
@@ -967,11 +1010,12 @@ unsafe fn resolve_drag_event(
 
     let screen_loc = NSEvent::mouseLocation();
     let window_loc = window.convertPointFromScreen(screen_loc);
+    let uptime = NSProcessInfo::processInfo().systemUptime();
     NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         NSEventType::LeftMouseDragged,
         window_loc,
         NSEventModifierFlags::empty(),
-        0.0,
+        uptime,
         window.windowNumber(),
         None,
         0,
@@ -989,19 +1033,21 @@ unsafe fn build_drag_preview_image(payload: &super::DragPayload) -> (Retained<NS
     const BADGE_SIZE: f64 = 32.0;
 
     if let Some(ref png) = payload.png_bytes {
-        let ns_data = NSData::with_bytes(png);
-        if let Some(img) = NSImage::initWithData(NSImage::alloc(), &ns_data) {
-            let orig = img.size();
-            if orig.width > 0.0 && orig.height > 0.0 {
-                let scale = (MAX_THUMB / orig.width)
-                    .min(MAX_THUMB / orig.height)
-                    .min(1.0);
-                let size = NSSize::new(
-                    (orig.width * scale).max(16.0),
-                    (orig.height * scale).max(16.0),
-                );
-                img.setSize(size);
-                return (img, size);
+        if crate::media::png_header_within_bounds(png) {
+            let ns_data = NSData::with_bytes(png);
+            if let Some(img) = NSImage::initWithData(NSImage::alloc(), &ns_data) {
+                let orig = img.size();
+                if orig.width > 0.0 && orig.height > 0.0 {
+                    let scale = (MAX_THUMB / orig.width)
+                        .min(MAX_THUMB / orig.height)
+                        .min(1.0);
+                    let size = NSSize::new(
+                        (orig.width * scale).max(16.0),
+                        (orig.height * scale).max(16.0),
+                    );
+                    img.setSize(size);
+                    return (img, size);
+                }
             }
         }
     }
@@ -1042,7 +1088,9 @@ pub(super) fn start_native_drag(
             };
 
             let (preview_img, preview_size) = build_drag_preview_image(&payload);
+            let session_id = NEXT_DRAG_ID.fetch_add(1, Ordering::Relaxed);
             let delegate = CipherDragDelegate::new(
+                session_id,
                 payload.suggested_filename.clone(),
                 payload.file_bytes.clone(),
             );
@@ -1063,9 +1111,15 @@ pub(super) fn start_native_drag(
 
             let items = NSArray::from_retained_slice(&[dragging_item]);
 
+            prune_drag_sessions(None);
             NATIVE_DRAG_ACTIVE.store(true, Ordering::Release);
-            ACTIVE_DRAG_STATE.with(|cell| {
-                *cell.borrow_mut() = Some((provider, delegate.clone()));
+            ACTIVE_DRAG_SESSIONS.with(|cell| {
+                cell.borrow_mut().push(RetainedDragSession {
+                    id: session_id,
+                    started_at: std::time::Instant::now(),
+                    _provider: provider,
+                    _delegate: delegate.clone(),
+                });
             });
 
             let session: Option<Retained<AnyObject>> = msg_send![
@@ -1076,9 +1130,7 @@ pub(super) fn start_native_drag(
             ];
             if session.is_none() {
                 NATIVE_DRAG_ACTIVE.store(false, Ordering::Release);
-                ACTIVE_DRAG_STATE.with(|cell| {
-                    *cell.borrow_mut() = None;
-                });
+                prune_drag_sessions(Some(session_id));
                 return Err(super::DragError::Platform(
                     "AppKit declined to start dragging session".to_string(),
                 ));
