@@ -184,6 +184,7 @@ struct Toast {
 
 /// Tracks window visibility, focus tracking, and interaction timestamps.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct WindowFocusState {
     pub(crate) is_visible: bool,
     pub(crate) has_been_focused: bool,
@@ -193,6 +194,7 @@ pub(crate) struct WindowFocusState {
     pub(crate) last_outer_rect: Option<egui::Rect>,
     pub(crate) last_hide_instant: Option<Instant>,
     pub(crate) last_show_instant: Option<Instant>,
+    pub(crate) drag_dispatched_for_press: bool,
 }
 
 impl Default for WindowFocusState {
@@ -206,6 +208,7 @@ impl Default for WindowFocusState {
             last_outer_rect: None,
             last_hide_instant: None,
             last_show_instant: Some(Instant::now()),
+            drag_dispatched_for_press: false,
         }
     }
 }
@@ -1396,6 +1399,70 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn start_item_drag(
+        &mut self,
+        item_id: i64,
+        pointer_pos: egui::Pos2,
+        ctx: &egui::Context,
+    ) {
+        self.window_state.drag_dispatched_for_press = true;
+        if !crate::platform::native_drag_supported() || crate::platform::is_native_drag_active() {
+            return;
+        }
+
+        let Some(item) = self.items.iter().find(|it| it.id == item_id).cloned() else {
+            return;
+        };
+        if !crate::platform::is_item_draggable(item.kind) {
+            return;
+        }
+
+        let image_png = if item.kind == ItemKind::Image {
+            match self.db.get_image_data(item_id) {
+                Ok(Some(bytes)) => Some(bytes),
+                Ok(None) => {
+                    self.show_warning_toast(&format!(
+                        "{} Image data is no longer available.",
+                        icons::WARNING
+                    ));
+                    return;
+                }
+                Err(error) => {
+                    self.show_error_toast(&format!(
+                        "{} Failed to load image for drag: {error}",
+                        icons::WARNING
+                    ));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+
+        let now = jiff::ZonedDateTime::now().datetime();
+        let payload = match crate::platform::build_drag_payload(&item, image_png, now) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.show_error_toast(&format!("{} Drag unavailable: {error}", icons::WARNING));
+                return;
+            }
+        };
+
+        self.window_state.last_drag_or_move_instant = Some(Instant::now());
+        let result = crate::platform::start_native_drag(payload, pointer_pos);
+
+        // Keep CipherClipboard visible after drop or cancel (even when `hide_on_blur` is on)
+        // and request a repaint so `egui` reconciles pointer state after modal OLE drags.
+        let finished_at = Instant::now();
+        self.window_state.last_drag_or_move_instant = Some(finished_at);
+        self.window_state.last_show_instant = Some(finished_at);
+        ctx.request_repaint();
+
+        if let Err(error) = result {
+            self.show_error_toast(&format!("{} Drag failed: {error}", icons::WARNING));
+        }
+    }
+
     fn copy_image_by_id(&mut self, id: i64, ctx: &egui::Context) {
         match self.db.get_image_data(id) {
             Ok(Some(png_bytes)) => self.copy_image_to_clipboard(&png_bytes, ctx),
@@ -1691,6 +1758,11 @@ impl ClipboardApp {
             return;
         }
 
+        let native_drag_active = crate::platform::is_native_drag_active();
+        if !pointer_down && !native_drag_active {
+            self.window_state.drag_dispatched_for_press = false;
+        }
+
         if self.window_state.is_visible {
             if is_focused {
                 if !in_show_grace_period {
@@ -1699,6 +1771,7 @@ impl ClipboardApp {
             } else {
                 let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
                 let is_dragging_or_moving = pointer_down
+                    || native_drag_active
                     || self
                         .window_state
                         .last_drag_or_move_instant

@@ -50,32 +50,54 @@ windows = { version = "0.62", features = [
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell",
 ] }
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = [
+    "block2",
+    "objc2-core-foundation",
     "NSApplication",
+    "NSDragging",
+    "NSDraggingItem",
+    "NSDraggingSession",
+    "NSEvent",
+    "NSFilePromiseProvider",
+    "NSImage",
     "NSPasteboard",
     "NSResponder",
     "NSRunningApplication",
+    "NSView",
     "NSWindow",
     "NSWorkspace",
 ] }
 objc2-foundation = { version = "0.3", features = [
+    "block2",
+    "objc2-core-foundation",
     "NSArray",
     "NSData",
     "NSDictionary",
     "NSError",
+    "NSGeometry",
     "NSNotification",
     "NSObject",
+    "NSOperation",
     "NSString",
     "NSURL",
     "NSValue",
 ] }
+raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.14", features = ["xtest"] }
