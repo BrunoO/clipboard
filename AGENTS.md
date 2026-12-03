@@ -27,6 +27,21 @@ Before modifying threads, channels, locks, database access, platform polling, or
 - Prefer event-driven blocking (`crossbeam_channel::select!`, blocking `recv()` when idle, `sync_channel(1)` for coalesced wakeups) and OS change counters (`clipboard_change_token`, thread-local `X11Session`) over busy polling.
 - In `eframe` 0.36+, keep hidden-window/background wake handlers (hotkey, tray, reopen, monitor, auto-clear, `CancelClose`) in `App::logic()`, keep keyboard/pointer input in `App::ui()`, and avoid unconditional hidden-window repaint timers.
 
+## Dependency Hygiene
+
+Before adding a new crate to `Cargo.toml` (or replacing an existing one with in-tree code), weigh compile time, binary size, and maintenance risk explicitly:
+
+- **Reuse what is already in `Cargo.lock` first.** Check `cargo tree` before adding a crate — a transitive dependency (e.g., `getrandom`, `image`, `url`, `crossbeam-channel`) may already solve the problem at zero marginal cost.
+- **Prefer in-tree code** when the requirement is self-contained, has no OS/spec edge cases, and fits cleanly in ~50 lines of safe Rust (e.g., hex encoding, small text transforms, unbiased sampling over `getrandom`), **or** when a crate pulls heavy assets/grammars for a tiny subset (e.g., megabytes of bundled fonts or syntax packdumps).
+- **Prefer a vetted crate (do not roll your own)** for cryptography, memory zeroization (`zeroize`), RFC-complex/security-sensitive parsers (`url`, `serde_json`, PNG decoding), and OS-quirk-heavy APIs (Keychain/Credential Manager, Windows Known Folders via `dirs`, global hotkeys, clipboard).
+- **Inspect the true cost before adding:**
+  1. Run `cargo tree` to check **unique transitive crates** and **duplicate major versions** (e.g., avoid introducing a second `objc2`, `rand`, or `windows-sys` major version).
+  2. Check for **embedded binary assets** (fonts, tzdb, regex/syntax dumps) and large C/Rust codegen (`naga`, `rhai`, `syntect`).
+  3. Default to `default-features = false` and opt in only to the features actually used.
+  4. Gate platform-only dependencies (including `build-dependencies`) under `[target.'cfg(target_os = "...")'.*]`.
+  5. Verify license and source compliance against `deny.toml`.
+- **Justify new dependencies in the PR/commit description:** state *why* in-tree code isn't appropriate, the unique crate count added, and any binary-size impact.
+
 ## Verification
 
 Before committing or opening a PR, run:
