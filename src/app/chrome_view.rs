@@ -389,6 +389,22 @@ impl ClipboardApp {
             };
         }
 
+        if render_view_toggle_button(
+            ui,
+            self.active_view == ActiveView::Workbench,
+            icons::SLIDERS,
+            &format!(
+                "Transform Workbench ({}+T)",
+                crate::platform::PRIMARY_MODIFIER_NAME
+            ),
+        ) {
+            if self.active_view == ActiveView::Workbench {
+                self.active_view = ActiveView::History;
+            } else {
+                self.active_view = ActiveView::Workbench;
+            }
+        }
+
         if self.active_view == ActiveView::History {
             let accent = crate::theme::accent_color(is_dark);
             let secret_btn = egui::Button::new(icons::label_job(
@@ -648,6 +664,9 @@ impl ClipboardApp {
     fn render_navigation_hint(ui: &mut egui::Ui, active_view: ActiveView, is_dark: bool) {
         let hint = match active_view {
             ActiveView::History => crate::platform::navigation_hint_label(),
+            ActiveView::Workbench => {
+                "Cmd/Ctrl+Z Undo · Shift+Cmd/Ctrl+Z Redo · Esc Return to vault"
+            }
             ActiveView::Settings => "Esc Return to vault",
             ActiveView::Generator => "Enter Copy & Dismiss • Esc Return to vault",
         };

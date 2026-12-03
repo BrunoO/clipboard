@@ -9,6 +9,8 @@ mod paste_stack;
 mod settings_view;
 mod shell_history_import;
 mod window_state;
+mod workbench;
+mod workbench_view;
 
 pub(crate) use dialogs::DialogState;
 use history_view::ItemAction;
@@ -21,6 +23,7 @@ pub(crate) use window_state::{
     should_hide_on_blur, should_reopen_on_focus, BlurPolicy, BlurWindowState, FocusActivationState,
     WindowFocusState,
 };
+use workbench::{OcrDestination, WorkbenchState};
 
 use crate::db::{ClipboardItem, Database, ItemKind};
 use crate::hotkey::HotkeyService;
@@ -144,6 +147,7 @@ pub(crate) enum ActiveView {
     #[default]
     History,
     Generator,
+    Workbench,
     Settings,
 }
 
@@ -199,6 +203,8 @@ struct Toast {
     shown_at: Instant,
 }
 
+pub(crate) type OcrResultMsg = (OcrDestination, Result<(i64, String), (i64, String)>);
+
 /// Holds inter-thread communication channels and background services.
 pub(crate) struct AppServices {
     pub(crate) notify_rx: Receiver<()>,
@@ -210,8 +216,8 @@ pub(crate) struct AppServices {
     pub(crate) tray_service: Option<TrayService>,
     pub(crate) monitor_shutdown_tx: Sender<()>,
     pub(crate) monitor_handle: Option<std::thread::JoinHandle<()>>,
-    pub(crate) ocr_rx: Receiver<Result<(i64, String), (i64, String)>>,
-    pub(crate) ocr_tx: Sender<Result<(i64, String), (i64, String)>>,
+    pub(crate) ocr_rx: Receiver<OcrResultMsg>,
+    pub(crate) ocr_tx: Sender<OcrResultMsg>,
 }
 
 impl AppServices {
@@ -269,6 +275,7 @@ pub(super) fn format_byte_size(bytes: u64) -> String {
 
 struct OcrJob {
     id: i64,
+    destination: OcrDestination,
     png_bytes: Vec<u8>,
     ctx: egui::Context,
 }
@@ -283,7 +290,7 @@ struct OcrWorker {
 impl OcrWorker {
     const QUEUE_CAPACITY: usize = 4;
 
-    fn spawn(result_tx: Sender<Result<(i64, String), (i64, String)>>) -> std::io::Result<Self> {
+    fn spawn(result_tx: Sender<OcrResultMsg>) -> std::io::Result<Self> {
         let (job_tx, job_rx) = crossbeam_channel::bounded::<OcrJob>(Self::QUEUE_CAPACITY);
         let handle = std::thread::Builder::new()
             .name("clipboard-ocr-worker".to_string())
@@ -292,7 +299,7 @@ impl OcrWorker {
                     let res = crate::platform::extract_text_from_png(&job.png_bytes)
                         .map(|text| (job.id, text))
                         .map_err(|err| (job.id, err));
-                    let _ = result_tx.send(res);
+                    let _ = result_tx.send((job.destination, res));
                     job.ctx.request_repaint();
                 }
             })?;
@@ -326,6 +333,7 @@ pub(crate) struct ClipboardApp {
     filter_counts: FilterCounts,
     filtered_indices: std::sync::Arc<[usize]>,
     ocr_worker: Option<OcrWorker>,
+    workbench: WorkbenchState,
     clipboard_writer: Option<Clipboard>,
     toast: Option<Toast>,
     pending_toast: Option<(String, ToastSeverity)>,
@@ -422,6 +430,7 @@ impl ClipboardApp {
             filter_counts,
             filtered_indices,
             ocr_worker: None,
+            workbench: WorkbenchState::default(),
             clipboard_writer,
             toast: startup_toast,
             pending_toast: None,
@@ -798,9 +807,20 @@ impl ClipboardApp {
     }
 
     fn copy_text_to_clipboard(&mut self, content: &str, ctx: &egui::Context) {
+        let msg = format!("{} Copied text to clipboard!", icons::CHECK);
+        let _ = self.copy_text_with_options(content, &msg, self.settings.hide_on_copy, ctx);
+    }
+
+    fn copy_text_with_options(
+        &mut self,
+        content: &str,
+        toast: &str,
+        dismiss: bool,
+        ctx: &egui::Context,
+    ) -> bool {
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
-            return;
+            return false;
         };
         if let Err(e) = cb.set_text(content.to_string()) {
             eprintln!("Failed to write text to clipboard: {e}");
@@ -808,9 +828,10 @@ impl ClipboardApp {
                 "{} Failed to copy text to clipboard",
                 icons::WARNING
             ));
+            false
         } else {
-            let msg = format!("{} Copied text to clipboard!", icons::CHECK);
-            self.finish_copy(ctx, &msg, self.settings.hide_on_copy);
+            self.finish_copy(ctx, toast, dismiss);
+            true
         }
     }
 
@@ -829,6 +850,25 @@ impl ClipboardApp {
     }
 
     fn copy_secret_to_clipboard(&mut self, secret: &str, ctx: &egui::Context) {
+        let msg = if self.settings.auto_clear_secret_secs > 0 {
+            format!(
+                "{} Copied secret (auto-clears in {}s)",
+                icons::LOCK,
+                self.settings.auto_clear_secret_secs
+            )
+        } else {
+            format!("{} Copied secret to clipboard!", icons::LOCK)
+        };
+        let _ = self.copy_secret_with_options(secret, &msg, self.settings.hide_on_copy, ctx);
+    }
+
+    fn copy_secret_with_options(
+        &mut self,
+        secret: &str,
+        toast: &str,
+        dismiss: bool,
+        ctx: &egui::Context,
+    ) -> bool {
         self.db
             .skip_next_capture(crate::db::SkipCaptureTarget::Text(zeroize::Zeroizing::new(
                 secret.to_string(),
@@ -836,7 +876,7 @@ impl ClipboardApp {
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.db.clear_skip_capture();
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
-            return;
+            return false;
         };
         if let Err(e) = cb.set_text(secret.to_string()) {
             self.db.clear_skip_capture();
@@ -845,35 +885,28 @@ impl ClipboardApp {
                 "{} Failed to copy secret to clipboard",
                 icons::WARNING
             ));
+            false
         } else {
             crate::platform::mark_clipboard_concealed();
             self.schedule_secret_clipboard_clear(secret);
-            let msg = if self.settings.auto_clear_secret_secs > 0 {
-                format!(
-                    "{} Copied secret (auto-clears in {}s)",
-                    icons::LOCK,
-                    self.settings.auto_clear_secret_secs
-                )
-            } else {
-                format!("{} Copied secret to clipboard!", icons::LOCK)
-            };
-            self.finish_copy(ctx, &msg, self.settings.hide_on_copy);
+            self.finish_copy(ctx, toast, dismiss);
+            true
         }
     }
 
-    fn copy_transformed_to_clipboard(
+    pub(super) fn copy_transformed_to_clipboard(
         &mut self,
         content: &str,
         toast: &str,
         is_secret: bool,
+        dismiss: bool,
         ctx: &egui::Context,
-    ) {
+    ) -> bool {
         if is_secret {
-            self.copy_secret_to_clipboard(content, ctx);
+            self.copy_secret_with_options(content, toast, dismiss, ctx)
         } else {
-            self.copy_text_to_clipboard(content, ctx);
+            self.copy_text_with_options(content, toast, dismiss, ctx)
         }
-        self.show_toast(toast);
     }
 
     fn copy_generated_password(&mut self, ctx: &egui::Context, dismiss: bool) {
@@ -1155,6 +1188,20 @@ impl ClipboardApp {
                     }
                 }
             }
+            Some(HistoryNavAction::OpenInWorkbench) => {
+                if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
+                    if let Some(item) = self.items.get(item_idx).cloned() {
+                        if item.kind == ItemKind::Files {
+                            self.show_warning_toast(&format!(
+                                "{} File lists cannot be opened in the Transform Workbench.",
+                                icons::WARNING
+                            ));
+                        } else {
+                            self.open_workbench_for_item(&item, true);
+                        }
+                    }
+                }
+            }
             Some(HistoryNavAction::NewSecret) => {
                 self.open_new_secret_dialog();
             }
@@ -1350,7 +1397,21 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn open_workbench_for_item(&mut self, item: &ClipboardItem, focus_search: bool) {
+        self.workbench.load_item(item, focus_search);
+        self.active_view = ActiveView::Workbench;
+    }
+
     fn start_image_ocr(&mut self, id: i64, ctx: &egui::Context) {
+        self.start_image_ocr_to(id, OcrDestination::Clipboard, ctx);
+    }
+
+    pub(super) fn start_image_ocr_to(
+        &mut self,
+        id: i64,
+        destination: OcrDestination,
+        ctx: &egui::Context,
+    ) {
         if !crate::platform::supports_image_ocr() {
             self.show_warning_toast(&format!(
                 "{} Image OCR is not supported on this platform.",
@@ -1390,16 +1451,19 @@ impl ClipboardApp {
 
         let job = OcrJob {
             id,
+            destination,
             png_bytes,
             ctx: ctx.clone(),
         };
         if let Some(worker) = &self.ocr_worker {
             match worker.enqueue(job) {
                 Ok(()) => {
-                    self.show_toast(&format!(
-                        "{} Extracting text from image...",
-                        icons::ARROWS_CLOCKWISE
-                    ));
+                    if matches!(destination, OcrDestination::Clipboard) {
+                        self.show_toast(&format!(
+                            "{} Extracting text from image...",
+                            icons::ARROWS_CLOCKWISE
+                        ));
+                    }
                 }
                 Err(crossbeam_channel::TrySendError::Full(_)) => {
                     self.show_warning_toast(&format!(
@@ -1419,24 +1483,39 @@ impl ClipboardApp {
     }
 
     fn handle_ocr_results(&mut self, ctx: &egui::Context) {
-        while let Ok(res) = self.services.ocr_rx.try_recv() {
-            match res {
-                Ok((_id, text)) => {
-                    let trimmed = text.trim();
-                    if trimmed.is_empty() {
-                        self.show_toast(&format!("{} No text detected in image.", icons::INFO));
-                    } else {
-                        let char_count = trimmed.chars().count();
-                        let line_count = trimmed.lines().count();
-                        let toast = format!(
-                            "{} Extracted {char_count} chars ({line_count} lines) to clipboard!",
-                            icons::CHECK
-                        );
-                        self.copy_transformed_to_clipboard(trimmed, &toast, false, ctx);
+        while let Ok((destination, res)) = self.services.ocr_rx.try_recv() {
+            match destination {
+                OcrDestination::Clipboard => match res {
+                    Ok((_id, text)) => {
+                        let trimmed = text.trim();
+                        if trimmed.is_empty() {
+                            self.show_toast(&format!("{} No text detected in image.", icons::INFO));
+                        } else {
+                            let char_count = trimmed.chars().count();
+                            let line_count = trimmed.lines().count();
+                            let is_secret = crate::secret::is_likely_secret(trimmed);
+                            let toast = format!(
+                                "{} Extracted {char_count} chars ({line_count} lines) to clipboard!",
+                                icons::CHECK
+                            );
+                            let dismiss = self.settings.hide_on_copy;
+                            self.copy_transformed_to_clipboard(
+                                trimmed, &toast, is_secret, dismiss, ctx,
+                            );
+                        }
                     }
-                }
-                Err((_id, err)) => {
-                    self.show_warning_toast(&format!("{} OCR failed: {err}", icons::WARNING));
+                    Err((_id, err)) => {
+                        self.show_warning_toast(&format!("{} OCR failed: {err}", icons::WARNING));
+                    }
+                },
+                OcrDestination::Workbench { session_id } => {
+                    let mapped = res.map(|(_id, text)| text).map_err(|(_id, err)| err);
+                    if self.workbench.complete_ocr(session_id, mapped) {
+                        self.show_toast(&format!(
+                            "{} Extracted text into Transform Workbench.",
+                            icons::CHECK
+                        ));
+                    }
                 }
             }
         }
@@ -1484,7 +1563,8 @@ impl ClipboardApp {
                         let raw = crate::transform::strip_source_formatting(&item.content);
                         let is_secret = item.kind == ItemKind::Secret;
                         let toast = format!("{} Copied raw plain text to clipboard!", icons::CHECK);
-                        self.copy_transformed_to_clipboard(&raw, &toast, is_secret, ctx);
+                        let dismiss = self.settings.hide_on_copy;
+                        self.copy_transformed_to_clipboard(&raw, &toast, is_secret, dismiss, ctx);
                     }
                 }
             }
@@ -2162,6 +2242,7 @@ impl eframe::App for ClipboardApp {
         match self.active_view {
             ActiveView::History => self.render_central_panel(ui, is_dark),
             ActiveView::Generator => self.render_generator_panel(ui, is_dark),
+            ActiveView::Workbench => self.render_workbench_panel(ui, is_dark),
             ActiveView::Settings => self.render_settings_panel(ui, is_dark),
         }
 
@@ -2251,6 +2332,7 @@ mod tests {
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
             ocr_worker: None,
+            workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
@@ -2384,6 +2466,7 @@ mod tests {
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
             ocr_worker: None,
+            workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
@@ -2449,6 +2532,7 @@ mod tests {
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
             ocr_worker: None,
+            workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
@@ -2573,6 +2657,7 @@ mod tests {
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
             ocr_worker: None,
+            workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
             pending_toast: None,

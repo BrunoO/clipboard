@@ -1,0 +1,649 @@
+//! State model and pure step-history engine for the Transform Workbench.
+//!
+//! Keeps all working buffers inside [`zeroize::Zeroizing`] so secret entries are
+//! scrubbed on drop, reset, or redo-tail truncation.
+
+use crate::db::{ClipboardItem, ItemKind};
+use crate::script::{CustomScript, ScriptRegistry};
+use crate::transform::TextTransform;
+use zeroize::Zeroizing;
+
+/// Origin of the content loaded into the Transform Workbench.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum WorkbenchSource {
+    #[default]
+    AdHoc,
+    HistoryItem {
+        id: i64,
+        kind: ItemKind,
+        label: Option<String>,
+    },
+    ImageOcr {
+        id: i64,
+        width: Option<u32>,
+        height: Option<u32>,
+    },
+}
+
+impl WorkbenchSource {
+    #[must_use]
+    pub(crate) const fn item_id(&self) -> Option<i64> {
+        match self {
+            Self::HistoryItem { id, .. } | Self::ImageOcr { id, .. } => Some(*id),
+            Self::AdHoc => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn badge_label(&self) -> String {
+        match self {
+            Self::AdHoc => "Ad-hoc buffer".to_string(),
+            Self::HistoryItem { id, kind, .. } => {
+                let kind_name = match kind {
+                    ItemKind::Text => "Text",
+                    ItemKind::Image => "Image",
+                    ItemKind::Files => "Files",
+                    ItemKind::Url => "URL",
+                    ItemKind::Code => "Code",
+                    ItemKind::Color => "Color",
+                    ItemKind::Secret => "Secret",
+                };
+                format!("#{id} · {kind_name}")
+            }
+            Self::ImageOcr { id, width, height } => match (width, height) {
+                (Some(w), Some(h)) => format!("#{id} · Image ({w}×{h})"),
+                _ => format!("#{id} · Image"),
+            },
+        }
+    }
+}
+
+/// How a committed step in the Workbench timeline was produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StepOrigin {
+    Source,
+    BuiltIn(TextTransform),
+    CustomScript { filename: String, name: String },
+    ManualEdit,
+    Ocr,
+}
+
+impl StepOrigin {
+    #[must_use]
+    pub(crate) const fn icon(&self) -> &'static str {
+        match self {
+            Self::Source => crate::icons::DATABASE,
+            Self::BuiltIn(_) => crate::icons::SLIDERS,
+            Self::CustomScript { .. } => crate::icons::CODE,
+            Self::ManualEdit => crate::icons::PENCIL,
+            Self::Ocr => crate::icons::FILE_TEXT,
+        }
+    }
+}
+
+/// A single committed snapshot in the Workbench undo/redo timeline.
+#[derive(Debug, Clone)]
+pub(crate) struct WorkbenchStep {
+    pub(crate) label: String,
+    pub(crate) origin: StepOrigin,
+    pub(crate) output: Zeroizing<String>,
+    pub(crate) summary: Option<String>,
+}
+
+/// Transient execution status displayed in the Workbench inline status bar.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum WorkbenchStatus {
+    #[default]
+    Idle,
+    OcrRunning,
+    Info(String),
+    Error(String),
+}
+
+/// Destination for async background OCR jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OcrDestination {
+    Clipboard,
+    Workbench { session_id: u64 },
+}
+
+/// Full state for `ActiveView::Workbench`.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent UI toggles for secret visibility, transform filtering, editor wrapping, and reset confirmation"
+)]
+#[derive(Debug)]
+pub(crate) struct WorkbenchState {
+    pub(crate) session_id: u64,
+    pub(crate) source: WorkbenchSource,
+    pub(crate) is_secret: bool,
+    pub(crate) reveal_secret: bool,
+    pub(crate) show_all_transforms: bool,
+    pub(crate) wrap_output: bool,
+    pub(crate) monospace_output: bool,
+    pub(crate) search_query: String,
+    pub(crate) focus_search: bool,
+    pub(crate) steps: Vec<WorkbenchStep>,
+    pub(crate) cursor: usize,
+    pub(crate) draft_buffer: Option<Zeroizing<String>>,
+    pub(crate) status: WorkbenchStatus,
+    pub(crate) confirm_reset: bool,
+}
+
+impl Default for WorkbenchState {
+    fn default() -> Self {
+        Self {
+            session_id: 1,
+            source: WorkbenchSource::AdHoc,
+            is_secret: false,
+            reveal_secret: false,
+            show_all_transforms: false,
+            wrap_output: true,
+            monospace_output: true,
+            search_query: String::new(),
+            focus_search: false,
+            steps: vec![WorkbenchStep {
+                label: "Source snapshot".to_string(),
+                origin: StepOrigin::Source,
+                output: Zeroizing::new(String::new()),
+                summary: Some("Empty ad-hoc buffer".to_string()),
+            }],
+            cursor: 0,
+            draft_buffer: None,
+            status: WorkbenchStatus::Idle,
+            confirm_reset: false,
+        }
+    }
+}
+
+impl WorkbenchState {
+    /// Loads a detached snapshot of `item` as step 0 of a new Workbench session.
+    pub(crate) fn load_item(&mut self, item: &ClipboardItem, focus_search: bool) {
+        self.session_id = self.session_id.wrapping_add(1);
+        self.draft_buffer = None;
+        self.confirm_reset = false;
+        self.reveal_secret = false;
+        self.search_query.clear();
+        self.focus_search = focus_search;
+
+        if item.kind == ItemKind::Image {
+            self.source = WorkbenchSource::ImageOcr {
+                id: item.id,
+                width: item.width,
+                height: item.height,
+            };
+            self.is_secret = false;
+            self.steps = vec![WorkbenchStep {
+                label: "Source image".to_string(),
+                origin: StepOrigin::Source,
+                output: Zeroizing::new(String::new()),
+                summary: Some("Awaiting on-device OCR extraction".to_string()),
+            }];
+            self.cursor = 0;
+            self.status = WorkbenchStatus::Info(
+                "Image loaded · Click Extract Text (OCR) to create step 1".to_string(),
+            );
+            return;
+        }
+
+        let is_secret = item.kind == ItemKind::Secret;
+        self.source = WorkbenchSource::HistoryItem {
+            id: item.id,
+            kind: item.kind,
+            label: item.label.clone(),
+        };
+        self.is_secret = is_secret;
+        self.steps = vec![WorkbenchStep {
+            label: "Source snapshot".to_string(),
+            origin: StepOrigin::Source,
+            output: Zeroizing::new(item.content.clone()),
+            summary: Some("Detached snapshot".to_string()),
+        }];
+        self.cursor = 0;
+        self.status = WorkbenchStatus::Info("Detached snapshot loaded at step 0".to_string());
+    }
+
+    /// Starts a fresh empty ad-hoc Workbench session.
+    pub(crate) fn load_empty(&mut self, focus_search: bool) {
+        self.session_id = self.session_id.wrapping_add(1);
+        self.source = WorkbenchSource::AdHoc;
+        self.is_secret = false;
+        self.reveal_secret = false;
+        self.draft_buffer = None;
+        self.confirm_reset = false;
+        self.search_query.clear();
+        self.focus_search = focus_search;
+        self.steps = vec![WorkbenchStep {
+            label: "Source snapshot".to_string(),
+            origin: StepOrigin::Source,
+            output: Zeroizing::new(String::new()),
+            summary: Some("Empty ad-hoc buffer".to_string()),
+        }];
+        self.cursor = 0;
+        self.status = WorkbenchStatus::Info("Empty buffer ready · paste or type text".to_string());
+    }
+
+    /// Returns `true` when an image source has not yet produced an OCR text step.
+    #[must_use]
+    pub(crate) fn is_ocr_pending(&self) -> bool {
+        matches!(self.source, WorkbenchSource::ImageOcr { .. })
+            && self.cursor == 0
+            && self.steps.len() == 1
+            && self.steps[0].output.is_empty()
+    }
+
+    /// Returns the active working text (uncommitted draft if present, otherwise current step).
+    #[must_use]
+    pub(crate) fn current_text(&self) -> &str {
+        if let Some(draft) = &self.draft_buffer {
+            return draft.as_str();
+        }
+        self.steps
+            .get(self.cursor)
+            .map_or("", |step| step.output.as_str())
+    }
+
+    /// Returns `true` if the user has edited the output buffer without committing it yet.
+    #[must_use]
+    pub(crate) fn has_uncommitted_edit(&self) -> bool {
+        let Some(draft) = &self.draft_buffer else {
+            return false;
+        };
+        let committed = self
+            .steps
+            .get(self.cursor)
+            .map_or("", |step| step.output.as_str());
+        draft.as_str() != committed
+    }
+
+    /// Updates the uncommitted draft buffer from the `TextEdit` widget.
+    pub(crate) fn set_draft(&mut self, text: String) {
+        let committed = self
+            .steps
+            .get(self.cursor)
+            .map_or("", |step| step.output.as_str());
+        if text == committed {
+            self.draft_buffer = None;
+        } else {
+            self.draft_buffer = Some(Zeroizing::new(text));
+        }
+    }
+
+    /// Commits any differing manual draft edit as a new `ManualEdit` step.
+    pub(crate) fn commit_draft(&mut self) -> bool {
+        let Some(draft) = self.draft_buffer.take() else {
+            return false;
+        };
+        let committed = self
+            .steps
+            .get(self.cursor)
+            .map_or("", |step| step.output.as_str());
+        if draft.as_str() == committed {
+            return false;
+        }
+        self.steps.truncate(self.cursor + 1);
+        self.steps.push(WorkbenchStep {
+            label: "Manual edit".to_string(),
+            origin: StepOrigin::ManualEdit,
+            output: draft,
+            summary: Some("Edited output buffer manually".to_string()),
+        });
+        self.cursor = self.steps.len() - 1;
+        self.confirm_reset = false;
+        true
+    }
+
+    /// Pushes a new transform/OCR step if `output` differs from the current buffer.
+    ///
+    /// Returns `true` if a new step was added, or `false` if the output was unchanged.
+    pub(crate) fn push_step(
+        &mut self,
+        label: String,
+        origin: StepOrigin,
+        output: String,
+        summary: Option<String>,
+    ) -> bool {
+        self.commit_draft();
+        if output == self.current_text() {
+            return false;
+        }
+        self.steps.truncate(self.cursor + 1);
+        self.steps.push(WorkbenchStep {
+            label,
+            origin,
+            output: Zeroizing::new(output),
+            summary,
+        });
+        self.cursor = self.steps.len() - 1;
+        self.confirm_reset = false;
+        true
+    }
+
+    /// Applies a built-in [`TextTransform`] to the current working buffer.
+    ///
+    /// # Errors
+    /// Returns an inline error message if the transform rejects the buffer.
+    pub(crate) fn apply_builtin(&mut self, transform: TextTransform) -> Result<bool, String> {
+        if self.is_ocr_pending() {
+            let msg = "Run OCR first to extract text from the image.".to_string();
+            self.status = WorkbenchStatus::Error(msg.clone());
+            return Err(msg);
+        }
+        self.commit_draft();
+        let input = self.current_text().to_string();
+        match transform.apply_with_summary(&input) {
+            Ok(out) => {
+                let summary = out.summary.clone();
+                let changed = self.push_step(
+                    transform.label().to_string(),
+                    StepOrigin::BuiltIn(transform),
+                    out.text,
+                    out.summary,
+                );
+                if changed {
+                    self.status = WorkbenchStatus::Info(summary.map_or_else(
+                        || format!("Applied {}", transform.label()),
+                        |s| format!("{} — {s}", transform.label()),
+                    ));
+                } else {
+                    self.status =
+                        WorkbenchStatus::Info(format!("{}: no changes needed", transform.label()));
+                }
+                Ok(changed)
+            }
+            Err(err) => {
+                let msg = format!("{}: {err}", transform.label());
+                self.status = WorkbenchStatus::Error(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Applies a custom Rhai [`CustomScript`] to the current working buffer.
+    ///
+    /// # Errors
+    /// Returns an inline error message if script execution fails.
+    pub(crate) fn apply_script(
+        &mut self,
+        registry: &ScriptRegistry,
+        script: &CustomScript,
+    ) -> Result<bool, String> {
+        if self.is_ocr_pending() {
+            let msg = "Run OCR first to extract text from the image.".to_string();
+            self.status = WorkbenchStatus::Error(msg.clone());
+            return Err(msg);
+        }
+        self.commit_draft();
+        let input = self.current_text().to_string();
+        match registry.execute(script, &input) {
+            Ok(out) => {
+                let changed = self.push_step(
+                    script.name.clone(),
+                    StepOrigin::CustomScript {
+                        filename: script.filename.clone(),
+                        name: script.name.clone(),
+                    },
+                    out,
+                    Some(format!("Rhai script ({})", script.filename)),
+                );
+                if changed {
+                    self.status =
+                        WorkbenchStatus::Info(format!("Applied script '{}'", script.name));
+                } else {
+                    self.status =
+                        WorkbenchStatus::Info(format!("'{}': no changes needed", script.name));
+                }
+                Ok(changed)
+            }
+            Err(err) => {
+                let msg = format!("Script '{}' failed: {err}", script.name);
+                self.status = WorkbenchStatus::Error(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// Ingests an async OCR result if `session_id` still matches the active Workbench session.
+    ///
+    /// Automatically promotes `is_secret = true` if the extracted text matches secret heuristics.
+    pub(crate) fn complete_ocr(&mut self, session_id: u64, result: Result<String, String>) -> bool {
+        if session_id != self.session_id {
+            return false;
+        }
+        match result {
+            Ok(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    self.status = WorkbenchStatus::Error("No text detected in image.".to_string());
+                    return false;
+                }
+                if crate::secret::is_likely_secret(trimmed) {
+                    self.is_secret = true;
+                    self.reveal_secret = false;
+                }
+                let lines = trimmed.lines().count();
+                let chars = trimmed.chars().count();
+                let summary = format!("Extracted {chars} chars ({lines} lines) via OCR");
+                let changed = self.push_step(
+                    "OCR extraction".to_string(),
+                    StepOrigin::Ocr,
+                    trimmed.to_string(),
+                    Some(summary.clone()),
+                );
+                self.status = WorkbenchStatus::Info(summary);
+                changed
+            }
+            Err(err) => {
+                self.status = WorkbenchStatus::Error(format!("OCR failed: {err}"));
+                false
+            }
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn can_undo(&self) -> bool {
+        self.cursor > 0 || self.has_uncommitted_edit()
+    }
+
+    #[must_use]
+    pub(crate) const fn can_redo(&self) -> bool {
+        self.cursor + 1 < self.steps.len()
+    }
+
+    #[must_use]
+    pub(crate) fn can_reset(&self) -> bool {
+        self.steps.len() > 1 || self.has_uncommitted_edit()
+    }
+
+    pub(crate) fn undo(&mut self) -> bool {
+        self.commit_draft();
+        if self.cursor == 0 {
+            return false;
+        }
+        self.cursor -= 1;
+        let label = self.steps[self.cursor].label.clone();
+        self.status = WorkbenchStatus::Info(format!("Undid to step {}: {label}", self.cursor));
+        self.confirm_reset = false;
+        true
+    }
+
+    pub(crate) fn redo(&mut self) -> bool {
+        if !self.can_redo() {
+            return false;
+        }
+        self.draft_buffer = None;
+        self.cursor += 1;
+        let label = self.steps[self.cursor].label.clone();
+        self.status = WorkbenchStatus::Info(format!("Redid to step {}: {label}", self.cursor));
+        self.confirm_reset = false;
+        true
+    }
+
+    pub(crate) fn jump_to(&mut self, index: usize) -> bool {
+        if index >= self.steps.len() || index == self.cursor {
+            return false;
+        }
+        self.commit_draft();
+        if index >= self.steps.len() {
+            return false;
+        }
+        self.cursor = index;
+        let label = self.steps[self.cursor].label.clone();
+        self.status = WorkbenchStatus::Info(format!("Jumped to step {index}: {label}"));
+        self.confirm_reset = false;
+        true
+    }
+
+    pub(crate) fn reset_to_source(&mut self) {
+        self.draft_buffer = None;
+        self.steps.truncate(1);
+        self.cursor = 0;
+        self.confirm_reset = false;
+        self.status = WorkbenchStatus::Info("Reset to step 0 (source snapshot)".to_string());
+    }
+
+    /// Synthesizes a fresh [`ClipboardItem`] from the *current* working buffer so
+    /// `TextTransform::applies_to` and `ScriptRegistry::applies_to` stay accurate across steps.
+    #[must_use]
+    pub(crate) fn synthetic_item_for_applicability(&self) -> ClipboardItem {
+        let text = self.current_text();
+        let kind = if self.is_secret {
+            ItemKind::Secret
+        } else if crate::db::is_valid_url(text) {
+            ItemKind::Url
+        } else if crate::color::parse_color(text).is_some() {
+            ItemKind::Color
+        } else if crate::code::detect_code_language(text).is_some() {
+            ItemKind::Code
+        } else {
+            ItemKind::Text
+        };
+        let is_excel = text.contains('\t') && text.contains('\n');
+        ClipboardItem {
+            id: self.source.item_id().unwrap_or(0),
+            kind,
+            content: text.to_string(),
+            width: None,
+            height: None,
+            created_at: String::new(),
+            embedded_colors: Vec::new(),
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_item(id: i64, kind: ItemKind, content: &str) -> ClipboardItem {
+        ClipboardItem {
+            id,
+            kind,
+            content: content.to_string(),
+            width: None,
+            height: None,
+            created_at: "2026-12-02 12:00:00".to_string(),
+            embedded_colors: Vec::new(),
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel: false,
+        }
+    }
+
+    #[test]
+    fn test_chain_transforms_undo_redo_and_truncate_tail() {
+        let mut wb = WorkbenchState::default();
+        let item = sample_item(42, ItemKind::Text, "  hello   world  \n  second line  ");
+        wb.load_item(&item, true);
+
+        assert_eq!(wb.steps.len(), 1);
+        assert_eq!(wb.cursor, 0);
+        assert!(!wb.can_undo());
+        assert!(!wb.can_redo());
+
+        assert!(wb.apply_builtin(TextTransform::CollapseWhitespace).unwrap());
+        assert_eq!(wb.steps.len(), 2);
+        assert_eq!(wb.cursor, 1);
+        assert_eq!(wb.current_text(), "hello world second line");
+
+        assert!(wb.apply_builtin(TextTransform::Uppercase).unwrap());
+        assert_eq!(wb.steps.len(), 3);
+        assert_eq!(wb.cursor, 2);
+        assert_eq!(wb.current_text(), "HELLO WORLD SECOND LINE");
+
+        assert!(wb.undo());
+        assert_eq!(wb.cursor, 1);
+        assert_eq!(wb.current_text(), "hello world second line");
+        assert!(wb.can_redo());
+
+        // Applying a new transform from step 1 truncates the redo tail (step 2).
+        assert!(wb.apply_builtin(TextTransform::AddLineNumbers).unwrap());
+        assert_eq!(wb.steps.len(), 3);
+        assert_eq!(wb.cursor, 2);
+        assert!(!wb.can_redo());
+        assert!(wb.current_text().contains('1') && wb.current_text().contains("hello world"));
+    }
+
+    #[test]
+    fn test_manual_edit_commits_on_undo_and_transform() {
+        let mut wb = WorkbenchState::default();
+        wb.load_item(&sample_item(1, ItemKind::Text, "alpha"), false);
+
+        wb.set_draft("alpha beta".to_string());
+        assert!(wb.has_uncommitted_edit());
+        assert!(wb.can_undo());
+
+        // Undo commits the pending draft first, then steps back to step 0.
+        assert!(wb.undo());
+        assert_eq!(wb.steps.len(), 2);
+        assert_eq!(wb.cursor, 0);
+        assert_eq!(wb.current_text(), "alpha");
+
+        assert!(wb.redo());
+        assert_eq!(wb.cursor, 1);
+        assert_eq!(wb.current_text(), "alpha beta");
+        assert_eq!(wb.steps[1].origin, StepOrigin::ManualEdit);
+    }
+
+    #[test]
+    fn test_ocr_session_guard_and_secret_auto_promotion() {
+        let mut wb = WorkbenchState::default();
+        let mut img = sample_item(7, ItemKind::Image, "");
+        img.width = Some(640);
+        img.height = Some(480);
+        wb.load_item(&img, false);
+        assert!(wb.is_ocr_pending());
+
+        let stale_session = wb.session_id.wrapping_sub(1);
+        assert!(!wb.complete_ocr(stale_session, Ok("stale text".to_string())));
+        assert!(wb.is_ocr_pending());
+
+        let current_session = wb.session_id;
+        let extracted_secret = format!("OPENAI_API_KEY=sk-{}", "aB1cD2eF3gH4iJ5kL6mN7oP8");
+        assert!(wb.complete_ocr(current_session, Ok(extracted_secret)));
+        assert!(!wb.is_ocr_pending());
+        assert!(wb.is_secret);
+        assert!(!wb.reveal_secret);
+        assert_eq!(wb.steps.len(), 2);
+        assert_eq!(wb.steps[1].origin, StepOrigin::Ocr);
+    }
+
+    #[test]
+    fn test_secret_item_stays_masked_and_transforms_error_non_destructively() {
+        let mut wb = WorkbenchState::default();
+        wb.load_item(&sample_item(9, ItemKind::Secret, "not-json"), false);
+        assert!(wb.is_secret);
+        assert!(!wb.reveal_secret);
+
+        assert!(wb.apply_builtin(TextTransform::JsonMinify).is_err());
+        assert_eq!(wb.steps.len(), 1);
+        assert!(matches!(wb.status, WorkbenchStatus::Error(_)));
+    }
+}

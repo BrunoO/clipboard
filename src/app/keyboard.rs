@@ -17,6 +17,7 @@ pub(super) enum HistoryNavAction {
     ToggleSecretSelected,
     EditAnnotationSelected,
     SetPasteNextMarkerSelected,
+    OpenInWorkbench,
     NewSecret,
 }
 
@@ -132,6 +133,8 @@ pub(super) fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
             egui::Key::M,
         ) {
             Some(HistoryNavAction::SetPasteNextMarkerSelected)
+        } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::T) {
+            Some(HistoryNavAction::OpenInWorkbench)
         } else if new_secret_pressed {
             Some(HistoryNavAction::NewSecret)
         } else {

@@ -28,6 +28,7 @@ pub(super) enum ItemAction {
     EditAnnotation(i64),
     SetPasteNextMarker(i64),
     StartFormQueue(i64),
+    OpenInWorkbench(i64),
     Delete(i64),
     StartDrag {
         item_id: i64,
@@ -525,7 +526,8 @@ impl ClipboardApp {
                 toast,
                 is_secret,
             } => {
-                self.copy_transformed_to_clipboard(&content, &toast, is_secret, ctx);
+                let dismiss = self.settings.hide_on_copy;
+                self.copy_transformed_to_clipboard(&content, &toast, is_secret, dismiss, ctx);
             }
             ItemAction::CopyColor(val, name) => {
                 self.copy_text_to_clipboard(&val, ctx);
@@ -593,6 +595,11 @@ impl ClipboardApp {
             }
             ItemAction::StartFormQueue(id) => {
                 self.start_form_queue_for_item(id, ctx);
+            }
+            ItemAction::OpenInWorkbench(id) => {
+                if let Some(item) = self.items.iter().find(|i| i.id == id).cloned() {
+                    self.open_workbench_for_item(&item, false);
+                }
             }
             ItemAction::Delete(id) => {
                 let ids_before = self.full_history_ids();

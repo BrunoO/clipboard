@@ -15,6 +15,22 @@ impl ClipboardApp {
     ) -> ItemAction {
         let mut action = ItemAction::None;
 
+        if item.kind != ItemKind::Files {
+            if ui
+                .button(format!(
+                    "{} Open in Workbench ({}+T)",
+                    icons::SLIDERS,
+                    crate::platform::PRIMARY_MODIFIER_NAME
+                ))
+                .on_hover_text("Chain multiple transforms, edit, and undo/redo in the Workbench")
+                .clicked()
+            {
+                ui.close();
+                action = ItemAction::OpenInWorkbench(item.id);
+            }
+            ui.separator();
+        }
+
         let image_action = Self::render_transform_menu_image_section(ui, item, scripts);
         if !matches!(image_action, ItemAction::None) {
             action = image_action;
