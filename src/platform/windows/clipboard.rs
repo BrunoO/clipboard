@@ -1,0 +1,311 @@
+//! Windows clipboard format detection, concealed markers, Excel detection, and `CF_HDROP` I/O.
+
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows_sys::Win32::Foundation::GlobalFree;
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
+use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+fn cached_clipboard_format(cache: &AtomicU32, name: &str) -> u32 {
+    let id = cache.load(Ordering::Relaxed);
+    if id != 0 {
+        return id;
+    }
+    let wide: Vec<u16> = OsStr::new(name)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is NUL-terminated and alive for the call; `RegisterClipboardFormatW` returns 0 on failure, which the caller handles.
+    let registered = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
+    if registered != 0 {
+        cache.store(registered, Ordering::Relaxed);
+    }
+    registered
+}
+
+fn is_clipboard_history_excluded(history_id: u32) -> bool {
+    // SAFETY: The clipboard is opened successfully, the data handle is non-null and large enough, the locked pointer is checked before dereference, and both the lock and clipboard are released.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        let hmem = GetClipboardData(history_id);
+        let mut excluded = false;
+        if !hmem.is_null() && GlobalSize(hmem) >= std::mem::size_of::<u32>() {
+            let ptr = GlobalLock(hmem).cast::<u32>();
+            if !ptr.is_null() {
+                excluded = *ptr == 0;
+                let _ = GlobalUnlock(hmem);
+            }
+        }
+        let _ = CloseClipboard();
+        excluded
+    }
+}
+
+const CF_HDROP: u32 = 15;
+const MAX_WINDOWS_PATH_UTF16_LEN: usize = 32_768;
+
+pub(in crate::platform) fn clipboard_change_token() -> Option<u64> {
+    // SAFETY: `GetClipboardSequenceNumber` takes no pointers and only reads a Win32 counter.
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    (seq != 0).then(|| u64::from(seq))
+}
+
+pub(in crate::platform) fn read_clipboard_files() -> crate::platform::ClipboardFilesRead {
+    // SAFETY: `IsClipboardFormatAvailable` only queries the global clipboard format table.
+    if unsafe { IsClipboardFormatAvailable(CF_HDROP) } == 0 {
+        return crate::platform::ClipboardFilesRead::NotAvailable;
+    }
+
+    // SAFETY: `OpenClipboard` is checked; `DragQueryFileW` buffers are sized to the reported
+    // length + 1 (bounded by `MAX_WINDOWS_PATH_UTF16_LEN`); `CloseClipboard` always runs.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return crate::platform::ClipboardFilesRead::Occupied;
+        }
+        let result = read_cf_hdrop_while_open();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// # Safety
+/// Caller must hold the Win32 clipboard open via `OpenClipboard`.
+unsafe fn read_cf_hdrop_while_open() -> crate::platform::ClipboardFilesRead {
+    let hdrop: HDROP = GetClipboardData(CF_HDROP);
+    if hdrop.is_null() {
+        return crate::platform::ClipboardFilesRead::Rejected;
+    }
+
+    let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, std::ptr::null_mut(), 0);
+    if count == 0 || (count as usize) > crate::files::MAX_FILE_REFS {
+        return crate::platform::ClipboardFilesRead::Rejected;
+    }
+
+    let mut urls = Vec::with_capacity(count as usize);
+    for idx in 0..count {
+        let char_len = DragQueryFileW(hdrop, idx, std::ptr::null_mut(), 0) as usize;
+        if char_len == 0 || char_len > MAX_WINDOWS_PATH_UTF16_LEN {
+            return crate::platform::ClipboardFilesRead::Rejected;
+        }
+        let mut buf = vec![0u16; char_len + 1];
+        let written = DragQueryFileW(
+            hdrop,
+            idx,
+            buf.as_mut_ptr(),
+            u32::try_from(buf.len()).unwrap_or(u32::MAX),
+        ) as usize;
+        if written == 0 || written > char_len {
+            return crate::platform::ClipboardFilesRead::Rejected;
+        }
+        let Ok(path) = String::from_utf16(&buf[..written]) else {
+            return crate::platform::ClipboardFilesRead::Rejected;
+        };
+        let Ok(url) = crate::files::windows_path_to_file_url(&path) else {
+            return crate::platform::ClipboardFilesRead::Rejected;
+        };
+        urls.push(url);
+    }
+
+    if crate::files::serialize_file_urls(&urls).is_err() {
+        return crate::platform::ClipboardFilesRead::Rejected;
+    }
+    crate::platform::ClipboardFilesRead::Files(urls)
+}
+
+pub(in crate::platform) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> {
+    if crate::files::serialize_file_urls(file_urls).is_err() {
+        return Err("File reference list is invalid or exceeds size limits.".to_string());
+    }
+
+    let mut paths = Vec::with_capacity(file_urls.len());
+    for raw in file_urls {
+        let path = crate::files::file_url_to_windows_path(raw)
+            .map_err(|_| "File reference cannot be represented as a Windows path.".to_string())?;
+        paths.push(path);
+    }
+    let payload = crate::files::build_windows_cf_hdrop_bytes(&paths)
+        .map_err(|_| "Failed to encode Windows file list payload.".to_string())?;
+
+    // SAFETY: `OpenClipboard` is retried and checked; `GlobalAlloc`/`GlobalLock`/`GlobalUnlock`
+    // are checked; `hmem` is freed if `SetClipboardData` fails; `CloseClipboard` always runs.
+    unsafe {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Err("System clipboard is currently busy.".to_string());
+        }
+
+        let write_result = write_cf_hdrop_while_open(&payload);
+        let _ = CloseClipboard();
+        write_result
+    }
+}
+
+/// # Safety
+/// Caller must hold the Win32 clipboard open via `OpenClipboard`.
+unsafe fn write_cf_hdrop_while_open(payload: &[u8]) -> Result<(), String> {
+    if EmptyClipboard() == 0 {
+        return Err("Failed to clear Windows clipboard.".to_string());
+    }
+
+    let hmem = GlobalAlloc(GMEM_MOVEABLE, payload.len());
+    if hmem.is_null() {
+        return Err("Failed to allocate clipboard memory.".to_string());
+    }
+
+    let ptr = GlobalLock(hmem);
+    if ptr.is_null() {
+        let _ = GlobalFree(hmem);
+        return Err("Failed to lock clipboard memory.".to_string());
+    }
+
+    std::ptr::copy_nonoverlapping(payload.as_ptr(), ptr.cast::<u8>(), payload.len());
+    let _ = GlobalUnlock(hmem);
+
+    if SetClipboardData(CF_HDROP, hmem).is_null() {
+        let _ = GlobalFree(hmem);
+        return Err("Failed to write file references to Windows clipboard.".to_string());
+    }
+    Ok(())
+}
+
+pub(in crate::platform) fn is_clipboard_concealed() -> bool {
+    static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
+    static IGNORE_FMT: AtomicU32 = AtomicU32::new(0);
+    static HISTORY_FMT: AtomicU32 = AtomicU32::new(0);
+
+    let exclude_id = cached_clipboard_format(
+        &EXCLUDE_FMT,
+        crate::platform::WINDOWS_CONCEALED_DETECT_FORMATS[0],
+    );
+    // SAFETY: The format atom was registered earlier in this call (0 is guarded); `IsClipboardFormatAvailable` only reads a global format table.
+    let exclude_available =
+        exclude_id != 0 && unsafe { IsClipboardFormatAvailable(exclude_id) } != 0;
+    if exclude_available {
+        return true;
+    }
+
+    let ignore_id = cached_clipboard_format(
+        &IGNORE_FMT,
+        crate::platform::WINDOWS_CONCEALED_DETECT_FORMATS[1],
+    );
+    // SAFETY: The format atom was registered earlier in this call (0 is guarded); `IsClipboardFormatAvailable` only reads a global format table.
+    let ignore_available = ignore_id != 0 && unsafe { IsClipboardFormatAvailable(ignore_id) } != 0;
+    if ignore_available {
+        return true;
+    }
+
+    // Windows 10/11 Clipboard History API: apps set CanIncludeInClipboardHistory = DWORD(0)
+    // to mark sensitive items as excluded from clipboard history.
+    let history_id = cached_clipboard_format(
+        &HISTORY_FMT,
+        crate::platform::WINDOWS_CONCEALED_DETECT_FORMATS[2],
+    );
+    // SAFETY: The format atom was registered earlier in this call (0 is guarded); `IsClipboardFormatAvailable` only reads a global format table.
+    let history_excluded = history_id != 0
+        && unsafe { IsClipboardFormatAvailable(history_id) } != 0
+        && is_clipboard_history_excluded(history_id);
+
+    crate::platform::windows_concealed_detected(
+        exclude_available,
+        ignore_available,
+        history_excluded,
+    )
+}
+
+pub(in crate::platform) fn is_clipboard_excel() -> bool {
+    static XML_SPREADSHEET_FMT: AtomicU32 = AtomicU32::new(0);
+    static BIFF12_FMT: AtomicU32 = AtomicU32::new(0);
+    static BIFF8_FMT: AtomicU32 = AtomicU32::new(0);
+
+    let formats = [
+        (
+            &XML_SPREADSHEET_FMT,
+            crate::platform::WINDOWS_EXCEL_DETECT_FORMATS[0],
+        ),
+        (
+            &BIFF12_FMT,
+            crate::platform::WINDOWS_EXCEL_DETECT_FORMATS[1],
+        ),
+        (&BIFF8_FMT, crate::platform::WINDOWS_EXCEL_DETECT_FORMATS[2]),
+    ];
+    for (cache, name) in formats {
+        let fmt_id = cached_clipboard_format(cache, name);
+        // SAFETY: `fmt_id != 0` was registered earlier; `IsClipboardFormatAvailable` only reads the global format table.
+        if fmt_id != 0 && unsafe { IsClipboardFormatAvailable(fmt_id) } != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Appends Windows privacy clipboard formats without clearing the text just written:
+/// - `ExcludeClipboardContentFromMonitorProcessing` (prevents clipboard monitors)
+/// - `CanIncludeInClipboardHistory` = 0 (blocks Win+V local history)
+/// - `CanUploadClipboardContentToCloud` = 0 (blocks Windows Cloud Clipboard sync)
+pub(in crate::platform) fn mark_clipboard_concealed() {
+    static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
+    static HISTORY_FMT: AtomicU32 = AtomicU32::new(0);
+    static CLOUD_FMT: AtomicU32 = AtomicU32::new(0);
+
+    /// Registers a zero DWORD clipboard format, reusing a cached format ID.
+    ///
+    /// # Safety
+    /// The caller must hold the clipboard open; allocation, locking, and
+    /// `SetClipboardData` are checked and any unowned global is freed.
+    unsafe fn set_zero_dword_format(cache: &AtomicU32, name: &str) {
+        let fmt = cached_clipboard_format(cache, name);
+        if fmt == 0 {
+            return;
+        }
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of::<u32>());
+        if hmem.is_null() {
+            return;
+        }
+        let ptr = GlobalLock(hmem).cast::<u32>();
+        if ptr.is_null() {
+            let _ = GlobalFree(hmem);
+            return;
+        }
+        *ptr = 0;
+        let _ = GlobalUnlock(hmem);
+        if SetClipboardData(fmt, hmem).is_null() {
+            let _ = GlobalFree(hmem);
+        }
+    }
+
+    // SAFETY: `OpenClipboard` is checked, zero-DWORD helpers run only while the clipboard is open, and `CloseClipboard` always runs.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return;
+        }
+        set_zero_dword_format(
+            &EXCLUDE_FMT,
+            crate::platform::WINDOWS_CONCEALED_EMIT_FORMATS[0],
+        );
+        set_zero_dword_format(
+            &HISTORY_FMT,
+            crate::platform::WINDOWS_CONCEALED_EMIT_FORMATS[1],
+        );
+        set_zero_dword_format(
+            &CLOUD_FMT,
+            crate::platform::WINDOWS_CONCEALED_EMIT_FORMATS[2],
+        );
+        let _ = CloseClipboard();
+    }
+}
