@@ -1231,3 +1231,24 @@ fn test_insert_with_excel_persists_and_roundtrips_backup() {
     assert!(!restored_items[0].is_excel);
     assert!(restored_items[1].is_excel);
 }
+
+#[test]
+fn test_newest_stackable_item_id_skips_files() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("newest_stackable.db");
+    let key = test_hex_key(92);
+    let db = Database::open(&db_path, &key).unwrap();
+
+    assert_eq!(db.newest_stackable_item_id().unwrap(), None);
+
+    let text_id = db.insert("hello").unwrap().unwrap();
+    assert_eq!(db.newest_stackable_item_id().unwrap(), Some(text_id));
+
+    let payload = crate::files::serialize_file_urls(&["file:///tmp/demo.txt".to_string()]).unwrap();
+    let _files_id = db.insert_files(&payload).unwrap().unwrap();
+    // Files entries cannot participate in Paste Next, so the newest stackable ID stays `text_id`.
+    assert_eq!(db.newest_stackable_item_id().unwrap(), Some(text_id));
+
+    let newer_text_id = db.insert("world").unwrap().unwrap();
+    assert_eq!(db.newest_stackable_item_id().unwrap(), Some(newer_text_id));
+}

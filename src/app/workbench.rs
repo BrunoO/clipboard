@@ -137,6 +137,9 @@ pub(crate) struct WorkbenchState {
     pub(crate) confirm_reset: bool,
     buffer_rev: u64,
     applicability_cache: Option<ApplicabilityCache>,
+    editor_buffer: Zeroizing<String>,
+    editor_buffer_rev: u64,
+    text_metrics_cache: Option<(u64, usize, usize)>,
 }
 
 impl Default for WorkbenchState {
@@ -163,6 +166,9 @@ impl Default for WorkbenchState {
             confirm_reset: false,
             buffer_rev: 1,
             applicability_cache: None,
+            editor_buffer: Zeroizing::new(String::new()),
+            editor_buffer_rev: 0,
+            text_metrics_cache: None,
         }
     }
 }
@@ -172,8 +178,12 @@ impl WorkbenchState {
         self.buffer_rev = self.buffer_rev.wrapping_add(1);
     }
 
-    pub(crate) const fn toggle_reveal_secret(&mut self) {
+    pub(crate) fn toggle_reveal_secret(&mut self) {
         self.reveal_secret = !self.reveal_secret;
+        if self.is_secret && !self.reveal_secret {
+            self.editor_buffer = Zeroizing::new(String::new());
+            self.editor_buffer_rev = 0;
+        }
         self.bump_buffer_rev();
     }
 
@@ -181,6 +191,8 @@ impl WorkbenchState {
     pub(crate) fn load_item(&mut self, item: &ClipboardItem, focus_search: bool) {
         self.session_id = self.session_id.wrapping_add(1);
         self.draft_buffer = None;
+        self.editor_buffer = Zeroizing::new(String::new());
+        self.editor_buffer_rev = 0;
         self.confirm_reset = false;
         self.reveal_secret = false;
         self.search_query.clear();
@@ -231,6 +243,8 @@ impl WorkbenchState {
         self.is_secret = false;
         self.reveal_secret = false;
         self.draft_buffer = None;
+        self.editor_buffer = Zeroizing::new(String::new());
+        self.editor_buffer_rev = 0;
         self.confirm_reset = false;
         self.search_query.clear();
         self.focus_search = focus_search;
@@ -263,6 +277,45 @@ impl WorkbenchState {
         self.steps
             .get(self.cursor)
             .map_or("", |step| step.output.as_str())
+    }
+
+    /// Returns cached `(line_count, char_count)` for the current working buffer, recomputing
+    /// only when `buffer_rev` advances.
+    #[must_use]
+    pub(crate) fn current_text_metrics(&mut self) -> (usize, usize) {
+        if let Some((rev, lines, chars)) = self.text_metrics_cache {
+            if rev == self.buffer_rev {
+                return (lines, chars);
+            }
+        }
+        let text = self.current_text();
+        let lines = if text.is_empty() {
+            0
+        } else {
+            text.lines().count()
+        };
+        let chars = text.chars().count();
+        self.text_metrics_cache = Some((self.buffer_rev, lines, chars));
+        (lines, chars)
+    }
+
+    /// Returns a mutable reference to the persistent zeroizing `TextEdit` buffer, syncing
+    /// from `current_text()` only when `buffer_rev` changed (zero-copy on steady frames).
+    pub(crate) fn editor_buffer_mut(&mut self) -> &mut String {
+        if self.editor_buffer_rev != self.buffer_rev {
+            let current = self.current_text().to_string();
+            self.editor_buffer = Zeroizing::new(current);
+            self.editor_buffer_rev = self.buffer_rev;
+        }
+        &mut self.editor_buffer
+    }
+
+    /// Propagates an in-place `TextEdit` mutation into `draft_buffer` without invalidating
+    /// `editor_buffer` on the following frame.
+    pub(crate) fn sync_draft_from_editor(&mut self) {
+        let edited = self.editor_buffer.as_str().to_string();
+        self.set_draft(edited);
+        self.editor_buffer_rev = self.buffer_rev;
     }
 
     /// Returns `true` if the user has edited the output buffer without committing it yet.

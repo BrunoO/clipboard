@@ -1206,6 +1206,21 @@ impl Database {
         Ok(items)
     }
 
+    /// Returns the newest history entry ID that can participate in Paste Next
+    /// (i.e. any entry other than `files`), using a 1-row `ORDER BY id DESC LIMIT 1` query.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails.
+    pub(crate) fn newest_stackable_item_id(&self) -> Result<Option<i64>, rusqlite::Error> {
+        let conn = self.lock_conn();
+        conn.query_row(
+            "SELECT id FROM clipboard_history WHERE kind != 'files' ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+    }
+
     /// Loads the PNG bytes for a single image entry only when the UI needs them.
     ///
     /// # Errors

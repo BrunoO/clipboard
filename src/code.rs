@@ -145,8 +145,11 @@ fn is_sql_snippet(trimmed: &str) -> bool {
         "ALTER TABLE ",
         "DROP TABLE ",
     ];
-    let upper = trimmed.to_uppercase();
-    SQL_PREFIXES.iter().any(|p| upper.starts_with(p))
+    SQL_PREFIXES.iter().any(|p| {
+        trimmed
+            .get(..p.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(p))
+    })
 }
 
 fn is_toml_snippet(trimmed: &str) -> bool {

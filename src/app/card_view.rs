@@ -17,7 +17,7 @@ pub(super) struct ItemRenderState {
     pub(super) should_scroll: bool,
     pub(super) is_revealed: bool,
     pub(super) is_dark: bool,
-    pub(super) is_pulse: bool,
+    pub(super) pulse_remaining: Option<std::time::Duration>,
     pub(super) paste_next_enabled: bool,
     pub(super) is_next_marker: bool,
     pub(super) form_progress: Option<(usize, usize)>,
@@ -31,6 +31,7 @@ pub(super) struct ItemRenderState {
 pub(super) struct CardRenderCtx<'a> {
     pub(super) db: &'a Database,
     pub(super) texture_cache: &'a mut ImageTextureCache,
+    pub(super) code_meta_cache: &'a mut std::collections::HashMap<i64, super::CodeCardMeta>,
     pub(super) image_decode_budget: &'a mut usize,
     pub(super) ctx: &'a egui::Context,
     pub(super) paste_next_badge: &'a str,
@@ -44,11 +45,22 @@ impl ClipboardApp {
         render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState,
     ) -> ItemAction {
+        let code_meta = (item.kind == ItemKind::Code).then(|| {
+            *render_ctx
+                .code_meta_cache
+                .entry(item.id)
+                .or_insert_with(|| super::CodeCardMeta {
+                    lang: item.code_language(),
+                    line_count: item.content.lines().count(),
+                })
+        });
+
         let mut action = Self::render_item_header_with_stack(
             ui,
             item,
             render_ctx.paste_next_badge,
             render_ctx.scripts,
+            code_meta,
             state,
         );
 
@@ -60,7 +72,7 @@ impl ClipboardApp {
                 ItemAction::None
             }
             ItemKind::Url => Self::render_url_content(ui, &item.content, state.is_dark),
-            ItemKind::Code => Self::render_code_content(ui, item, state.is_dark),
+            ItemKind::Code => Self::render_code_content(ui, item, code_meta, state.is_dark),
             ItemKind::Color => Self::render_color_content(ui, item, state.is_dark),
             ItemKind::Secret => {
                 Self::render_secret_content(ui, &item.content, state.is_revealed, state.is_dark);
@@ -194,14 +206,14 @@ impl ClipboardApp {
             );
         }
 
-        if state.is_pulse {
+        if let Some(remaining) = state.pulse_remaining {
             ui.painter().rect_stroke(
                 card_rect,
                 rounding,
                 egui::Stroke::new(2.0, crate::theme::success_color(state.is_dark)),
                 egui::StrokeKind::Inside,
             );
-            ui.ctx().request_repaint();
+            ui.ctx().request_repaint_after(remaining);
         }
     }
 
@@ -365,13 +377,15 @@ impl ClipboardApp {
     fn render_code_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
-        let (icon, lang_name) = item
-            .code_language()
-            .map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
-        let line_count = item.content.lines().count();
+        let (lang, line_count) = code_meta.map_or_else(
+            || (item.code_language(), item.content.lines().count()),
+            |meta| (meta.lang, meta.line_count),
+        );
+        let (icon, lang_name) = lang.map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
         let embedded = item.embedded_colors();
         let color_hint = match embedded.len() {
             0 => String::new(),
@@ -446,13 +460,14 @@ impl ClipboardApp {
     fn render_item_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
         match item.kind {
             ItemKind::Text => Self::render_text_badge(ui, item, is_dark, now),
             ItemKind::Url => Self::render_url_badge(ui, item, is_dark, now),
-            ItemKind::Code => Self::render_code_badge(ui, item, is_dark, now),
+            ItemKind::Code => Self::render_code_badge(ui, item, code_meta, is_dark, now),
             ItemKind::Color => Self::render_color_badge(ui, item, is_dark, now),
             ItemKind::Files => Self::render_files_badge(ui, item, is_dark, now),
             ItemKind::Secret => Self::render_secret_badge(ui, item, is_dark, now),
@@ -475,13 +490,14 @@ impl ClipboardApp {
             item,
             "",
             None,
+            None,
             ItemRenderState {
                 is_selected,
                 shortcut_num,
                 should_scroll: false,
                 is_revealed,
                 is_dark,
-                is_pulse: false,
+                pulse_remaining: None,
                 paste_next_enabled: false,
                 is_next_marker: false,
                 form_progress: None,
@@ -563,6 +579,7 @@ impl ClipboardApp {
     fn render_item_header_left_meta(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
         state: ItemRenderState,
     ) {
         if item.is_pinned {
@@ -597,7 +614,7 @@ impl ClipboardApp {
         }
 
         if !state.is_minimal || state.is_selected {
-            Self::render_item_badge(ui, item, state.is_dark, state.now);
+            Self::render_item_badge(ui, item, code_meta, state.is_dark, state.now);
         }
     }
 
@@ -606,6 +623,7 @@ impl ClipboardApp {
         item: &ClipboardItem,
         paste_next_badge: &str,
         scripts: Option<&crate::script::ScriptRegistry>,
+        code_meta: Option<super::CodeCardMeta>,
         state: ItemRenderState,
     ) -> ItemAction {
         let mut action = ItemAction::None;
@@ -639,7 +657,7 @@ impl ClipboardApp {
                 action = Self::render_item_header_actions(ui, item, scripts, state);
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    Self::render_item_header_left_meta(ui, item, state);
+                    Self::render_item_header_left_meta(ui, item, code_meta, state);
                 });
             });
         });
@@ -970,7 +988,7 @@ impl ClipboardApp {
                         .wrap(),
                     );
                 } else {
-                    let char_count = content.chars().count().clamp(8, 24);
+                    let char_count = content.chars().take(24).count().max(8);
                     let mut bullet_groups = Vec::new();
                     let mut remaining = char_count;
                     while remaining > 0 {
@@ -1063,9 +1081,15 @@ impl ClipboardApp {
         action
     }
 
-    fn render_code_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) -> ItemAction {
-        let lang = item
-            .code_language()
+    fn render_code_content(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
+        is_dark: bool,
+    ) -> ItemAction {
+        let lang = code_meta
+            .and_then(|meta| meta.lang)
+            .or_else(|| item.code_language())
             .unwrap_or(crate::code::CodeLanguage::Rust);
 
         let mut action = ItemAction::None;

@@ -324,6 +324,14 @@ impl OcrWorker {
     }
 }
 
+/// Cached per-item code metadata so rendering code cards avoids re-running language
+/// detection (e.g. `serde_json` parsing) and full line counts every frame.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CodeCardMeta {
+    pub(super) lang: Option<crate::code::CodeLanguage>,
+    pub(super) line_count: usize,
+}
+
 pub(crate) struct ClipboardApp {
     db: Database,
     key_storage_mode: crate::crypto::KeyStorageMode,
@@ -332,6 +340,8 @@ pub(crate) struct ClipboardApp {
     items: Vec<ClipboardItem>,
     filter_counts: FilterCounts,
     filtered_indices: std::sync::Arc<[usize]>,
+    newest_stackable_item_id: Option<i64>,
+    code_meta_cache: HashMap<i64, CodeCardMeta>,
     ocr_worker: Option<OcrWorker>,
     workbench: WorkbenchState,
     clipboard_writer: Option<Clipboard>,
@@ -417,6 +427,10 @@ impl ClipboardApp {
         );
         let filter_counts = FilterCounts::from_items(&initial_items);
         let filtered_indices = compute_filtered_indices(&initial_items, ContentFilter::All);
+        let newest_stackable_item_id = initial_items
+            .iter()
+            .find(|i| i.kind != ItemKind::Files)
+            .map(|i| i.id);
         let initial_ids: Vec<i64> = initial_items.iter().map(|i| i.id).collect();
         let mut paste_stack = PasteStackState::default();
         paste_stack.reset_to_newest(&initial_ids);
@@ -429,6 +443,8 @@ impl ClipboardApp {
             items: initial_items,
             filter_counts,
             filtered_indices,
+            newest_stackable_item_id,
+            code_meta_cache: HashMap::new(),
             ocr_worker: None,
             workbench: WorkbenchState::default(),
             clipboard_writer,
@@ -470,13 +486,25 @@ impl ClipboardApp {
         } else {
             Some(self.search_query.as_str())
         };
+        let has_filter = filter.is_some();
         match self.db.get_recent(MAX_LOADED_HISTORY_ROWS, filter) {
             Ok(items) => {
                 self.items = items;
                 self.filter_counts = FilterCounts::from_items(&self.items);
                 self.rebuild_filtered_indices();
+                self.newest_stackable_item_id = if has_filter {
+                    self.db
+                        .newest_stackable_item_id()
+                        .unwrap_or(self.newest_stackable_item_id)
+                } else {
+                    self.items
+                        .iter()
+                        .find(|i| i.kind != ItemKind::Files)
+                        .map(|i| i.id)
+                };
                 let active_ids: HashSet<i64> = self.items.iter().map(|it| it.id).collect();
                 self.texture_cache.retain_active(&active_ids);
+                self.code_meta_cache.retain(|id, _| active_ids.contains(id));
                 self.dialogs.db_size_bytes = db_disk_size_bytes(&self.data_dir);
             }
             Err(error) => {
@@ -2360,6 +2388,8 @@ mod tests {
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
+            newest_stackable_item_id: None,
+            code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -2494,6 +2524,8 @@ mod tests {
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
+            newest_stackable_item_id: None,
+            code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -2559,6 +2591,8 @@ mod tests {
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
+            newest_stackable_item_id: None,
+            code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -2684,6 +2718,8 @@ mod tests {
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
             filtered_indices: std::sync::Arc::from([]),
+            newest_stackable_item_id: None,
+            code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,

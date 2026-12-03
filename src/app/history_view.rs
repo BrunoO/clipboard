@@ -426,7 +426,7 @@ impl ClipboardApp {
             .form_queue_status()
             .map(|(id, current, total, _)| (id, current, total));
         let stack_mode = self.paste_stack.mode;
-        let newest_item_id = self.full_history_ids().first().copied();
+        let newest_item_id = self.newest_stackable_item_id;
         let now = jiff::ZonedDateTime::now().datetime();
         // Cap fresh PNG decodes per frame so summoning a history with many images stays snappy.
         let mut image_decode_budget: usize = 2;
@@ -458,6 +458,11 @@ impl ClipboardApp {
                     let allow_drag = crate::platform::native_drag_supported()
                         && !self.window_state.drag_dispatched_for_press
                         && !crate::platform::is_native_drag_active();
+                    let pulse_remaining = self.copied_item_pulse.as_ref().and_then(|(id, at)| {
+                        (*id == item.id)
+                            .then(|| Duration::from_millis(600).checked_sub(at.elapsed()))
+                            .flatten()
+                    });
                     let state = ItemRenderState {
                         is_selected,
                         shortcut_num: (slot < 9).then_some(slot + 1),
@@ -465,9 +470,7 @@ impl ClipboardApp {
                             || (is_next_marker && should_scroll_marker),
                         is_revealed: self.revealed_secrets.contains(&item.id),
                         is_dark,
-                        is_pulse: self.copied_item_pulse.as_ref().is_some_and(|(id, at)| {
-                            *id == item.id && at.elapsed() < Duration::from_millis(600)
-                        }),
+                        pulse_remaining,
                         paste_next_enabled,
                         is_next_marker,
                         form_progress,
@@ -481,6 +484,7 @@ impl ClipboardApp {
                     let mut render_ctx = CardRenderCtx {
                         db: &self.db,
                         texture_cache: &mut self.texture_cache,
+                        code_meta_cache: &mut self.code_meta_cache,
                         image_decode_budget: &mut image_decode_budget,
                         ctx,
                         paste_next_badge: &paste_next_badge,

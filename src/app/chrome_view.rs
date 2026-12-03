@@ -552,12 +552,17 @@ impl ClipboardApp {
             return true;
         }
 
-        ui.ctx().request_repaint();
-        let alpha_factor = if elapsed < Duration::from_millis(1800) {
-            1.0_f32
-        } else {
-            (1.0_f32 - ((elapsed.as_millis() as f32) - 1800.0) / 700.0).clamp(0.0, 1.0)
-        };
+        let fade_start = Duration::from_millis(1800);
+        let alpha_factor = fade_start.checked_sub(elapsed).map_or_else(
+            || {
+                ui.ctx().request_repaint();
+                (1.0_f32 - ((elapsed.as_millis() as f32) - 1800.0) / 700.0).clamp(0.0, 1.0)
+            },
+            |until_fade| {
+                ui.ctx().request_repaint_after(until_fade);
+                1.0_f32
+            },
+        );
 
         let (base_bg, base_stroke, base_text) = Self::toast_colors(toast.severity, is_dark);
         let bg_color = base_bg.gamma_multiply(alpha_factor);

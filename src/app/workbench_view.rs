@@ -522,13 +522,7 @@ impl ClipboardApp {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let text = self.workbench.current_text();
-                    let line_count = if text.is_empty() {
-                        0
-                    } else {
-                        text.lines().count()
-                    };
-                    let char_count = text.chars().count();
+                    let (line_count, char_count) = self.workbench.current_text_metrics();
                     ui.label(
                         egui::RichText::new(format!("{line_count} lines · {char_count} chars"))
                             .monospace()
@@ -547,25 +541,27 @@ impl ClipboardApp {
             } else if self.workbench.is_secret && !self.workbench.reveal_secret {
                 Self::render_workbench_secret_mask(ui, is_dark);
             } else {
-                let mut buffer = zeroize::Zeroizing::new(self.workbench.current_text().to_string());
-                let base = egui::TextEdit::multiline(&mut *buffer)
-                    .desired_rows(12)
-                    .desired_width(f32::INFINITY)
-                    .clip_text(!self.workbench.wrap_output);
-                let edit = if self.workbench.monospace_output {
-                    base.code_editor()
-                } else {
-                    base
-                };
-
+                let wrap_output = self.workbench.wrap_output;
+                let monospace_output = self.workbench.monospace_output;
                 let scroll_max_h = (ui.available_height() - 28.0).max(120.0);
                 let resp = egui::ScrollArea::both()
                     .id_salt("workbench_output_scroll")
                     .max_height(scroll_max_h)
-                    .show(ui, |ui| ui.add(edit))
+                    .show(ui, |ui| {
+                        let base = egui::TextEdit::multiline(self.workbench.editor_buffer_mut())
+                            .desired_rows(12)
+                            .desired_width(f32::INFINITY)
+                            .clip_text(!wrap_output);
+                        let edit = if monospace_output {
+                            base.code_editor()
+                        } else {
+                            base
+                        };
+                        ui.add(edit)
+                    })
                     .inner;
                 if resp.changed() {
-                    self.workbench.set_draft(std::mem::take(&mut *buffer));
+                    self.workbench.sync_draft_from_editor();
                 }
                 if resp.lost_focus() {
                     self.workbench.commit_draft();
