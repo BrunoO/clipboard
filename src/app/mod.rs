@@ -1858,21 +1858,23 @@ impl ClipboardApp {
                         "WARN",
                         &format!("Paste Next failed (seq={seq}): {reason}"),
                     );
-                    if reason == "Accessibility permission missing" {
-                        let msg = format!(
+                    let msg = if reason == "Accessibility permission missing" {
+                        format!(
                             "{} Accessibility permission required for Paste Next (grant in System Settings).",
                             icons::WARNING
-                        );
-                        if self.window_state.is_visible {
-                            self.show_warning_toast(&msg);
-                        } else {
-                            self.pending_toast = Some((msg, ToastSeverity::Warning));
-                        }
-                    } else if self.window_state.is_visible {
-                        self.show_warning_toast(&format!(
-                            "{} Paste Next failed: {reason}",
+                        )
+                    } else if reason.contains("elevated") {
+                        format!(
+                            "{} Paste Next copied the item, but the target window is elevated — press Ctrl+V manually.",
                             icons::WARNING
-                        ));
+                        )
+                    } else {
+                        format!("{} Paste Next failed: {reason}", icons::WARNING)
+                    };
+                    if self.window_state.is_visible {
+                        self.show_warning_toast(&msg);
+                    } else {
+                        self.pending_toast = Some((msg, ToastSeverity::Warning));
                     }
                 }
             }

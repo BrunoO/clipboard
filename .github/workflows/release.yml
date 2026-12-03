@@ -70,9 +70,12 @@ jobs:
           "RUSTFLAGS=-A linker-messages" >> $env:GITHUB_ENV
 
       - name: Install Inno Setup
+        shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          echo "C:\Program Files (x86)\Inno Setup 6" >> $env:GITHUB_PATH
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.7.1 -y --no-progress
+          }
+          "C:\Program Files (x86)\Inno Setup 6" >> $env:GITHUB_PATH
 
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
@@ -199,7 +202,7 @@ jobs:
       - name: Set up Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
         with:
-          cache: false
+          cache: true
 
       - name: Resolve release version and tag
         shell: bash

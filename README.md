@@ -139,30 +139,38 @@ cipherclipboard/
 ├── scripts/              # Local CI pre-flight guardrails & release packaging
 ├── src/
 │   ├── main.rs           # Entry point, panic hook, single-instance lock & eframe launcher
-│   ├── app/              # egui UI layout, history view, password generator, shell picker & settings
+│   ├── app/              # egui UI layout, card views, menus, chrome, dialogs, paste stack & settings
 │   │   ├── mod.rs
 │   │   ├── history_view.rs
+│   │   ├── card_view.rs
+│   │   ├── card_menu.rs
+│   │   ├── chrome_view.rs
+│   │   ├── dialogs.rs
+│   │   ├── keyboard.rs
+│   │   ├── paste_stack.rs
+│   │   ├── window_state.rs
 │   │   ├── generator_view.rs
 │   │   ├── settings_view.rs
 │   │   └── shell_history_import.rs
-│   ├── db.rs             # rusqlite + SQLCipher encrypted database wrapper & migrations
+│   ├── db/               # rusqlite + SQLCipher encrypted database wrapper, migrations & unit tests
 │   ├── crypto.rs         # OS Keyring integration & cryptographic key generation
+│   ├── files.rs          # Copied file-list metadata, formatting & validation helpers
 │   ├── hotkey.rs         # Global shortcut registration & listener thread
-│   ├── icons.rs          # Embedded application & system tray icons
-│   ├── logging.rs        # In-memory diagnostics ring-buffer & file logging
+│   ├── icons.rs          # Material Symbols icon constants & layout helpers
+│   ├── logging.rs        # Size-capped rotating app.log file logging (0600 permissions)
 │   ├── tray.rs           # Windows system tray icon & context menu lifecycle
 │   ├── secret.rs         # Heuristic detection & masking for credentials and API keys
 │   ├── shell_history.rs  # Bounded, read-only Bash/Zsh/PowerShell (PSReadLine) history parsers
 │   ├── script.rs         # Sandboxed Rhai engine for user-defined text & image transformations
-│   ├── transform.rs      # Deterministic text transformations & AI prompt preparation presets
+│   ├── transform/        # Deterministic text/table transformations & AI prompt preparation presets
 │   ├── code.rs           # Multi-language syntax detection & highlighting sections
 │   ├── color.rs          # Hex/RGB/HSL color parsing & swatch previews
 │   ├── password.rs       # Cryptographically secure password and passphrase generator
-│   ├── platform/         # OS-level window focus capture, restoration & auto-paste
+│   ├── platform/         # OS-level window focus capture, restoration, drag-and-drop & auto-paste
 │   │   ├── mod.rs
 │   │   ├── fs_security.rs# Filesystem ACL hardening, permissions & DPAPI fallback
 │   │   ├── macos.rs
-│   │   ├── windows.rs
+│   │   ├── windows/      # Win32/WinRT/COM FFI submodules (mod, clipboard, dpapi, drag, ocr, tray)
 │   │   └── linux.rs
 │   ├── media.rs          # Image encoding/decoding (RGBA <-> PNG)
 │   ├── monitor.rs        # Background clipboard polling & change detection

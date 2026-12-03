@@ -957,6 +957,17 @@ impl ClipboardApp {
 
     fn render_hotkey_registration_status(&self, ui: &mut egui::Ui, is_dark: bool) {
         let Some(service) = &self.services.hotkey_service else {
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} Global shortcuts are unavailable in this session (for example, pure Wayland or OS hotkey manager initialization failed).",
+                    icons::WARNING
+                ))
+                .size(11.0)
+                .color(crate::theme::warning_color(is_dark)),
+            );
             return;
         };
         let results = service.registration_results();
@@ -1229,7 +1240,7 @@ impl ClipboardApp {
                 self.persist_settings();
             }
 
-            if self.settings.auto_paste {
+            if self.settings.auto_paste || !self.settings.paste_next_hotkey.trim().is_empty() {
                 Self::render_auto_paste_accessibility_notice(ui, is_dark);
             }
         });
@@ -1242,7 +1253,7 @@ impl ClipboardApp {
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(format!(
-                "{} macOS note: Direct auto-paste requires Accessibility permissions in System Settings > Privacy & Security > Accessibility.\nNote: When running via terminal, grant permission to your terminal app as well.",
+                "{} macOS note: Direct auto-paste and Paste Next require Accessibility permissions in System Settings > Privacy & Security > Accessibility.\nNote: When running via terminal, grant permission to your terminal app as well.",
                 icons::WARNING
             ))
             .size(11.0)

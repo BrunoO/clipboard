@@ -13,7 +13,7 @@ APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}.app"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-CipherClipboard Local Dev}"
 
 echo "📦 Building ${APP_NAME} v${APP_VERSION} in release mode..."
-cargo build --release
+cargo build --release --locked
 
 echo "📂 Creating bundle directory at ${APP_BUNDLE}..."
 rm -rf "${APP_BUNDLE}"
