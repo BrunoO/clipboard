@@ -649,6 +649,19 @@ pub(crate) const fn new_secret_shortcut_tooltip() -> &'static str {
     }
 }
 
+/// Consumes the platform's New Secret shortcut (`Cmd+N` on macOS, `Ctrl+Shift+N` elsewhere).
+#[must_use]
+pub(crate) fn consume_new_secret_shortcut(input: &mut eframe::egui::InputState) -> bool {
+    if cfg!(target_os = "macos") {
+        input.consume_key(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::N)
+    } else {
+        input.consume_key(
+            eframe::egui::Modifiers::CTRL | eframe::egui::Modifiers::SHIFT,
+            eframe::egui::Key::N,
+        )
+    }
+}
+
 /// Formats an item quick-copy shortcut badge (e.g. `Cmd+1` on macOS, `Ctrl+1` elsewhere).
 #[must_use]
 pub(crate) fn format_item_shortcut(num: usize) -> String {
