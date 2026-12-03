@@ -874,6 +874,41 @@ pub(crate) fn clear_clipboard(clipboard: &mut arboard::Clipboard) -> Result<(), 
     res
 }
 
+/// Writes an RGBA image using the platform's clipboard backend.
+///
+/// Windows publishes both registered `"PNG"` (preserving full alpha transparency)
+/// and `CF_DIB` (universal fallback) under the app's owning HWND so RDP clipboard
+/// redirection observes the update; other platforms retain `arboard`'s writer.
+#[cfg_attr(target_os = "windows", allow(clippy::needless_pass_by_ref_mut))]
+pub(crate) fn write_clipboard_image(
+    clipboard: &mut arboard::Clipboard,
+    width: usize,
+    height: usize,
+    rgba: &[u8],
+    png_bytes: Option<&[u8]>,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let res = {
+        let _ = clipboard;
+        backend::write_clipboard_image(width, height, rgba, png_bytes)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let res = {
+        let _ = png_bytes;
+        clipboard
+            .set_image(arboard::ImageData {
+                width,
+                height,
+                bytes: std::borrow::Cow::Borrowed(rgba),
+            })
+            .map_err(|error| error.to_string())
+    };
+    if res.is_ok() {
+        record_self_clipboard_write();
+    }
+    res
+}
+
 /// Checks if the current clipboard content is marked as concealed or transient
 /// by password managers (e.g. 1Password, Bitwarden, `KeePass`, `KeePassXC`, macOS Keychain).
 #[must_use]
@@ -1449,12 +1484,7 @@ impl PasteNextExecutor for OsPasteNextExecutor {
                     let fp = crate::media::image_fingerprint(width, height, &rgba);
                     db.skip_next_capture(crate::db::SkipCaptureTarget::Image(fp));
                     self.ensure_clipboard().is_some_and(|cb| {
-                        cb.set_image(arboard::ImageData {
-                            width,
-                            height,
-                            bytes: std::borrow::Cow::Borrowed(&rgba),
-                        })
-                        .is_ok()
+                        write_clipboard_image(cb, width, height, &rgba, None).is_ok()
                     })
                 }
             };

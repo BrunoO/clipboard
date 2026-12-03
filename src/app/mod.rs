@@ -969,10 +969,20 @@ impl ClipboardApp {
         match media::png_to_rgba(png_bytes) {
             Ok((width, height, rgba)) => {
                 let msg = format!("{} Copied image to clipboard!", icons::CHECK);
-                self.copy_rgba_to_clipboard(width, height, &rgba, &msg, ctx);
+                self.copy_rgba_to_clipboard_with_png(
+                    width,
+                    height,
+                    &rgba,
+                    Some(png_bytes),
+                    &msg,
+                    ctx,
+                );
             }
             Err(e) => {
-                eprintln!("Failed to decode PNG image for clipboard copy: {e}");
+                crate::logging::log_message(
+                    "WARN",
+                    &format!("Failed to decode PNG image for clipboard copy: {e}"),
+                );
                 self.show_error_toast(&format!(
                     "{} Failed to decode image for clipboard",
                     icons::WARNING
@@ -989,17 +999,27 @@ impl ClipboardApp {
         toast: &str,
         ctx: &egui::Context,
     ) {
+        self.copy_rgba_to_clipboard_with_png(width, height, rgba, None, toast, ctx);
+    }
+
+    fn copy_rgba_to_clipboard_with_png(
+        &mut self,
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+        png_bytes: Option<&[u8]>,
+        toast: &str,
+        ctx: &egui::Context,
+    ) {
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
             return;
         };
-        let img_data = arboard::ImageData {
-            width,
-            height,
-            bytes: std::borrow::Cow::Borrowed(rgba),
-        };
-        if let Err(e) = cb.set_image(img_data) {
-            eprintln!("Failed to write image to clipboard: {e}");
+        if let Err(e) = crate::platform::write_clipboard_image(cb, width, height, rgba, png_bytes) {
+            crate::logging::log_message(
+                "WARN",
+                &format!("Failed to write image to clipboard: {e}"),
+            );
             self.show_error_toast(&format!(
                 "{} Failed to copy image to clipboard",
                 icons::WARNING
