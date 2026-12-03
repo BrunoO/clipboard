@@ -459,7 +459,10 @@ impl UiMode {
 }
 
 /// Persistent user configuration for the clipboard manager.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "persisted flat JSON schema for user preferences"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "default_toggle_hotkey")]

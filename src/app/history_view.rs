@@ -37,7 +37,10 @@ pub(super) enum ItemAction {
 }
 
 #[derive(Clone, Copy)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "orthogonal per-frame card rendering flags"
+)]
 struct ItemRenderState {
     is_selected: bool,
     shortcut_num: Option<usize>,

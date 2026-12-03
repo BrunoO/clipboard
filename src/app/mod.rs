@@ -257,7 +257,10 @@ pub(super) fn format_byte_size(bytes: u64) -> String {
     }
 }
 
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tracks independent modal dialog and hotkey-recording UI flags"
+)]
 #[derive(Debug, Default)]
 pub(crate) struct DialogState {
     pub(crate) show_clear_confirm_dialog: bool,
@@ -1081,7 +1084,7 @@ impl ClipboardApp {
 
         let nav = read_history_nav_input(ctx);
 
-        if let Some(slot) = nav.copy_shortcut_slot {
+        if let Some(HistoryNavAction::CopyShortcutSlot(slot)) = nav.action {
             self.selected_index = slot;
             self.copy_filtered_item(&filtered_indices, slot, ctx);
             return;
@@ -1089,37 +1092,37 @@ impl ClipboardApp {
 
         self.apply_history_nav_step(nav, filtered_indices.len(), ctx);
 
-        if nav.copy_raw_selected {
-            self.copy_raw_filtered_item(&filtered_indices, self.selected_index, ctx);
-        } else if nav.copy_selected {
-            self.copy_filtered_item(&filtered_indices, self.selected_index, ctx);
-        }
-
-        if nav.delete_selected {
-            self.delete_filtered_item(&filtered_indices, ctx);
-        }
-
-        if nav.toggle_secret_selected {
-            self.toggle_secret_filtered_item(&filtered_indices, ctx);
-        }
-
-        if nav.edit_annotation_selected {
-            self.edit_annotation_filtered_item(&filtered_indices, ctx);
-        }
-
-        if nav.set_paste_next_marker_selected && self.settings.active_paste_next_hotkey().is_some()
-        {
-            if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
-                if let Some(item) = self.items.get(item_idx) {
-                    let id = item.id;
-                    self.place_paste_next_marker(id);
-                    ctx.request_repaint();
+        match nav.action {
+            Some(HistoryNavAction::CopyRawSelected) => {
+                self.copy_raw_filtered_item(&filtered_indices, self.selected_index, ctx);
+            }
+            Some(HistoryNavAction::CopySelected) => {
+                self.copy_filtered_item(&filtered_indices, self.selected_index, ctx);
+            }
+            Some(HistoryNavAction::DeleteSelected) => {
+                self.delete_filtered_item(&filtered_indices, ctx);
+            }
+            Some(HistoryNavAction::ToggleSecretSelected) => {
+                self.toggle_secret_filtered_item(&filtered_indices, ctx);
+            }
+            Some(HistoryNavAction::EditAnnotationSelected) => {
+                self.edit_annotation_filtered_item(&filtered_indices, ctx);
+            }
+            Some(HistoryNavAction::SetPasteNextMarkerSelected) => {
+                if self.settings.active_paste_next_hotkey().is_some() {
+                    if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
+                        if let Some(item) = self.items.get(item_idx) {
+                            let id = item.id;
+                            self.place_paste_next_marker(id);
+                            ctx.request_repaint();
+                        }
+                    }
                 }
             }
-        }
-
-        if nav.new_secret {
-            self.open_new_secret_dialog();
+            Some(HistoryNavAction::NewSecret) => {
+                self.open_new_secret_dialog();
+            }
+            Some(HistoryNavAction::CopyShortcutSlot(_)) | None => {}
         }
     }
 
@@ -3267,19 +3270,23 @@ enum NavStep {
     Wrap,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HistoryNavAction {
+    CopyShortcutSlot(usize),
+    CopySelected,
+    CopyRawSelected,
+    DeleteSelected,
+    ToggleSecretSelected,
+    EditAnnotationSelected,
+    SetPasteNextMarkerSelected,
+    NewSecret,
+}
+
 #[derive(Default, Clone, Copy)]
-#[allow(clippy::struct_excessive_bools)]
 struct HistoryNavInput {
     down: Option<NavStep>,
     up: Option<NavStep>,
-    copy_selected: bool,
-    copy_raw_selected: bool,
-    delete_selected: bool,
-    toggle_secret_selected: bool,
-    edit_annotation_selected: bool,
-    set_paste_next_marker_selected: bool,
-    new_secret: bool,
-    copy_shortcut_slot: Option<usize>,
+    action: Option<HistoryNavAction>,
 }
 
 fn consume_key_logical_or_physical(
@@ -3354,21 +3361,9 @@ fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
             .iter()
             .position(|&k| consume_key_logical_or_physical(i, egui::Modifiers::COMMAND, k))
         {
-            nav.copy_shortcut_slot = Some(idx);
+            nav.action = Some(HistoryNavAction::CopyShortcutSlot(idx));
             return;
         }
-
-        nav.toggle_secret_selected = i.consume_key(egui::Modifiers::COMMAND, egui::Key::L);
-        nav.edit_annotation_selected = consume_any_key(i, &EDIT_KEYS);
-        nav.set_paste_next_marker_selected = i.consume_key(
-            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-            egui::Key::M,
-        );
-        nav.new_secret = if cfg!(target_os = "macos") {
-            i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)
-        } else {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
-        };
 
         if consume_any_key(i, &DOWN_KEYS) {
             nav.down = Some(NavStep::Clamp);
@@ -3382,13 +3377,32 @@ fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
             nav.up = Some(NavStep::Wrap);
         }
 
-        if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter) {
-            nav.copy_raw_selected = true;
-        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
-            nav.copy_selected = true;
-        }
+        let new_secret_pressed = if cfg!(target_os = "macos") {
+            i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)
+        } else {
+            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::N)
+        };
 
-        nav.delete_selected = consume_any_key(i, &DELETE_KEYS);
+        nav.action = if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter) {
+            Some(HistoryNavAction::CopyRawSelected)
+        } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+            Some(HistoryNavAction::CopySelected)
+        } else if consume_any_key(i, &DELETE_KEYS) {
+            Some(HistoryNavAction::DeleteSelected)
+        } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::L) {
+            Some(HistoryNavAction::ToggleSecretSelected)
+        } else if consume_any_key(i, &EDIT_KEYS) {
+            Some(HistoryNavAction::EditAnnotationSelected)
+        } else if i.consume_key(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::M,
+        ) {
+            Some(HistoryNavAction::SetPasteNextMarkerSelected)
+        } else if new_secret_pressed {
+            Some(HistoryNavAction::NewSecret)
+        } else {
+            None
+        };
     });
     nav
 }
@@ -3890,7 +3904,10 @@ mod tests {
             });
         });
         let nav = super::read_history_nav_input(&ctx);
-        assert!(nav.toggle_secret_selected);
+        assert_eq!(
+            nav.action,
+            Some(super::HistoryNavAction::ToggleSecretSelected)
+        );
     }
 
     #[test]
@@ -3906,8 +3923,7 @@ mod tests {
             });
         });
         let nav = super::read_history_nav_input(&ctx);
-        assert!(nav.copy_raw_selected);
-        assert!(!nav.copy_selected);
+        assert_eq!(nav.action, Some(super::HistoryNavAction::CopyRawSelected));
     }
 
     #[test]

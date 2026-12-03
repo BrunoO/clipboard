@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 
 /// Tracks window visibility, focus tracking, and interaction timestamps.
 #[derive(Debug)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "tracks independent window visibility, focus, and drag-dispatch flags"
+)]
 pub(crate) struct WindowFocusState {
     pub(crate) is_visible: bool,
     pub(crate) has_been_focused: bool,

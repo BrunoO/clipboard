@@ -69,7 +69,10 @@ impl StrengthLevel {
 }
 
 /// Configuration options for generating passwords and passphrases.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "persisted flat JSON schema for password/passphrase generator preferences"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct PasswordConfig {
@@ -107,7 +110,6 @@ impl Default for PasswordConfig {
 }
 
 /// UI state for the password generator panel.
-#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub(crate) struct PasswordGeneratorState {
     pub(crate) config: PasswordConfig,
