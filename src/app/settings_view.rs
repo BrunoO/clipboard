@@ -1636,7 +1636,6 @@ impl ClipboardApp {
                     self.copy_plain_text(
                         &path_str,
                         &format!("{} Copied log path to clipboard!", icons::CHECK),
-                        ui.ctx(),
                     );
                 }
             });
@@ -1789,7 +1788,6 @@ impl ClipboardApp {
                         "{} Copied transforms folder path to clipboard!",
                         icons::CHECK
                     ),
-                    ui.ctx(),
                 );
             }
         });

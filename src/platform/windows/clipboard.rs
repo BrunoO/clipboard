@@ -13,6 +13,8 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
+const CF_UNICODETEXT: u32 = 13;
+
 fn cached_clipboard_format(cache: &AtomicU32, name: &str) -> u32 {
     let id = cache.load(Ordering::Relaxed);
     if id != 0 {
@@ -57,6 +59,108 @@ pub(in crate::platform) fn clipboard_change_token() -> Option<u64> {
     // SAFETY: `GetClipboardSequenceNumber` takes no pointers and only reads a Win32 counter.
     let seq = unsafe { GetClipboardSequenceNumber() };
     (seq != 0).then(|| u64::from(seq))
+}
+
+/// Writes Unicode text using the app's real window as clipboard owner.
+///
+/// `arboard`'s Windows backend opens the clipboard without an owner HWND. RDP
+/// clipboard redirection can miss those updates, so this path associates the
+/// clipboard with our registered main window instead.
+pub(in crate::platform) fn write_clipboard_text(text: &str) -> Result<(), String> {
+    let hwnd = super::cached_main_window().ok_or_else(|| {
+        "The application window is unavailable for clipboard writing.".to_string()
+    })?;
+    let payload = zeroize::Zeroizing::new(
+        text.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<_>>(),
+    );
+    let byte_len = payload
+        .len()
+        .checked_mul(std::mem::size_of::<u16>())
+        .ok_or_else(|| "Clipboard text is too large.".to_string())?;
+
+    // Allocate and populate before opening the clipboard, minimizing how long
+    // we hold the system-wide clipboard lock.
+    // SAFETY: The allocation size is checked, the movable global-memory handle
+    // is locked before writing, and it is freed unless ownership transfers.
+    let hmem = unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+        if hmem.is_null() {
+            return Err("Failed to allocate Windows clipboard memory.".to_string());
+        }
+        let ptr = GlobalLock(hmem).cast::<u16>();
+        if ptr.is_null() {
+            let _ = GlobalFree(hmem);
+            return Err("Failed to lock Windows clipboard memory.".to_string());
+        }
+        std::ptr::copy_nonoverlapping(payload.as_ptr(), ptr, payload.len());
+        let _ = GlobalUnlock(hmem);
+        hmem
+    };
+
+    // SAFETY: `hwnd` is a validated, live HWND owned by this app; retries are
+    // bounded; the clipboard is always closed after a successful open; and the
+    // global-memory handle is freed on every failure before ownership transfer.
+    unsafe {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(hwnd) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            let _ = GlobalFree(hmem);
+            return Err("System clipboard is currently busy.".to_string());
+        }
+
+        let write_result = if EmptyClipboard() == 0 {
+            Err("Failed to clear Windows clipboard.".to_string())
+        } else if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+            Err("Failed to write text to Windows clipboard.".to_string())
+        } else {
+            Ok(())
+        };
+        let _ = CloseClipboard();
+        if write_result.is_err() {
+            let _ = GlobalFree(hmem);
+        }
+        write_result
+    }
+}
+
+/// Clears the clipboard using the app's window as owner so redirection clients
+/// observe the empty clipboard state too.
+pub(in crate::platform) fn clear_clipboard() -> Result<(), String> {
+    let hwnd = super::cached_main_window().ok_or_else(|| {
+        "The application window is unavailable for clipboard writing.".to_string()
+    })?;
+
+    // SAFETY: `hwnd` is a validated, live HWND owned by this app; retries are
+    // bounded; and the clipboard is always closed after a successful open.
+    unsafe {
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(hwnd) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return Err("System clipboard is currently busy.".to_string());
+        }
+
+        let clear_result = if EmptyClipboard() == 0 {
+            Err("Failed to clear Windows clipboard.".to_string())
+        } else {
+            Ok(())
+        };
+        let _ = CloseClipboard();
+        clear_result
+    }
 }
 
 pub(in crate::platform) fn read_clipboard_files() -> crate::platform::ClipboardFilesRead {

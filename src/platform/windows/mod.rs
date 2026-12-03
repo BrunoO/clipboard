@@ -7,8 +7,8 @@ mod ocr;
 mod tray;
 
 pub(super) use clipboard::{
-    clipboard_change_token, is_clipboard_concealed, is_clipboard_excel, mark_clipboard_concealed,
-    read_clipboard_files, write_clipboard_files,
+    clear_clipboard, clipboard_change_token, is_clipboard_concealed, is_clipboard_excel,
+    mark_clipboard_concealed, read_clipboard_files, write_clipboard_files, write_clipboard_text,
 };
 pub(crate) use dpapi::{dpapi_protect, dpapi_unprotect};
 pub(super) use ocr::{extract_text_from_png, supports_image_ocr};

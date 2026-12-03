@@ -771,7 +771,7 @@ impl ClipboardApp {
         if let Some(cb) = &mut self.clipboard_writer {
             if let Ok(current) = cb.get_text() {
                 if current == *expected_secret {
-                    let _ = cb.clear();
+                    let _ = crate::platform::clear_clipboard(cb);
                 }
             }
         }
@@ -822,7 +822,7 @@ impl ClipboardApp {
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
             return false;
         };
-        if let Err(e) = cb.set_text(content.to_string()) {
+        if let Err(e) = crate::platform::write_clipboard_text(cb, content) {
             eprintln!("Failed to write text to clipboard: {e}");
             self.show_error_toast(&format!(
                 "{} Failed to copy text to clipboard",
@@ -835,13 +835,14 @@ impl ClipboardApp {
         }
     }
 
-    pub(super) fn copy_plain_text(&mut self, text: &str, toast: &str, ctx: &egui::Context) {
-        ctx.copy_text(text.to_string());
+    pub(super) fn copy_plain_text(&mut self, text: &str, toast: &str) {
+        // Avoid queuing a second, deferred egui clipboard write after the
+        // platform writer publishes this text with its native owner window.
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
             return;
         };
-        if let Err(e) = cb.set_text(text.to_string()) {
+        if let Err(e) = crate::platform::write_clipboard_text(cb, text) {
             eprintln!("Failed to write text to clipboard: {e}");
             self.show_error_toast(&format!("{} Failed to copy to clipboard", icons::WARNING));
         } else {
@@ -878,7 +879,7 @@ impl ClipboardApp {
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
             return false;
         };
-        if let Err(e) = cb.set_text(secret.to_string()) {
+        if let Err(e) = crate::platform::write_clipboard_text(cb, secret) {
             self.db.clear_skip_capture();
             eprintln!("Failed to write secret to clipboard: {e}");
             self.show_error_toast(&format!(
@@ -923,7 +924,7 @@ impl ClipboardApp {
             self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
             return;
         };
-        if let Err(e) = cb.set_text(secret.as_str()) {
+        if let Err(e) = crate::platform::write_clipboard_text(cb, secret.as_str()) {
             self.db.clear_skip_capture();
             eprintln!("Failed to write generated password to clipboard: {e}");
             self.show_error_toast(&format!(
@@ -2506,8 +2507,7 @@ mod tests {
             script_registry: crate::script::ScriptRegistry::empty_for_tests(),
         };
 
-        let ctx = egui::Context::default();
-        app.copy_plain_text("test_log_path", "Copied test toast", &ctx);
+        app.copy_plain_text("test_log_path", "Copied test toast");
         assert!(app.toast.is_some());
     }
 

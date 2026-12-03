@@ -797,6 +797,41 @@ pub(crate) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> 
     }
 }
 
+/// Writes text using the platform's clipboard backend.
+///
+/// Windows uses the application's owning HWND so clipboard redirection
+/// providers such as RDP can observe the update; other platforms retain
+/// `arboard`'s cross-platform writer.
+pub(crate) fn write_clipboard_text(
+    clipboard: &mut arboard::Clipboard,
+    text: &str,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = clipboard;
+        backend::write_clipboard_text(text)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        clipboard
+            .set_text(text.to_owned())
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Clears the clipboard using the platform's native writer where needed.
+pub(crate) fn clear_clipboard(clipboard: &mut arboard::Clipboard) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = clipboard;
+        backend::clear_clipboard()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        clipboard.clear().map_err(|error| error.to_string())
+    }
+}
+
 /// Checks if the current clipboard content is marked as concealed or transient
 /// by password managers (e.g. 1Password, Bitwarden, `KeePass`, `KeePassXC`, macOS Keychain).
 #[must_use]
@@ -1356,7 +1391,7 @@ impl PasteNextExecutor for OsPasteNextExecutor {
                     db.skip_next_capture(crate::db::SkipCaptureTarget::Text(text.clone()));
                     let res = self
                         .ensure_clipboard()
-                        .is_some_and(|cb| cb.set_text(text.as_str()).is_ok());
+                        .is_some_and(|cb| write_clipboard_text(cb, text.as_str()).is_ok());
                     if res && conceal {
                         mark_clipboard_concealed();
                     }
