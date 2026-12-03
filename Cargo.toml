@@ -29,7 +29,7 @@ info-plist = { NSKeychainUsageDescription = "CipherClipboard stores your databas
 [build-dependencies]
 # Build scripts are compiled for the host, so `winresource` must stay available even on
 # non-Windows hosts; build.rs gates resource emission on CARGO_CFG_TARGET_OS.
-winresource = "0.1"
+winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -61,7 +61,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
 ] }
 windows-core = "0.62"
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -108,7 +108,7 @@ x11rb = { version = "0.14", features = ["xtest"] }
 
 [dependencies]
 eframe = { version = "0.37", features = ["wgpu"] }
-egui_extras = { version = "0.37", features = ["syntect"] }
+egui_extras = { version = "0.37", default-features = false, features = ["syntect"] }
 egui_material_icons = { version = "0.9", features = ["filled", "outline"] }
 
 # Cross-platform clipboard reading and writing
@@ -118,7 +118,7 @@ arboard = "3.4"
 global-hotkey = "0.10"
 
 # SQLite with bundled SQLCipher (full database encryption)
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher", "backup"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "backup"] }
 
 # OS Keyring for secure key storage (macOS Keychain, Windows Credential Manager, Linux Secret Service)
 keyring = "4.2"
@@ -127,9 +127,8 @@ keyring = "4.2"
 dirs = "7.0"
 
 # Time and utilities
-jiff = "1.0"
-rand = "0.10"
-hex = "0.4"
+jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 url = "2.5"
 webbrowser = "1.2.7"
@@ -138,7 +137,7 @@ serde = { version = "1.0", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 zeroize = "1.9"
 rfd = "0.15"
-rhai = { version = "1", features = ["sync", "serde"] }
+rhai = { version = "1", features = ["sync", "serde", "no_module", "no_custom_syntax", "only_i64"] }
 
 [dev-dependencies]
 tempfile = "3.17"

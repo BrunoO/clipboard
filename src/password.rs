@@ -1,5 +1,3 @@
-use rand::seq::SliceRandom;
-use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
 /// Generation mode for the password generator view.
@@ -207,6 +205,33 @@ pub(crate) fn generate(config: &PasswordConfig) -> String {
     }
 }
 
+/// Returns a uniformly distributed random integer in `0..upper` using rejection sampling
+/// over the OS CSPRNG (no modulo bias).
+fn random_index(upper: usize) -> usize {
+    assert!(upper > 0, "random_index upper bound must be non-zero");
+    if upper == 1 {
+        return 0;
+    }
+    let upper_u64 = u64::try_from(upper).expect("usize fits in u64");
+    let threshold = upper_u64.wrapping_neg() % upper_u64;
+    loop {
+        let mut buf = [0u8; 8];
+        crate::crypto::fill_random_bytes(&mut buf);
+        let value = u64::from_ne_bytes(buf);
+        if value >= threshold {
+            return usize::try_from(value % upper_u64).expect("remainder < upper fits in usize");
+        }
+    }
+}
+
+/// Performs an unbiased Fisher-Yates shuffle in place using the OS CSPRNG.
+fn shuffle<T>(slice: &mut [T]) {
+    for i in (1..slice.len()).rev() {
+        let j = random_index(i + 1);
+        slice.swap(i, j);
+    }
+}
+
 /// Generates a cryptographically random password guaranteeing at least one character from each
 /// enabled character class whenever `length >= enabled_classes`.
 #[must_use]
@@ -215,23 +240,22 @@ pub(crate) fn generate_password(config: &PasswordConfig) -> String {
     let pools = active_char_pools(config);
     let combined: Vec<u8> = pools.iter().flat_map(|p| p.iter().copied()).collect();
 
-    let mut rng = rand::rng();
     let mut chars: Vec<u8> = Vec::with_capacity(length);
 
     // Guarantee at least one character from each active class
     for pool in &pools {
         if chars.len() < length {
-            let idx = rng.random_range(0..pool.len());
+            let idx = random_index(pool.len());
             chars.push(pool[idx]);
         }
     }
 
     while chars.len() < length {
-        let idx = rng.random_range(0..combined.len());
+        let idx = random_index(combined.len());
         chars.push(combined[idx]);
     }
 
-    chars.shuffle(&mut rng);
+    shuffle(&mut chars);
     String::from_utf8(chars).unwrap_or_default()
 }
 
@@ -239,16 +263,15 @@ pub(crate) fn generate_password(config: &PasswordConfig) -> String {
 #[must_use]
 pub(crate) fn generate_passphrase(config: &PasswordConfig) -> String {
     let word_count = config.word_count.clamp(2, 12);
-    let mut rng = rand::rng();
     let number_word_idx = if config.include_number {
-        Some(rng.random_range(0..word_count))
+        Some(random_index(word_count))
     } else {
         None
     };
 
     let mut words = Vec::with_capacity(word_count);
     for i in 0..word_count {
-        let idx = rng.random_range(0..WORDLIST.len());
+        let idx = random_index(WORDLIST.len());
         let raw = WORDLIST[idx];
         let mut word = if config.capitalize {
             let mut c = raw.chars();
@@ -260,7 +283,7 @@ pub(crate) fn generate_passphrase(config: &PasswordConfig) -> String {
         };
 
         if number_word_idx == Some(i) {
-            let n = rng.random_range(10..100);
+            let n = 10 + random_index(90);
             word.push_str(&n.to_string());
         }
         words.push(word);

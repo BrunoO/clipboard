@@ -1,6 +1,5 @@
 #[cfg(not(test))]
 use keyring::Entry;
-use rand::Rng;
 use std::fs;
 use std::path::Path;
 use zeroize::{Zeroize, Zeroizing};
@@ -363,10 +362,28 @@ fn save_key_file(path: &Path, key: &str) -> Result<bool, std::io::Error> {
     crate::platform::fs_security::write_protected_key_file(path, key)
 }
 
+/// Fills `dest` with cryptographically secure random bytes from the OS CSPRNG.
+///
+/// # Panics
+/// Panics if the OS cryptographic random source fails.
+pub(crate) fn fill_random_bytes(dest: &mut [u8]) {
+    getrandom::fill(dest).expect("OS CSPRNG (getrandom) failed");
+}
+
+fn encode_hex_lower(bytes: &[u8]) -> Zeroizing<String> {
+    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Zeroizing::new(String::with_capacity(bytes.len() * 2));
+    for &b in bytes {
+        out.push(char::from(HEX_DIGITS[usize::from(b >> 4)]));
+        out.push(char::from(HEX_DIGITS[usize::from(b & 0x0f)]));
+    }
+    out
+}
+
 fn generate_random_hex_key() -> Zeroizing<String> {
     let mut key_bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut key_bytes);
-    let hex_key = Zeroizing::new(hex::encode(key_bytes));
+    fill_random_bytes(&mut key_bytes);
+    let hex_key = encode_hex_lower(&key_bytes);
     key_bytes.zeroize();
     hex_key
 }
@@ -386,10 +403,19 @@ mod tests {
     }
 
     #[test]
+    fn test_encode_hex_lower() {
+        assert_eq!(encode_hex_lower(&[]).as_str(), "");
+        assert_eq!(
+            encode_hex_lower(&[0x00, 0x0f, 0xa5, 0xff]).as_str(),
+            "000fa5ff"
+        );
+    }
+
+    #[test]
     fn test_generate_random_hex_key() {
         let key = generate_random_hex_key();
         assert_eq!(key.len(), 64);
-        assert!(hex::decode(&key).is_ok());
+        assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     }
 
     #[test]
