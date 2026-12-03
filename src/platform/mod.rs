@@ -818,7 +818,7 @@ pub(crate) fn in_self_clipboard_write_settle_window() -> bool {
         if last == 0 {
             return false;
         }
-        return monotonic_ms_since_epoch().saturating_sub(last) < SELF_WRITE_MONITOR_SETTLE_MS;
+        monotonic_ms_since_epoch().saturating_sub(last) < SELF_WRITE_MONITOR_SETTLE_MS
     }
     #[cfg(not(target_os = "windows"))]
     {
