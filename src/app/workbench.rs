@@ -599,11 +599,39 @@ impl WorkbenchState {
             return;
         }
 
+        let image_script_filenames: Vec<String> =
+            if let WorkbenchSource::ImageOcr { id, width, height } = self.source {
+                let synthetic_img = ClipboardItem {
+                    id,
+                    kind: ItemKind::Image,
+                    content: String::new(),
+                    width,
+                    height,
+                    created_at: String::new(),
+                    embedded_colors: Vec::new(),
+                    file_refs: Vec::new(),
+                    label: None,
+                    notes: None,
+                    is_pinned: false,
+                    is_excel: false,
+                };
+                scripts
+                    .scripts()
+                    .iter()
+                    .filter(|s| {
+                        s.target == ScriptTarget::Image && scripts.applies_to(s, &synthetic_img)
+                    })
+                    .map(|s| s.filename.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
         if self.is_ocr_pending() {
             self.applicability_cache = Some(ApplicabilityCache {
                 rev: self.buffer_rev,
                 builtins: Vec::new(),
-                script_filenames: Vec::new(),
+                script_filenames: image_script_filenames,
             });
             return;
         }
@@ -616,7 +644,7 @@ impl WorkbenchState {
             .collect();
 
         let allow_script_probe = !self.is_secret || self.reveal_secret;
-        let script_filenames: Vec<String> = if allow_script_probe {
+        let mut script_filenames: Vec<String> = if allow_script_probe {
             scripts
                 .scripts()
                 .iter()
@@ -626,6 +654,7 @@ impl WorkbenchState {
         } else {
             Vec::new()
         };
+        script_filenames.extend(image_script_filenames);
 
         synthetic.content.zeroize();
         self.applicability_cache = Some(ApplicabilityCache {

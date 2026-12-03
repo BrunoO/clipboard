@@ -333,6 +333,7 @@ impl ClipboardApp {
             let show_all = self.workbench.show_all_transforms;
             let mut clicked_builtin: Option<TextTransform> = None;
             let mut clicked_script_idx: Option<usize> = None;
+            let mut clicked_image_script_filename: Option<(i64, String)> = None;
 
             let scroll_max_h = ui.available_height().max(120.0);
             egui::ScrollArea::vertical()
@@ -340,6 +341,13 @@ impl ClipboardApp {
                 .max_height(scroll_max_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let shown_image_scripts = self.render_catalog_image_scripts(
+                        ui,
+                        is_dark,
+                        &query,
+                        show_all,
+                        &mut clicked_image_script_filename,
+                    );
                     let shown_builtins = self.render_catalog_builtins(
                         ui,
                         is_dark,
@@ -355,7 +363,7 @@ impl ClipboardApp {
                         &mut clicked_script_idx,
                     );
 
-                    if !shown_builtins && !shown_scripts {
+                    if !shown_image_scripts && !shown_builtins && !shown_scripts {
                         ui.label(
                             egui::RichText::new(
                                 "No matching transforms. Enable \"Show all transforms\" to show and try all actions.",
@@ -366,7 +374,10 @@ impl ClipboardApp {
                     }
                 });
 
-            if let Some(transform) = clicked_builtin {
+            if let Some((image_id, filename)) = clicked_image_script_filename {
+                let ctx = ui.ctx().clone();
+                self.run_image_script(image_id, &filename, &ctx);
+            } else if let Some(transform) = clicked_builtin {
                 let _ = self.workbench.apply_builtin(transform);
             } else if let Some(idx) = clicked_script_idx {
                 if let Some(script) = self.script_registry.scripts().get(idx) {
@@ -385,6 +396,81 @@ impl ClipboardApp {
         } else {
             format!("{tooltip}\n{NOTE}")
         }
+    }
+
+    fn render_catalog_image_scripts(
+        &self,
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        query: &str,
+        show_all: bool,
+        clicked_image_script: &mut Option<(i64, String)>,
+    ) -> bool {
+        let WorkbenchSource::ImageOcr { id: image_id, .. } = self.workbench.source else {
+            return false;
+        };
+
+        let matching_scripts: Vec<(String, String, String, bool)> = self
+            .script_registry
+            .scripts()
+            .iter()
+            .filter(|s| s.target == ScriptTarget::Image)
+            .filter_map(|s| {
+                let applies = self.workbench.is_script_applicable(&s.filename);
+                if !show_all && !applies {
+                    return None;
+                }
+                if !query.is_empty()
+                    && !s.name.to_lowercase().contains(query)
+                    && !"image scripts rhai".contains(query)
+                {
+                    return None;
+                }
+                Some((
+                    s.filename.clone(),
+                    s.name.clone(),
+                    s.tooltip.clone(),
+                    applies,
+                ))
+            })
+            .collect();
+
+        if matching_scripts.is_empty() {
+            return false;
+        }
+
+        ui.label(
+            egui::RichText::new("Image Scripts (Rhai)")
+                .strong()
+                .size(11.0)
+                .color(crate::theme::text_secondary(is_dark)),
+        );
+        for (filename, name, tooltip, applies) in matching_scripts {
+            let mut label = egui::RichText::new(format!("{} {name}", icons::IMAGE)).size(11.5);
+            if !applies {
+                label = label.color(crate::theme::text_secondary(is_dark));
+            }
+            let hover_tooltip = if applies {
+                if tooltip.is_empty() {
+                    "Runs image script and copies the transformed image to the clipboard."
+                        .to_string()
+                } else {
+                    format!("{tooltip}\nCopies the transformed image to the clipboard.")
+                }
+            } else if tooltip.is_empty() {
+                "Not auto-detected for this image — click to try anyway.".to_string()
+            } else {
+                format!("{tooltip}\nNot auto-detected for this image — click to try anyway.")
+            };
+            let resp = ui
+                .add_sized([ui.available_width(), 22.0], egui::Button::new(label))
+                .on_hover_text(hover_tooltip);
+            if resp.clicked() {
+                *clicked_image_script = Some((image_id, filename));
+            }
+        }
+        ui.add_space(4.0);
+        true
     }
 
     fn render_catalog_builtins(
@@ -637,7 +723,7 @@ impl ClipboardApp {
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new(
-                            "Extract text with on-device OCR to start a text transformation chain.",
+                            "Run an Image Script from the catalog on the left, or extract text with on-device OCR to start a text transformation chain.",
                         )
                         .size(11.0)
                         .color(crate::theme::text_secondary(is_dark)),

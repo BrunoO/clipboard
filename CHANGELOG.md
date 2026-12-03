@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UI & search performance:** Eliminated a per-frame full-history SQLCipher scan in the History view, moved search filtering to zero-DB in-memory matching (preserving Secret/Files privacy rules), added O(1) incremental DB refreshes on new copies, added a zero-allocation byte fast-path for embedded color extraction, lowered the initial visible card batch from 150 to 50, switched static toast and copy-pulse repaints to timed `request_repaint_after`, cached per-card code language/line counts, bounded masked secret scans, and removed per-frame buffer cloning and line/character rescans in the Transform Workbench.
 
 ### Fixed
+- **Transform Workbench image scripts:** Loaded image entries now list and run applicable `Image Scripts (Rhai)` (such as the bundled *Black & White* demo) directly from the Transform Workbench catalog.
 - **Windows Remote Desktop (RDP) bidirectional copy/paste:**
   - Native Win32 text, image, file (`CF_HDROP`), clear, and concealed-marker clipboard operations now bind the application's real main window `HWND` so RDP delayed-rendering (`WM_RENDERFORMAT`) and clipboard redirection work reliably in both directions.
   - Added bounded retry loops for delayed-rendered remote clipboard transfers and brief clipboard lock contention, plus a Windows-scoped self-write settle window.
