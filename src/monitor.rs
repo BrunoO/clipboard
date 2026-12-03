@@ -60,7 +60,13 @@ pub(crate) fn start_clipboard_monitor(
 
                 // Skip processing if marked as concealed/transient by password managers
                 if db.ignore_concealed() && crate::platform::is_clipboard_concealed() {
-                    state.change_token = change_token;
+                    crate::logging::log_message(
+                        "INFO",
+                        &format!(
+                            "Monitor skipped clipboard seq={change_token:?}: concealed marker active"
+                        ),
+                    );
+                    state.latch_token(change_token);
                     continue;
                 }
 
@@ -70,7 +76,7 @@ pub(crate) fn start_clipboard_monitor(
                         continue;
                     }
                     PollOutcome::Occupied => {
-                        state.record_occupied(change_token);
+                        state.record_occupied(change_token, "files");
                         continue;
                     }
                     PollOutcome::NotAvailable => {}
@@ -82,18 +88,22 @@ pub(crate) fn start_clipboard_monitor(
                         continue;
                     }
                     PollOutcome::Occupied => {
-                        state.record_occupied(change_token);
+                        state.record_occupied(change_token, "text");
                         continue;
                     }
                     PollOutcome::NotAvailable => {}
                 }
 
                 match poll_clipboard_image(&mut clipboard, &db, &notify_tx, &ctx, &mut state) {
-                    PollOutcome::Handled | PollOutcome::NotAvailable => {
+                    PollOutcome::Handled => {
+                        state.latch_token(change_token);
+                    }
+                    PollOutcome::NotAvailable => {
+                        crate::platform::log_clipboard_unhandled_diagnostics(change_token);
                         state.latch_token(change_token);
                     }
                     PollOutcome::Occupied => {
-                        state.record_occupied(change_token);
+                        state.record_occupied(change_token, "image");
                     }
                 }
             }
@@ -124,7 +134,7 @@ impl MonitorState {
         self.occupied_retries = 0;
     }
 
-    fn record_occupied(&mut self, token: Option<u64>) {
+    fn record_occupied(&mut self, token: Option<u64>, kind: &str) {
         let Some(tok) = token else {
             return;
         };
@@ -134,11 +144,22 @@ impl MonitorState {
             self.occupied_token = Some(tok);
             self.occupied_retries = 1;
         }
+        if self.occupied_retries == 1 {
+            crate::logging::log_message(
+                "INFO",
+                &format!(
+                    "Monitor deferring clipboard seq={tok} ({kind} occupied/delayed); will retry"
+                ),
+            );
+        }
         if self.occupied_retries >= MAX_OCCUPIED_RETRIES {
             crate::logging::log_message(
                 "WARN",
-                "Clipboard remained busy/unreadable across retries; skipping this update",
+                &format!(
+                    "Clipboard seq={tok} ({kind}) remained busy/unreadable after {MAX_OCCUPIED_RETRIES} retries; skipping"
+                ),
             );
+            crate::platform::log_clipboard_unhandled_diagnostics(Some(tok));
             self.latch_token(Some(tok));
         }
     }
@@ -242,9 +263,26 @@ fn poll_clipboard_text(
         crate::platform::ClipboardTextRead::NotAvailable => return PollOutcome::NotAvailable,
     };
     if text.trim().is_empty() {
+        crate::logging::log_message(
+            "INFO",
+            &format!(
+                "Monitor ignored whitespace-only clipboard text (bytes={})",
+                text.len()
+            ),
+        );
         return PollOutcome::NotAvailable;
     }
-    if text.len() > MAX_TEXT_LENGTH || state.last_copied_text.as_deref() == Some(text.as_str()) {
+    if text.len() > MAX_TEXT_LENGTH {
+        crate::logging::log_message(
+            "INFO",
+            &format!(
+                "Monitor skipped oversized clipboard text (bytes={}, max={MAX_TEXT_LENGTH})",
+                text.len()
+            ),
+        );
+        return PollOutcome::Handled;
+    }
+    if state.last_copied_text.as_deref() == Some(text.as_str()) {
         return PollOutcome::Handled;
     }
 
@@ -266,7 +304,10 @@ fn poll_clipboard_text(
         }
         Ok(None) => {}
         Err(e) => {
-            eprintln!("⚠️ Failed to save clipboard item to database: {e}");
+            crate::logging::log_message(
+                "WARN",
+                &format!("Failed to save clipboard text to database: {e}"),
+            );
         }
     }
     PollOutcome::Handled

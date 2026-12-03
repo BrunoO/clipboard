@@ -5,14 +5,18 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardData, GetClipboardOwner,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
+const CF_TEXT: u32 = 1;
+const CF_DIB: u32 = 8;
 const CF_DIBV5: u32 = 17;
 const CF_UNICODETEXT: u32 = 13;
 const OPEN_CLIPBOARD_RETRIES: usize = 15;
@@ -117,6 +121,14 @@ pub(in crate::platform) fn read_clipboard_text() -> crate::platform::ClipboardTe
     // reading; `GlobalUnlock` and `CloseClipboard` always run.
     unsafe {
         if OpenClipboard(owner) == 0 {
+            let code = GetLastError();
+            crate::logging::log_message(
+                "INFO",
+                &format!(
+                    "OpenClipboard failed during read_clipboard_text (owner_null={}, Win32 error {code}); retrying",
+                    owner.is_null()
+                ),
+            );
             return crate::platform::ClipboardTextRead::Occupied;
         }
         let result = read_cf_unicodetext_while_open();
@@ -142,17 +154,30 @@ unsafe fn read_cf_unicodetext_while_open() -> crate::platform::ClipboardTextRead
 
     let byte_len = GlobalSize(hmem);
     if byte_len < std::mem::size_of::<u16>() {
+        crate::logging::log_message(
+            "INFO",
+            &format!("CF_UNICODETEXT GlobalSize too small ({byte_len} bytes)"),
+        );
         return crate::platform::ClipboardTextRead::NotAvailable;
     }
     let max_bytes = crate::monitor::MAX_TEXT_LENGTH
         .saturating_mul(std::mem::size_of::<u16>())
         .saturating_add(std::mem::size_of::<u16>());
     if byte_len > max_bytes {
+        crate::logging::log_message(
+            "INFO",
+            &format!("CF_UNICODETEXT GlobalSize exceeded cap ({byte_len} > {max_bytes} bytes)"),
+        );
         return crate::platform::ClipboardTextRead::NotAvailable;
     }
 
     let ptr = GlobalLock(hmem).cast::<u8>();
     if ptr.is_null() {
+        let code = GetLastError();
+        crate::logging::log_message(
+            "WARN",
+            &format!("GlobalLock(CF_UNICODETEXT) failed (Win32 error {code}); retrying"),
+        );
         return crate::platform::ClipboardTextRead::Occupied;
     }
 
@@ -169,6 +194,51 @@ unsafe fn read_cf_unicodetext_while_open() -> crate::platform::ClipboardTextRead
     let _ = GlobalUnlock(hmem);
 
     crate::platform::ClipboardTextRead::Text(String::from_utf16_lossy(&utf16))
+}
+
+/// Logs a single metadata-only snapshot (owner PID, total format count, and standard format
+/// availability flags — never clipboard contents) when a clipboard update yields no captured item.
+pub(in crate::platform) fn log_clipboard_unhandled_diagnostics(change_token: Option<u64>) {
+    static PNG_FMT: AtomicU32 = AtomicU32::new(0);
+    let png_id = cached_clipboard_format(&PNG_FMT, "PNG");
+
+    // SAFETY: Only read-only Win32 clipboard metadata queries are called without opening the clipboard.
+    let (
+        fmt_count,
+        owner_present,
+        owner_pid,
+        has_utext,
+        has_ansi,
+        has_dib,
+        has_dibv5,
+        has_hdrop,
+        has_png,
+    ) = unsafe {
+        let count = CountClipboardFormats();
+        let owner = GetClipboardOwner();
+        let mut pid = 0u32;
+        if !owner.is_null() {
+            let _ = GetWindowThreadProcessId(owner, &raw mut pid);
+        }
+        (
+            count,
+            !owner.is_null(),
+            pid,
+            IsClipboardFormatAvailable(CF_UNICODETEXT) != 0,
+            IsClipboardFormatAvailable(CF_TEXT) != 0,
+            IsClipboardFormatAvailable(CF_DIB) != 0,
+            IsClipboardFormatAvailable(CF_DIBV5) != 0,
+            IsClipboardFormatAvailable(CF_HDROP) != 0,
+            png_id != 0 && IsClipboardFormatAvailable(png_id) != 0,
+        )
+    };
+
+    crate::logging::log_message(
+        "INFO",
+        &format!(
+            "Clipboard unhandled seq={change_token:?} formats={fmt_count} owner={owner_present} owner_pid={owner_pid} utext={has_utext} ansi={has_ansi} dib={has_dib} dibv5={has_dibv5} png={has_png} hdrop={has_hdrop}"
+        ),
+    );
 }
 
 /// Writes Unicode text using the app's real window as clipboard owner.

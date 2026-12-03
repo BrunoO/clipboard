@@ -880,6 +880,15 @@ pub(crate) fn read_clipboard_text(clipboard: &mut arboard::Clipboard) -> Clipboa
     }
 }
 
+/// Logs metadata-only diagnostics (format flags, format count, owner PID — never clipboard
+/// contents) when a clipboard change event yields no captured payload.
+pub(crate) fn log_clipboard_unhandled_diagnostics(change_token: Option<u64>) {
+    #[cfg(target_os = "windows")]
+    backend::log_clipboard_unhandled_diagnostics(change_token);
+    #[cfg(not(target_os = "windows"))]
+    let _ = change_token;
+}
+
 /// Writes text using the platform's clipboard backend.
 ///
 /// Windows uses the application's owning HWND so clipboard redirection
