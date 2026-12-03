@@ -1,0 +1,470 @@
+//! General text, line, case, JSON, Base64, URL, and shell-path transformations.
+
+use super::ai::format_count;
+use super::{TransformError, TransformOutput};
+
+/// Joins single newlines within paragraphs while preserving paragraph breaks (`\n\n`).
+pub(crate) fn unwrap_lines(input: &str) -> String {
+    let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
+    let paragraphs = normalized.split("\n\n");
+    let mut out_paragraphs = Vec::new();
+
+    for p in paragraphs {
+        let lines: Vec<&str> = p.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let mut joined = String::new();
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                if joined.ends_with('-') && !joined.ends_with(" -") {
+                    joined.pop(); // Remove hyphen from split word
+                } else {
+                    joined.push(' ');
+                }
+            }
+            joined.push_str(line);
+        }
+        out_paragraphs.push(joined);
+    }
+
+    out_paragraphs.join("\n\n")
+}
+
+/// Collapses runs of whitespace and newlines into a single line.
+pub(crate) fn collapse_whitespace(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Sorts lines alphabetically case-insensitively.
+pub(super) fn sort_lines_asc(input: &str) -> String {
+    let mut lines: Vec<&str> = input.lines().collect();
+    lines.sort_by_key(|a| a.to_lowercase());
+    lines.join("\n")
+}
+
+/// Deduplicates lines preserving their first occurrence.
+pub(super) fn deduplicate_lines(input: &str) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for line in input.lines() {
+        if seen.insert(line) {
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
+/// Removes blank or whitespace-only lines.
+pub(super) fn remove_empty_lines(input: &str) -> String {
+    input
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Joins non-empty trimmed lines with the given separator.
+fn join_non_empty_lines(input: &str, separator: &str) -> String {
+    input
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
+/// Joins non-empty lines with a comma delimiter.
+pub(super) fn join_with_comma(input: &str) -> String {
+    join_non_empty_lines(input, ", ")
+}
+
+/// Joins non-empty lines with a semicolon delimiter.
+pub(super) fn join_with_semicolon(input: &str) -> String {
+    join_non_empty_lines(input, "; ")
+}
+
+/// Minifies JSON payload into a single line.
+pub(super) fn json_minify(input: &str) -> Result<String, TransformError> {
+    let val: serde_json::Value =
+        serde_json::from_str(input).map_err(|_| TransformError::InvalidJson)?;
+    serde_json::to_string(&val).map_err(|e| TransformError::ExecutionFailed(e.to_string()))
+}
+
+/// Strips query parameters associated with web tracking.
+pub(super) fn strip_url_tracking_params(input: &str) -> Result<String, TransformError> {
+    let trimmed = input.trim();
+    let mut url = url::Url::parse(trimmed).map_err(|_| TransformError::InvalidUrl)?;
+    if !url.has_host() {
+        return Err(TransformError::InvalidUrl);
+    }
+
+    let tracking_keys: [&str; 12] = [
+        "fbclid", "gclid", "mc_eid", "igshid", "ref", "msclkid", "twclid", "_ga", "_gl", "dclid",
+        "s_kwcid", "yclid",
+    ];
+
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| {
+            let key = k.to_ascii_lowercase();
+            !key.starts_with("utm_") && !tracking_keys.contains(&key.as_str())
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+
+    if pairs.is_empty() {
+        url.set_query(None);
+    } else {
+        url.query_pairs_mut().clear().extend_pairs(pairs).finish();
+    }
+
+    Ok(url.to_string())
+}
+
+const BASE64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Encodes binary bytes as standard Base64 with padding.
+pub(super) fn base64_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let (chunks, remainder) = input.as_chunks::<3>();
+    for chunk in chunks {
+        let n = ((u32::from(chunk[0])) << 16) | ((u32::from(chunk[1])) << 8) | u32::from(chunk[2]);
+        out.push(BASE64_CHARS[((n >> 18) & 63) as usize] as char);
+        out.push(BASE64_CHARS[((n >> 12) & 63) as usize] as char);
+        out.push(BASE64_CHARS[((n >> 6) & 63) as usize] as char);
+        out.push(BASE64_CHARS[(n & 63) as usize] as char);
+    }
+    if remainder.len() == 1 {
+        let n = (u32::from(remainder[0])) << 16;
+        out.push(BASE64_CHARS[((n >> 18) & 63) as usize] as char);
+        out.push(BASE64_CHARS[((n >> 12) & 63) as usize] as char);
+        out.push('=');
+        out.push('=');
+    } else if remainder.len() == 2 {
+        let n = ((u32::from(remainder[0])) << 16) | ((u32::from(remainder[1])) << 8);
+        out.push(BASE64_CHARS[((n >> 18) & 63) as usize] as char);
+        out.push(BASE64_CHARS[((n >> 12) & 63) as usize] as char);
+        out.push(BASE64_CHARS[((n >> 6) & 63) as usize] as char);
+        out.push('=');
+    }
+    out
+}
+
+fn decode_base64_char(c: u8) -> Result<u32, TransformError> {
+    match c {
+        b'A'..=b'Z' => Ok(u32::from(c - b'A')),
+        b'a'..=b'z' => Ok(u32::from(c - b'a' + 26)),
+        b'0'..=b'9' => Ok(u32::from(c - b'0' + 52)),
+        b'+' => Ok(62),
+        b'/' => Ok(63),
+        _ => Err(TransformError::InvalidBase64),
+    }
+}
+
+/// Decodes standard Base64 string into bytes.
+pub(super) fn base64_decode(input: &str) -> Result<Vec<u8>, TransformError> {
+    let clean: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    if !clean.len().is_multiple_of(4) || clean.is_empty() {
+        return Err(TransformError::InvalidBase64);
+    }
+
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    let bytes = clean.as_bytes();
+    let (chunks, _) = bytes.as_chunks::<4>();
+
+    for chunk in chunks {
+        let c0 = decode_base64_char(chunk[0])?;
+        let c1 = decode_base64_char(chunk[1])?;
+
+        if chunk[2] == b'=' {
+            if chunk[3] != b'=' {
+                return Err(TransformError::InvalidBase64);
+            }
+            let n = (c0 << 18) | (c1 << 12);
+            out.push(((n >> 16) & 0xFF) as u8);
+        } else if chunk[3] == b'=' {
+            let c2 = decode_base64_char(chunk[2])?;
+            let n = (c0 << 18) | (c1 << 12) | (c2 << 6);
+            out.push(((n >> 16) & 0xFF) as u8);
+            out.push(((n >> 8) & 0xFF) as u8);
+        } else {
+            let c2 = decode_base64_char(chunk[2])?;
+            let c3 = decode_base64_char(chunk[3])?;
+            let n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+            out.push(((n >> 16) & 0xFF) as u8);
+            out.push(((n >> 8) & 0xFF) as u8);
+            out.push((n & 0xFF) as u8);
+        }
+    }
+
+    Ok(out)
+}
+
+/// Splits text into word tokens across `camelCase`, `snake_case`, `kebab-case`, or whitespace boundaries.
+fn split_words(input: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = input.chars().collect();
+    let len = chars.len();
+
+    for i in 0..len {
+        let ch = chars[i];
+        if ch.is_alphanumeric() {
+            if !current.is_empty() {
+                let prev = chars[i - 1];
+                let camel_transition =
+                    (prev.is_lowercase() || prev.is_ascii_digit()) && ch.is_uppercase();
+                let acronym_transition = prev.is_uppercase()
+                    && ch.is_uppercase()
+                    && i + 1 < len
+                    && chars[i + 1].is_lowercase();
+
+                if camel_transition || acronym_transition {
+                    words.push(current);
+                    current = String::new();
+                }
+            }
+            current.push(ch);
+        } else if !current.is_empty() {
+            words.push(current);
+            current = String::new();
+        }
+    }
+
+    if !current.is_empty() {
+        words.push(current);
+    }
+
+    words
+}
+
+pub(super) fn to_snake_case(input: &str) -> String {
+    let words = split_words(input);
+    words
+        .into_iter()
+        .map(|w| w.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+pub(super) fn to_kebab_case(input: &str) -> String {
+    let words = split_words(input);
+    words
+        .into_iter()
+        .map(|w| w.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+pub(super) fn to_camel_case(input: &str) -> String {
+    let words = split_words(input);
+    let mut s = String::new();
+    for (idx, w) in words.into_iter().enumerate() {
+        if idx == 0 {
+            s.push_str(&w.to_lowercase());
+        } else {
+            let mut chars = w.chars();
+            if let Some(first) = chars.next() {
+                s.extend(first.to_uppercase());
+                s.extend(chars.map(|c| c.to_ascii_lowercase()));
+            }
+        }
+    }
+    s
+}
+
+pub(super) fn to_title_case(input: &str) -> String {
+    let words = split_words(input);
+    let mut s = Vec::new();
+    for w in words {
+        let mut chars = w.chars();
+        if let Some(first) = chars.next() {
+            let mut capitalized = String::new();
+            capitalized.extend(first.to_uppercase());
+            capitalized.extend(chars.map(|c| c.to_ascii_lowercase()));
+            s.push(capitalized);
+        }
+    }
+    s.join(" ")
+}
+
+pub(super) fn is_json_heuristic(text: &str) -> bool {
+    let trimmed = text.trim();
+    ((trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']')))
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
+}
+
+pub(super) fn is_likely_base64_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.len() < 4 || !trimmed.len().is_multiple_of(4) {
+        return false;
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+    {
+        return false;
+    }
+    base64_decode(trimmed).is_ok_and(|bytes| String::from_utf8(bytes).is_ok())
+}
+
+pub(super) fn has_tracking_params(text: &str) -> bool {
+    let trimmed = text.trim();
+    if let Ok(u) = url::Url::parse(trimmed) {
+        if u.has_host() && u.query().is_some() {
+            return u.query_pairs().any(|(k, _)| {
+                let key = k.to_ascii_lowercase();
+                key.starts_with("utm_")
+                    || matches!(
+                        key.as_str(),
+                        "fbclid"
+                            | "gclid"
+                            | "mc_eid"
+                            | "igshid"
+                            | "ref"
+                            | "msclkid"
+                            | "twclid"
+                            | "_ga"
+                            | "_gl"
+                            | "dclid"
+                            | "s_kwcid"
+                            | "yclid"
+                    )
+            });
+        }
+    }
+    false
+}
+
+// ============================================================================
+// Shell Path Quoting
+// ============================================================================
+
+/// Returns true if every non-empty line in `text` looks like a Unix or Windows file path.
+pub(super) fn is_likely_file_path_list(text: &str) -> bool {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() || lines.len() > 200 {
+        return false;
+    }
+    lines.iter().all(|line| is_likely_single_file_path(line))
+}
+
+fn is_likely_single_file_path(raw: &str) -> bool {
+    let unquoted = strip_outer_shell_quotes(raw);
+    let path = unquoted.as_str();
+    if path.len() < 2 || path.contains("://") || path.chars().any(char::is_control) {
+        return false;
+    }
+
+    // Unix absolute: /foo/bar (exclude //comment or / followed by whitespace)
+    if let Some(rest) = path.strip_prefix('/') {
+        return rest
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && c != '/');
+    }
+
+    // Unix home or relative: ~/..., ./..., ../...
+    if let Some(rest) = path
+        .strip_prefix("~/")
+        .or_else(|| path.strip_prefix("./"))
+        .or_else(|| path.strip_prefix("../"))
+    {
+        return rest.chars().next().is_some_and(|c| !c.is_whitespace());
+    }
+
+    // Windows drive path: C:\... or C:/...
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        return true;
+    }
+
+    // Windows UNC path: \\server\share
+    if let Some(rest) = path.strip_prefix("\\\\") {
+        if let Some((host, share)) = rest.split_once('\\') {
+            return !host.is_empty() && !share.is_empty() && !host.chars().any(char::is_whitespace);
+        }
+    }
+
+    false
+}
+
+/// Strips one layer of matching outer quotes (`"..."`, `'...'`, or POSIX `~/'...'`) so quoting is idempotent.
+fn strip_outer_shell_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(inner) = rest.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            return format!("~/{}", inner.replace("'\\''", "'"));
+        }
+    }
+    if trimmed.len() >= 2 {
+        if let Some(inner) = trimmed
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+        {
+            return inner.replace("'\\''", "'");
+        }
+        if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            return inner.replace("\"\"", "\"");
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Quotes one or more newline-separated file paths for the given shell style.
+/// Multiple paths are joined with spaces so pasting into a terminal never executes intermediate lines.
+pub(super) fn quote_paths_for_shell_detailed(
+    input: &str,
+    style: crate::platform::ShellPathStyle,
+) -> TransformOutput {
+    let quoted: Vec<String> = input
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|line| {
+            let clean = strip_outer_shell_quotes(line);
+            quote_single_path(&clean, style)
+        })
+        .collect();
+
+    let style_label = match style {
+        crate::platform::ShellPathStyle::Posix => "POSIX",
+        crate::platform::ShellPathStyle::Windows => "Windows",
+    };
+
+    let summary = if quoted.len() > 1 {
+        Some(format!(
+            "{style_label} · {}",
+            format_count(quoted.len(), "path", "paths")
+        ))
+    } else {
+        Some(style_label.to_string())
+    };
+
+    TransformOutput {
+        text: quoted.join(" "),
+        summary,
+    }
+}
+
+fn quote_single_path(path: &str, style: crate::platform::ShellPathStyle) -> String {
+    match style {
+        crate::platform::ShellPathStyle::Posix => path.strip_prefix("~/").map_or_else(
+            || format!("'{}'", path.replace('\'', "'\\''")),
+            |rest| format!("~/'{}'", rest.replace('\'', "'\\''")),
+        ),
+        crate::platform::ShellPathStyle::Windows => {
+            format!("\"{}\"", path.replace('"', "\"\""))
+        }
+    }
+}
