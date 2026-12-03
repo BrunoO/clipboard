@@ -44,6 +44,12 @@ pub(crate) fn start_clipboard_monitor(
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 }
 
+                // Yield briefly after our own clipboard writes so OS/RDP clipboard
+                // redirectors can read the new payload without lock contention.
+                if crate::platform::in_self_clipboard_write_settle_window() {
+                    continue;
+                }
+
                 // Fast path: when the OS exposes a monotonic clipboard change counter
                 // (macOS NSPasteboard.changeCount, Windows GetClipboardSequenceNumber),
                 // skip all clipboard reads/allocations/hashing when nothing has changed.

@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicU32, Ordering};
-use windows_sys::Win32::Foundation::GlobalFree;
+use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -14,6 +14,8 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
 const CF_UNICODETEXT: u32 = 13;
+const OPEN_CLIPBOARD_RETRIES: usize = 15;
+const OPEN_CLIPBOARD_RETRY_DELAY_MS: u64 = 15;
 
 fn cached_clipboard_format(cache: &AtomicU32, name: &str) -> u32 {
     let id = cache.load(Ordering::Relaxed);
@@ -61,15 +63,48 @@ pub(in crate::platform) fn clipboard_change_token() -> Option<u64> {
     (seq != 0).then(|| u64::from(seq))
 }
 
+fn resolve_clipboard_owner_hwnd() -> Result<HWND, String> {
+    if let Some(hwnd) = super::cached_main_window().or_else(super::find_main_window) {
+        return Ok(hwnd);
+    }
+    crate::logging::log_message(
+        "WARN",
+        "Windows clipboard write skipped: main window HWND is unavailable",
+    );
+    Err("The application window is unavailable for clipboard writing.".to_string())
+}
+
+/// Opens the Win32 clipboard associated with our registered main window, retrying
+/// across brief RDP / clipboard-listener contention (~225ms total).
+///
+/// # Safety
+/// On `Ok(())`, the caller owns the Win32 clipboard lock and must call `CloseClipboard()`.
+unsafe fn open_clipboard_with_owner(op: &str) -> Result<(), String> {
+    let hwnd = resolve_clipboard_owner_hwnd()?;
+    for _ in 0..OPEN_CLIPBOARD_RETRIES {
+        if OpenClipboard(hwnd) != 0 {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            OPEN_CLIPBOARD_RETRY_DELAY_MS,
+        ));
+    }
+    let err = GetLastError();
+    crate::logging::log_message(
+        "WARN",
+        &format!(
+            "OpenClipboard failed during {op} after {OPEN_CLIPBOARD_RETRIES} retries (Win32 error {err})"
+        ),
+    );
+    Err("System clipboard is currently busy.".to_string())
+}
+
 /// Writes Unicode text using the app's real window as clipboard owner.
 ///
 /// `arboard`'s Windows backend opens the clipboard without an owner HWND. RDP
 /// clipboard redirection can miss those updates, so this path associates the
 /// clipboard with our registered main window instead.
 pub(in crate::platform) fn write_clipboard_text(text: &str) -> Result<(), String> {
-    let hwnd = super::cached_main_window().ok_or_else(|| {
-        "The application window is unavailable for clipboard writing.".to_string()
-    })?;
     let payload = zeroize::Zeroizing::new(
         text.encode_utf16()
             .chain(std::iter::once(0))
@@ -99,26 +134,28 @@ pub(in crate::platform) fn write_clipboard_text(text: &str) -> Result<(), String
         hmem
     };
 
-    // SAFETY: `hwnd` is a validated, live HWND owned by this app; retries are
-    // bounded; the clipboard is always closed after a successful open; and the
-    // global-memory handle is freed on every failure before ownership transfer.
+    // SAFETY: `open_clipboard_with_owner` binds a validated live HWND owned by this app;
+    // the clipboard is always closed after a successful open; and `hmem` is freed on
+    // every failure before ownership transfers to the OS.
     unsafe {
-        let mut opened = false;
-        for _ in 0..5 {
-            if OpenClipboard(hwnd) != 0 {
-                opened = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        if !opened {
+        if let Err(err) = open_clipboard_with_owner("write_clipboard_text") {
             let _ = GlobalFree(hmem);
-            return Err("System clipboard is currently busy.".to_string());
+            return Err(err);
         }
 
         let write_result = if EmptyClipboard() == 0 {
+            let code = GetLastError();
+            crate::logging::log_message(
+                "WARN",
+                &format!("EmptyClipboard failed during text write (Win32 error {code})"),
+            );
             Err("Failed to clear Windows clipboard.".to_string())
         } else if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+            let code = GetLastError();
+            crate::logging::log_message(
+                "WARN",
+                &format!("SetClipboardData(CF_UNICODETEXT) failed (Win32 error {code})"),
+            );
             Err("Failed to write text to Windows clipboard.".to_string())
         } else {
             Ok(())
@@ -134,26 +171,17 @@ pub(in crate::platform) fn write_clipboard_text(text: &str) -> Result<(), String
 /// Clears the clipboard using the app's window as owner so redirection clients
 /// observe the empty clipboard state too.
 pub(in crate::platform) fn clear_clipboard() -> Result<(), String> {
-    let hwnd = super::cached_main_window().ok_or_else(|| {
-        "The application window is unavailable for clipboard writing.".to_string()
-    })?;
-
-    // SAFETY: `hwnd` is a validated, live HWND owned by this app; retries are
-    // bounded; and the clipboard is always closed after a successful open.
+    // SAFETY: `open_clipboard_with_owner` binds a validated live HWND owned by this app,
+    // and `CloseClipboard` always runs after a successful open.
     unsafe {
-        let mut opened = false;
-        for _ in 0..5 {
-            if OpenClipboard(hwnd) != 0 {
-                opened = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        if !opened {
-            return Err("System clipboard is currently busy.".to_string());
-        }
+        open_clipboard_with_owner("clear_clipboard")?;
 
         let clear_result = if EmptyClipboard() == 0 {
+            let code = GetLastError();
+            crate::logging::log_message(
+                "WARN",
+                &format!("EmptyClipboard failed during clear_clipboard (Win32 error {code})"),
+            );
             Err("Failed to clear Windows clipboard.".to_string())
         } else {
             Ok(())
@@ -239,20 +267,11 @@ pub(in crate::platform) fn write_clipboard_files(file_urls: &[String]) -> Result
     let payload = crate::files::build_windows_cf_hdrop_bytes(&paths)
         .map_err(|_| "Failed to encode Windows file list payload.".to_string())?;
 
-    // SAFETY: `OpenClipboard` is retried and checked; `GlobalAlloc`/`GlobalLock`/`GlobalUnlock`
-    // are checked; `hmem` is freed if `SetClipboardData` fails; `CloseClipboard` always runs.
+    // SAFETY: `open_clipboard_with_owner` binds a validated live HWND owned by this app;
+    // `GlobalAlloc`/`GlobalLock`/`GlobalUnlock` are checked; `hmem` is freed if `SetClipboardData`
+    // fails; `CloseClipboard` always runs.
     unsafe {
-        let mut opened = false;
-        for _ in 0..5 {
-            if OpenClipboard(std::ptr::null_mut()) != 0 {
-                opened = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        if !opened {
-            return Err("System clipboard is currently busy.".to_string());
-        }
+        open_clipboard_with_owner("write_clipboard_files")?;
 
         let write_result = write_cf_hdrop_while_open(&payload);
         let _ = CloseClipboard();
@@ -393,9 +412,10 @@ pub(in crate::platform) fn mark_clipboard_concealed() {
         }
     }
 
-    // SAFETY: `OpenClipboard` is checked, zero-DWORD helpers run only while the clipboard is open, and `CloseClipboard` always runs.
+    // SAFETY: `open_clipboard_with_owner` binds our main window HWND, zero-DWORD helpers run only
+    // while the clipboard is open, and `CloseClipboard` always runs.
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        if open_clipboard_with_owner("mark_clipboard_concealed").is_err() {
             return;
         }
         set_zero_dword_format(

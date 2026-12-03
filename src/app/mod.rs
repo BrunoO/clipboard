@@ -823,7 +823,7 @@ impl ClipboardApp {
             return false;
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, content) {
-            eprintln!("Failed to write text to clipboard: {e}");
+            crate::logging::log_message("WARN", &format!("Failed to write text to clipboard: {e}"));
             self.show_error_toast(&format!(
                 "{} Failed to copy text to clipboard",
                 icons::WARNING
@@ -843,7 +843,7 @@ impl ClipboardApp {
             return;
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, text) {
-            eprintln!("Failed to write text to clipboard: {e}");
+            crate::logging::log_message("WARN", &format!("Failed to write text to clipboard: {e}"));
             self.show_error_toast(&format!("{} Failed to copy to clipboard", icons::WARNING));
         } else {
             self.show_toast(toast);
@@ -881,7 +881,10 @@ impl ClipboardApp {
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, secret) {
             self.db.clear_skip_capture();
-            eprintln!("Failed to write secret to clipboard: {e}");
+            crate::logging::log_message(
+                "WARN",
+                &format!("Failed to write secret to clipboard: {e}"),
+            );
             self.show_error_toast(&format!(
                 "{} Failed to copy secret to clipboard",
                 icons::WARNING
@@ -926,7 +929,10 @@ impl ClipboardApp {
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, secret.as_str()) {
             self.db.clear_skip_capture();
-            eprintln!("Failed to write generated password to clipboard: {e}");
+            crate::logging::log_message(
+                "WARN",
+                &format!("Failed to write generated password to clipboard: {e}"),
+            );
             self.show_error_toast(&format!(
                 "{} Failed to copy password to clipboard",
                 icons::WARNING

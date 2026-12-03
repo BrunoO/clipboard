@@ -779,6 +779,40 @@ pub(crate) fn read_clipboard_files() -> ClipboardFilesRead {
     }
 }
 
+/// Brief settle window after our own clipboard writes so OS/RDP clipboard
+/// redirectors (`mstsc.exe` / `rdpclip.exe`) can read the clipboard without
+/// lock contention from our background monitor thread.
+const SELF_WRITE_MONITOR_SETTLE_MS: u64 = 350;
+
+static SELF_WRITE_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static LAST_SELF_WRITE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn monotonic_ms_since_epoch() -> u64 {
+    let epoch = SELF_WRITE_EPOCH.get_or_init(std::time::Instant::now);
+    u64::try_from(epoch.elapsed().as_millis())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1)
+}
+
+/// Records that `CipherClipboard` just wrote to the OS clipboard so the background
+/// monitor yields briefly instead of racing external listeners (such as RDP).
+pub(crate) fn record_self_clipboard_write() {
+    LAST_SELF_WRITE_MS.store(
+        monotonic_ms_since_epoch(),
+        std::sync::atomic::Ordering::Release,
+    );
+}
+
+/// Returns `true` while inside the short post-write settle window.
+#[must_use]
+pub(crate) fn in_self_clipboard_write_settle_window() -> bool {
+    let last = LAST_SELF_WRITE_MS.load(std::sync::atomic::Ordering::Acquire);
+    if last == 0 {
+        return false;
+    }
+    monotonic_ms_since_epoch().saturating_sub(last) < SELF_WRITE_MONITOR_SETTLE_MS
+}
+
 /// Writes canonical `file://` URLs back to the OS clipboard using the platform's native
 /// copied-files representation (always with copy semantics, never cut/move).
 ///
@@ -787,14 +821,16 @@ pub(crate) fn read_clipboard_files() -> ClipboardFilesRead {
 /// clipboard rejects the write. Never includes file paths in the error message.
 pub(crate) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    {
-        backend::write_clipboard_files(file_urls)
-    }
+    let res = backend::write_clipboard_files(file_urls);
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    {
+    let res = {
         let _ = file_urls;
         Err("File clipboard replay is not supported on this platform.".to_string())
+    };
+    if res.is_ok() {
+        record_self_clipboard_write();
     }
+    res
 }
 
 /// Writes text using the platform's clipboard backend.
@@ -807,29 +843,33 @@ pub(crate) fn write_clipboard_text(
     text: &str,
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    {
+    let res = {
         let _ = clipboard;
         backend::write_clipboard_text(text)
-    }
+    };
     #[cfg(not(target_os = "windows"))]
-    {
-        clipboard
-            .set_text(text.to_owned())
-            .map_err(|error| error.to_string())
+    let res = clipboard
+        .set_text(text.to_owned())
+        .map_err(|error| error.to_string());
+    if res.is_ok() {
+        record_self_clipboard_write();
     }
+    res
 }
 
 /// Clears the clipboard using the platform's native writer where needed.
 pub(crate) fn clear_clipboard(clipboard: &mut arboard::Clipboard) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    {
+    let res = {
         let _ = clipboard;
         backend::clear_clipboard()
-    }
+    };
     #[cfg(not(target_os = "windows"))]
-    {
-        clipboard.clear().map_err(|error| error.to_string())
+    let res = clipboard.clear().map_err(|error| error.to_string());
+    if res.is_ok() {
+        record_self_clipboard_write();
     }
+    res
 }
 
 /// Checks if the current clipboard content is marked as concealed or transient
@@ -949,6 +989,8 @@ pub(crate) fn mark_clipboard_concealed() {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let _ = concealed_marker_support();
+
+    record_self_clipboard_write();
 }
 
 /// Hides the entire application at the OS level (macOS `[NSApp hide:]`).
