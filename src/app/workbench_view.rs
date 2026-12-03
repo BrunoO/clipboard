@@ -358,7 +358,7 @@ impl ClipboardApp {
                     if !shown_builtins && !shown_scripts {
                         ui.label(
                             egui::RichText::new(
-                                "No matching transforms. Enable \"Show all transforms\" to force-apply any action.",
+                                "No matching transforms. Enable \"Show all transforms\" to show and try all actions.",
                             )
                             .size(11.0)
                             .color(crate::theme::text_secondary(is_dark)),
@@ -374,6 +374,17 @@ impl ClipboardApp {
                 }
             }
         });
+    }
+
+    fn workbench_transform_tooltip(tooltip: &str, applies: bool) -> String {
+        const NOTE: &str = "Not auto-detected for this text — click to try anyway.";
+        if applies {
+            tooltip.to_string()
+        } else if tooltip.is_empty() {
+            NOTE.to_string()
+        } else {
+            format!("{tooltip}\n{NOTE}")
+        }
     }
 
     fn render_catalog_builtins(
@@ -416,16 +427,14 @@ impl ClipboardApp {
                     .color(crate::theme::text_secondary(is_dark)),
             );
             for (transform, applies) in matching {
-                let suffix = if applies { "" } else { " (force)" };
+                let mut label = egui::RichText::new(transform.label()).size(11.5);
+                if !applies {
+                    label = label.color(crate::theme::text_secondary(is_dark));
+                }
+                let tooltip = Self::workbench_transform_tooltip(transform.tooltip(), applies);
                 let resp = ui
-                    .add_sized(
-                        [ui.available_width(), 22.0],
-                        egui::Button::new(
-                            egui::RichText::new(format!("{}{suffix}", transform.label()))
-                                .size(11.5),
-                        ),
-                    )
-                    .on_hover_text(transform.tooltip());
+                    .add_sized([ui.available_width(), 22.0], egui::Button::new(label))
+                    .on_hover_text(tooltip);
                 if resp.clicked() {
                     *clicked_builtin = Some(transform);
                 }
@@ -474,15 +483,14 @@ impl ClipboardApp {
                 .color(crate::theme::text_secondary(is_dark)),
         );
         for (idx, name, tooltip, applies) in matching_scripts {
-            let suffix = if applies { "" } else { " (force)" };
+            let mut label = egui::RichText::new(format!("{} {name}", icons::CODE)).size(11.5);
+            if !applies {
+                label = label.color(crate::theme::text_secondary(is_dark));
+            }
+            let hover_tooltip = Self::workbench_transform_tooltip(&tooltip, applies);
             let resp = ui
-                .add_sized(
-                    [ui.available_width(), 22.0],
-                    egui::Button::new(
-                        egui::RichText::new(format!("{} {name}{suffix}", icons::CODE)).size(11.5),
-                    ),
-                )
-                .on_hover_text(tooltip);
+                .add_sized([ui.available_width(), 22.0], egui::Button::new(label))
+                .on_hover_text(hover_tooltip);
             if resp.clicked() {
                 *clicked_script_idx = Some(idx);
             }

@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Windows Remote Desktop (RDP) clipboard capture exemption:** Added **"Allow Remote Desktop clipboard capture"** (enabled by default) under **Settings → Privacy & Secret Protection** on Windows so copies from Remote Desktop / VDI clients (`mstsc.exe`, `msrdc.exe`, `windowsapp.exe`, Citrix, VMware Horizon, Remote Desktop Manager, mRemoteNG, Royal TS, RustDesk, AnyDesk, TeamViewer, Parsec) are captured even when the client attaches Windows exclusion markers, while password managers remain ignored.
 - **Metadata-only clipboard diagnostics:** Added privacy-safe diagnostic entries to `cipherclipboard.log` (sequence numbers, owner executable basename, format availability flags, and Win32 error codes — never clipboard contents or secrets) to aid troubleshooting.
 
+### Changed
+- **Transform Workbench:** When **"Show all transforms"** is enabled, non-matching transforms now render with muted text and a second-line hover tooltip (*"Not auto-detected for this text — click to try anyway."*) instead of a `(force)` label suffix.
+
 ### Fixed
 - **Windows Remote Desktop (RDP) bidirectional copy/paste:**
   - Native Win32 text, image, file (`CF_HDROP`), clear, and concealed-marker clipboard operations now bind the application's real main window `HWND` so RDP delayed-rendering (`WM_RENDERFORMAT`) and clipboard redirection work reliably in both directions.
