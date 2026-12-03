@@ -26,9 +26,7 @@ short_description = "Developer-Centric Encrypted Clipboard & Snippet Vault"
 [package.metadata.bundle.macos]
 info-plist = { NSKeychainUsageDescription = "CipherClipboard stores your database encryption key securely in macOS Keychain so your clipboard history remains encrypted and accessible only to you." }
 
-[build-dependencies]
-# Build scripts are compiled for the host, so `winresource` must stay available even on
-# non-Windows hosts; build.rs gates resource emission on CARGO_CFG_TARGET_OS.
+[target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
