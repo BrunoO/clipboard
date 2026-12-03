@@ -1,5 +1,7 @@
 //! Windows Runtime (`Windows.Media.Ocr`) offline image text extraction.
 
+#![deny(unsafe_code)]
+
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
@@ -64,7 +66,3 @@ pub(in crate::platform) fn extract_text_from_png(png_bytes: &[u8]) -> Result<Str
 
     Ok(text.replace("\r\n", "\n"))
 }
-
-// ---------------------------------------------------------------------------
-// Outbound native drag-and-drop (OLE DoDragDrop + multi-format IDataObject)
-// ---------------------------------------------------------------------------

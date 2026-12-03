@@ -71,6 +71,35 @@ pub(crate) fn read_protected_key_file(
     }
 }
 
+/// Pre-creates an empty file with owner-only permissions (`0o600` on Unix) so sensitive
+/// files written by external libraries (such as `SQLCipher` backup destinations) never have
+/// a world-readable umask window on disk.
+///
+/// # Errors
+///
+/// Returns an [`std::io::Error`] if the file cannot be created.
+pub(crate) fn create_restricted_empty_file(path: &Path) -> Result<(), std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        Ok(())
+    }
+}
+
 /// Protects and writes the encryption key to a local fallback key file with hardened
 /// owner-only permissions. Returns `Ok(true)` if permission hardening was degraded.
 ///

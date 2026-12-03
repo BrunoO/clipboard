@@ -436,10 +436,6 @@ pub(super) fn setup_reopen_observer() {
         return;
     }
 
-    if let Ok(mut lock) = REOPEN_SHUTDOWN.lock() {
-        *lock = Some(shutdown_event as usize);
-    }
-
     let reopen_raw = reopen_event as usize;
     let shutdown_raw = shutdown_event as usize;
 
@@ -466,20 +462,27 @@ pub(super) fn setup_reopen_observer() {
         });
 
     if let Ok(handle) = handle {
-        if let Ok(mut lock) = REOPEN_THREAD.lock() {
-            *lock = Some(handle);
-        }
+        *REOPEN_SHUTDOWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(shutdown_raw);
+        *REOPEN_THREAD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
     } else {
-        // SAFETY: Both handles were checked non-null above.
+        // SAFETY: Both handles were checked non-null above and were never published to statics.
         unsafe {
             CloseHandle(reopen_event);
             CloseHandle(shutdown_event);
         }
+        log_message("WARN", "Failed to spawn Windows reopen observer thread");
     }
 }
 
 pub(super) fn teardown_reopen_observer() {
-    let shutdown_handle = REOPEN_SHUTDOWN.lock().ok().and_then(|mut lock| lock.take());
+    let shutdown_handle = REOPEN_SHUTDOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(raw) = shutdown_handle {
         let handle = raw as HANDLE;
         // SAFETY: handle is a live manual-reset event.
@@ -488,7 +491,10 @@ pub(super) fn teardown_reopen_observer() {
         }
     }
 
-    let thread = REOPEN_THREAD.lock().ok().and_then(|mut lock| lock.take());
+    let thread = REOPEN_THREAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(handle) = thread {
         let _ = handle.join();
     }

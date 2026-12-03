@@ -1040,13 +1040,13 @@ impl ClipboardApp {
             );
 
             if lang == crate::code::CodeLanguage::Json {
-                if let Some(pretty) = crate::code::format_json(&item.content) {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
-                            .on_hover_text("Copy formatted JSON with indentation")
-                            .clicked()
-                        {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
+                        .on_hover_text("Copy formatted JSON with indentation")
+                        .clicked()
+                    {
+                        if let Some(pretty) = crate::code::format_json(&item.content) {
                             action = ItemAction::CopyTransformed {
                                 content: pretty,
                                 toast: format!(
@@ -1056,8 +1056,8 @@ impl ClipboardApp {
                                 is_secret: item.kind == ItemKind::Secret,
                             };
                         }
-                    });
-                }
+                    }
+                });
             }
         });
         action
@@ -1107,13 +1107,10 @@ impl ClipboardApp {
                 ui.painter().rect_filled(sep_rect, 0, sep_color);
                 ui.add_space(4.0);
 
-                let preview: String = item
-                    .content
-                    .lines()
-                    .take(8)
-                    .collect::<Vec<&str>>()
-                    .join("\n");
-                let has_more = item.content.lines().count() > 8;
+                let mut lines = item.content.lines();
+                let preview_lines: Vec<&str> = lines.by_ref().take(8).collect();
+                let has_more = lines.next().is_some();
+                let preview = preview_lines.join("\n");
                 let display_text = if has_more {
                     format!("{preview}\n// ... (more lines)")
                 } else {

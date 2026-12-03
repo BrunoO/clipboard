@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -23,7 +23,6 @@ use objc2_foundation::{
     ns_string, NSArray, NSData, NSDictionary, NSError, NSNotification, NSNotificationCenter,
     NSNumber, NSOperationQueue, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSURL,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 static PREVIOUS_APP_PID: AtomicI32 = AtomicI32::new(0);
 static REPAINT_CTX: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
@@ -719,7 +718,6 @@ struct RetainedDragSession {
 }
 
 thread_local! {
-    static MAIN_NS_VIEW: Cell<*mut AnyObject> = const { Cell::new(std::ptr::null_mut()) };
     static ACTIVE_DRAG_SESSIONS: RefCell<Vec<RetainedDragSession>> = const {
         RefCell::new(Vec::new())
     };
@@ -741,18 +739,10 @@ fn prune_drag_sessions(remove_id: Option<u64>) {
     });
 }
 
-pub(super) fn register_main_window(cc: &eframe::CreationContext<'_>) {
-    if MainThreadMarker::new().is_none() {
-        return;
-    }
-    if let Ok(handle) = cc.window_handle() {
-        if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
-            MAIN_NS_VIEW.with(|cell| {
-                cell.set(appkit.ns_view.as_ptr().cast::<AnyObject>());
-            });
-        }
-    }
-}
+/// No-op on macOS: drag initiation resolves the live main window safely through
+/// `NSApplication::sharedApplication().windows()` filtered by `canBecomeMainWindow`,
+/// avoiding an unretained raw `NSView` pointer cache.
+pub(super) fn register_main_window(_cc: &eframe::CreationContext<'_>) {}
 
 pub(super) fn is_native_drag_active() -> bool {
     NATIVE_DRAG_ACTIVE.load(Ordering::Acquire)
@@ -984,22 +974,9 @@ impl CipherDragDelegate {
 }
 
 /// Resolves the main `NSView` and its owning `NSWindow` on the main thread.
-///
-/// # Safety
-/// Must be called on the main thread inside an active autorelease pool.
-unsafe fn resolve_main_view_and_window(
+fn resolve_main_view_and_window(
     mtm: MainThreadMarker,
 ) -> Option<(Retained<NSView>, Retained<NSWindow>)> {
-    let cached = MAIN_NS_VIEW.with(Cell::get);
-    if !cached.is_null() {
-        let view_ptr = cached.cast::<NSView>();
-        if let Some(view) = Retained::retain(view_ptr) {
-            if let Some(window) = view.window() {
-                return Some((view, window));
-            }
-        }
-    }
-
     let ns_app = NSApplication::sharedApplication(mtm);
     for window in ns_app.windows() {
         if window.canBecomeMainWindow() {
@@ -1116,8 +1093,13 @@ pub(super) fn start_native_drag(
             );
             let provider = CipherDragPromiseProvider::new(payload, &delegate);
 
-            let dragging_item: Retained<NSDraggingItem> =
+            let dragging_item: Option<Retained<NSDraggingItem>> =
                 msg_send![NSDraggingItem::alloc(), initWithPasteboardWriter: &*provider];
+            let Some(dragging_item) = dragging_item else {
+                return Err(super::DragError::Platform(
+                    "AppKit returned nil NSDraggingItem".to_string(),
+                ));
+            };
 
             let bounds = view.bounds();
             let view_x = f64::mul_add(preview_size.width, -0.5, f64::from(pointer_pos.x));

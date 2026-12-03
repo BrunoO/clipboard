@@ -1,6 +1,8 @@
 fn main() {
+    println!("cargo::rerun-if-changed=build.rs");
     #[cfg(target_os = "windows")]
     {
+        println!("cargo::rerun-if-changed=assets/icon.ico");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");
         res.set("ProductName", "CipherClipboard");

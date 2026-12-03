@@ -1484,6 +1484,8 @@ impl Database {
         let _ = std::fs::remove_file(&tmp_path);
 
         let result = (|| -> Result<(), String> {
+            crate::platform::fs_security::create_restricted_empty_file(&tmp_path)
+                .map_err(|e| format!("Failed to create restricted backup file: {e}"))?;
             let mut dst_conn = Connection::open(&tmp_path)
                 .map_err(|e| format!("Failed to create backup file: {e}"))?;
             dst_conn
@@ -1504,6 +1506,7 @@ impl Database {
                 )
                 .map_err(|e| format!("Failed to export backup: {e}"))?;
             drop(backup);
+            drop(src_conn);
             drop(dst_conn);
 
             if crate::platform::fs_security::set_restricted_permissions(&tmp_path) {
