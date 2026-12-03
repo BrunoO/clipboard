@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
-const CF_DIB: u32 = 8;
+const CF_DIBV5: u32 = 17;
 const CF_UNICODETEXT: u32 = 13;
 const OPEN_CLIPBOARD_RETRIES: usize = 15;
 const OPEN_CLIPBOARD_RETRY_DELAY_MS: u64 = 15;
@@ -213,8 +213,8 @@ unsafe fn alloc_clipboard_global(bytes: &[u8]) -> Result<*mut std::ffi::c_void, 
 }
 
 /// Writes an RGBA image using the app's registered main window as clipboard owner,
-/// publishing both the registered `"PNG"` format (preserving full alpha transparency)
-/// and `CF_DIB` (universal bitmap fallback) in a single clipboard lock.
+/// publishing both the registered `"PNG"` format and alpha-capable `CF_DIBV5`
+/// in a single clipboard lock.
 pub(in crate::platform) fn write_clipboard_image(
     width: usize,
     height: usize,
@@ -223,8 +223,8 @@ pub(in crate::platform) fn write_clipboard_image(
 ) -> Result<(), String> {
     static PNG_FMT: AtomicU32 = AtomicU32::new(0);
 
-    let dib = crate::platform::rgba_to_cf_dib(width, height, rgba)
-        .map_err(|e| format!("Failed to encode DIB for clipboard: {e}"))?;
+    let dibv5 = crate::platform::rgba_to_cf_dibv5(width, height, rgba)
+        .map_err(|e| format!("Failed to encode DIBV5 for clipboard: {e}"))?;
     let owned_png = if png_bytes.is_none() {
         crate::media::rgba_to_png(width, height, rgba).ok()
     } else {
@@ -235,19 +235,19 @@ pub(in crate::platform) fn write_clipboard_image(
 
     // Pre-allocate global buffers before acquiring the system clipboard lock.
     // SAFETY: Each handle is checked and freed on every error path before ownership transfers.
-    let (dib_hmem, png_hmem) = unsafe {
-        let dib_hmem = alloc_clipboard_global(&dib)?;
+    let (dibv5_hmem, png_hmem) = unsafe {
+        let dibv5_hmem = alloc_clipboard_global(&dibv5)?;
         let png_hmem = png_slice
             .filter(|_| png_fmt != 0)
             .and_then(|png| alloc_clipboard_global(png).ok());
-        (dib_hmem, png_hmem)
+        (dibv5_hmem, png_hmem)
     };
 
     // SAFETY: `open_clipboard_with_owner` binds our main window HWND; `CloseClipboard` always
     // runs on success; every global handle is freed unless `SetClipboardData` takes ownership.
     unsafe {
         if let Err(err) = open_clipboard_with_owner("write_clipboard_image") {
-            let _ = GlobalFree(dib_hmem);
+            let _ = GlobalFree(dibv5_hmem);
             if let Some(h) = png_hmem {
                 let _ = GlobalFree(h);
             }
@@ -260,7 +260,7 @@ pub(in crate::platform) fn write_clipboard_image(
                 "WARN",
                 &format!("EmptyClipboard failed during image write (Win32 error {code})"),
             );
-            let _ = GlobalFree(dib_hmem);
+            let _ = GlobalFree(dibv5_hmem);
             if let Some(h) = png_hmem {
                 let _ = GlobalFree(h);
             }
@@ -276,13 +276,13 @@ pub(in crate::platform) fn write_clipboard_image(
                     let _ = GlobalFree(h);
                 }
             }
-            if SetClipboardData(CF_DIB, dib_hmem).is_null() {
+            if SetClipboardData(CF_DIBV5, dibv5_hmem).is_null() {
                 let code = GetLastError();
                 crate::logging::log_message(
                     "WARN",
-                    &format!("SetClipboardData(CF_DIB) failed (Win32 error {code})"),
+                    &format!("SetClipboardData(CF_DIBV5) failed (Win32 error {code})"),
                 );
-                let _ = GlobalFree(dib_hmem);
+                let _ = GlobalFree(dibv5_hmem);
                 Err("Failed to write image to Windows clipboard.".to_string())
             } else {
                 Ok(())

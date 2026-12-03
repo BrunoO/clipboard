@@ -779,14 +779,17 @@ pub(crate) fn read_clipboard_files() -> ClipboardFilesRead {
     }
 }
 
-/// Brief settle window after our own clipboard writes so OS/RDP clipboard
-/// redirectors (`mstsc.exe` / `rdpclip.exe`) can read the clipboard without
-/// lock contention from our background monitor thread.
+/// Brief Windows-only settle window after our own clipboard writes so RDP
+/// clipboard redirection can read the payload without monitor contention.
+#[cfg(target_os = "windows")]
 const SELF_WRITE_MONITOR_SETTLE_MS: u64 = 350;
 
+#[cfg(target_os = "windows")]
 static SELF_WRITE_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+#[cfg(target_os = "windows")]
 static LAST_SELF_WRITE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[cfg(target_os = "windows")]
 fn monotonic_ms_since_epoch() -> u64 {
     let epoch = SELF_WRITE_EPOCH.get_or_init(std::time::Instant::now);
     u64::try_from(epoch.elapsed().as_millis())
@@ -795,22 +798,32 @@ fn monotonic_ms_since_epoch() -> u64 {
 }
 
 /// Records that `CipherClipboard` just wrote to the OS clipboard so the background
-/// monitor yields briefly instead of racing external listeners (such as RDP).
+/// monitor yields briefly instead of racing Windows clipboard redirectors.
 pub(crate) fn record_self_clipboard_write() {
-    LAST_SELF_WRITE_MS.store(
-        monotonic_ms_since_epoch(),
-        std::sync::atomic::Ordering::Release,
-    );
+    #[cfg(target_os = "windows")]
+    {
+        LAST_SELF_WRITE_MS.store(
+            monotonic_ms_since_epoch(),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
 }
 
 /// Returns `true` while inside the short post-write settle window.
 #[must_use]
 pub(crate) fn in_self_clipboard_write_settle_window() -> bool {
-    let last = LAST_SELF_WRITE_MS.load(std::sync::atomic::Ordering::Acquire);
-    if last == 0 {
-        return false;
+    #[cfg(target_os = "windows")]
+    {
+        let last = LAST_SELF_WRITE_MS.load(std::sync::atomic::Ordering::Acquire);
+        if last == 0 {
+            return false;
+        }
+        return monotonic_ms_since_epoch().saturating_sub(last) < SELF_WRITE_MONITOR_SETTLE_MS;
     }
-    monotonic_ms_since_epoch().saturating_sub(last) < SELF_WRITE_MONITOR_SETTLE_MS
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
 }
 
 /// Writes canonical `file://` URLs back to the OS clipboard using the platform's native
@@ -1898,26 +1911,8 @@ pub(crate) fn rgba_to_cf_dib(
     height: usize,
     rgba: &[u8],
 ) -> Result<Vec<u8>, DragError> {
-    if width == 0 || height == 0 || width.saturating_mul(height) > crate::media::MAX_IMAGE_PIXELS {
-        return Err(DragError::Platform(
-            "Image dimensions exceed safe DIB bounds".to_string(),
-        ));
-    }
-    let expected_len = width
-        .checked_mul(height)
-        .and_then(|px| px.checked_mul(4))
-        .ok_or_else(|| DragError::Platform("Image byte size overflow".to_string()))?;
-    if rgba.len() != expected_len {
-        return Err(DragError::Platform(
-            "RGBA pixel buffer length mismatch".to_string(),
-        ));
-    }
-    let width_i32 = i32::try_from(width)
-        .map_err(|_| DragError::Platform("Image width overflow".to_string()))?;
-    let height_i32 = i32::try_from(height)
-        .map_err(|_| DragError::Platform("Image height overflow".to_string()))?;
-    let image_size_u32 = u32::try_from(expected_len)
-        .map_err(|_| DragError::Platform("Image size overflow".to_string()))?;
+    let (width_i32, height_i32, image_size_u32, expected_len) =
+        checked_rgba_dib_dimensions(width, height, rgba)?;
 
     // Standard 40-byte BITMAPINFOHEADER followed by bottom-up 32-bit BGRA scanlines.
     let mut dib = Vec::with_capacity(40 + expected_len);
@@ -1933,18 +1928,108 @@ pub(crate) fn rgba_to_cf_dib(
     dib.extend_from_slice(&0_u32.to_le_bytes()); // biClrUsed
     dib.extend_from_slice(&0_u32.to_le_bytes()); // biClrImportant
 
+    append_bottom_up_bgra_pixels(&mut dib, width, height, rgba);
+    Ok(dib)
+}
+
+/// Converts RGBA pixels into a 32-bit bottom-up Windows `CF_DIBV5`, with explicit
+/// BGRA channel masks so consumers that do not accept PNG retain alpha correctly.
+///
+/// The byte layout is unit-tested on all CI platforms.
+///
+/// # Errors
+/// Returns [`DragError::Platform`] if dimensions exceed [`crate::media::MAX_IMAGE_PIXELS`] or
+/// the RGBA buffer length does not match `width * height * 4`.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn rgba_to_cf_dibv5(
+    width: usize,
+    height: usize,
+    rgba: &[u8],
+) -> Result<Vec<u8>, DragError> {
+    const HEADER_SIZE: usize = 124;
+    const BI_BITFIELDS: u32 = 3;
+    const LCS_SRGB: u32 = 0x7352_4742;
+    const LCS_GM_IMAGES: u32 = 4;
+
+    let (width_i32, height_i32, image_size_u32, expected_len) =
+        checked_rgba_dib_dimensions(width, height, rgba)?;
+
+    // BITMAPV5HEADER: BITMAPINFOHEADER, explicit RGBA masks, sRGB color space,
+    // zeroed endpoints/gamma/profile fields, and the image rendering intent.
+    let mut dib = Vec::with_capacity(HEADER_SIZE + expected_len);
+    dib.extend_from_slice(
+        &u32::try_from(HEADER_SIZE)
+            .map_err(|_| DragError::Platform("DIBV5 header size overflow".to_string()))?
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(&width_i32.to_le_bytes());
+    dib.extend_from_slice(&height_i32.to_le_bytes());
+    dib.extend_from_slice(&1_u16.to_le_bytes()); // bV5Planes
+    dib.extend_from_slice(&32_u16.to_le_bytes()); // bV5BitCount
+    dib.extend_from_slice(&BI_BITFIELDS.to_le_bytes()); // bV5Compression
+    dib.extend_from_slice(&image_size_u32.to_le_bytes()); // bV5SizeImage
+    dib.extend_from_slice(&0_i32.to_le_bytes()); // bV5XPelsPerMeter
+    dib.extend_from_slice(&0_i32.to_le_bytes()); // bV5YPelsPerMeter
+    dib.extend_from_slice(&0_u32.to_le_bytes()); // bV5ClrUsed
+    dib.extend_from_slice(&0_u32.to_le_bytes()); // bV5ClrImportant
+    dib.extend_from_slice(&0x00ff_0000_u32.to_le_bytes()); // bV5RedMask
+    dib.extend_from_slice(&0x0000_ff00_u32.to_le_bytes()); // bV5GreenMask
+    dib.extend_from_slice(&0x0000_00ff_u32.to_le_bytes()); // bV5BlueMask
+    dib.extend_from_slice(&0xff00_0000_u32.to_le_bytes()); // bV5AlphaMask
+    dib.extend_from_slice(&LCS_SRGB.to_le_bytes()); // bV5CSType
+    for _ in 0..9 {
+        dib.extend_from_slice(&0_i32.to_le_bytes()); // bV5Endpoints
+    }
+    for _ in 0..3 {
+        dib.extend_from_slice(&0_u32.to_le_bytes()); // bV5GammaRed/Green/Blue
+    }
+    dib.extend_from_slice(&LCS_GM_IMAGES.to_le_bytes()); // bV5Intent
+    dib.extend_from_slice(&0_u32.to_le_bytes()); // bV5ProfileData
+    dib.extend_from_slice(&0_u32.to_le_bytes()); // bV5ProfileSize
+    dib.extend_from_slice(&0_u32.to_le_bytes()); // bV5Reserved
+    debug_assert_eq!(dib.len(), HEADER_SIZE);
+
+    append_bottom_up_bgra_pixels(&mut dib, width, height, rgba);
+    Ok(dib)
+}
+
+fn checked_rgba_dib_dimensions(
+    width: usize,
+    height: usize,
+    rgba: &[u8],
+) -> Result<(i32, i32, u32, usize), DragError> {
+    if width == 0 || height == 0 || width.saturating_mul(height) > crate::media::MAX_IMAGE_PIXELS {
+        return Err(DragError::Platform(
+            "Image dimensions exceed safe DIB bounds".to_string(),
+        ));
+    }
+    let expected_len = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| DragError::Platform("Image byte size overflow".to_string()))?;
+    if rgba.len() != expected_len {
+        return Err(DragError::Platform(
+            "RGBA pixel buffer length mismatch".to_string(),
+        ));
+    }
+    let width_i32 = i32::try_from(width)
+        .map_err(|_| DragError::Platform("Image width overflow".to_string()))?;
+    let height_i32 = i32::try_from(height)
+        .map_err(|_| DragError::Platform("Image height overflow".to_string()))?;
+    let image_size_u32 = u32::try_from(expected_len)
+        .map_err(|_| DragError::Platform("Image size overflow".to_string()))?;
+    Ok((width_i32, height_i32, image_size_u32, expected_len))
+}
+
+fn append_bottom_up_bgra_pixels(dib: &mut Vec<u8>, width: usize, height: usize, rgba: &[u8]) {
     let row_bytes = width * 4;
     for y in (0..height).rev() {
         let row = &rgba[y * row_bytes..(y + 1) * row_bytes];
         let (pixels, _) = row.as_chunks::<4>();
         for px in pixels {
-            dib.push(px[2]); // B
-            dib.push(px[1]); // G
-            dib.push(px[0]); // R
-            dib.push(px[3]); // A
+            dib.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
         }
     }
-    Ok(dib)
 }
 
 /// Returns `true` while an outbound native OS drag session is in progress.
@@ -2408,6 +2493,55 @@ mod tests {
 
         assert!(rgba_to_cf_dib(0, 2, &[]).is_err());
         assert!(rgba_to_cf_dib(2, 2, &[0; 4]).is_err());
+    }
+
+    #[test]
+    fn test_rgba_to_cf_dibv5_declares_alpha_and_bottom_up_bgra() {
+        let rgba = [
+            255, 0, 0, 128, // top row: translucent red
+            0, 0, 255, 255, // bottom row: opaque blue
+        ];
+        let dibv5 = rgba_to_cf_dibv5(1, 2, &rgba).unwrap();
+        assert_eq!(dibv5.len(), 124 + rgba.len());
+        assert_eq!(u32::from_le_bytes(dibv5[0..4].try_into().unwrap()), 124);
+        assert_eq!(i32::from_le_bytes(dibv5[4..8].try_into().unwrap()), 1);
+        assert_eq!(i32::from_le_bytes(dibv5[8..12].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(dibv5[12..14].try_into().unwrap()), 1);
+        assert_eq!(u16::from_le_bytes(dibv5[14..16].try_into().unwrap()), 32);
+        assert_eq!(u32::from_le_bytes(dibv5[16..20].try_into().unwrap()), 3); // BI_BITFIELDS
+        assert_eq!(
+            u32::from_le_bytes(dibv5[40..44].try_into().unwrap()),
+            0x00ff_0000
+        );
+        assert_eq!(
+            u32::from_le_bytes(dibv5[44..48].try_into().unwrap()),
+            0x0000_ff00
+        );
+        assert_eq!(
+            u32::from_le_bytes(dibv5[48..52].try_into().unwrap()),
+            0x0000_00ff
+        );
+        assert_eq!(
+            u32::from_le_bytes(dibv5[52..56].try_into().unwrap()),
+            0xff00_0000
+        );
+        assert_eq!(
+            u32::from_le_bytes(dibv5[56..60].try_into().unwrap()),
+            0x7352_4742
+        );
+        // Bottom-up order: opaque blue first, then translucent red, both BGRA.
+        assert_eq!(&dibv5[124..128], &[255, 0, 0, 255]);
+        assert_eq!(&dibv5[128..132], &[0, 0, 255, 128]);
+
+        assert!(rgba_to_cf_dibv5(0, 2, &[]).is_err());
+        assert!(rgba_to_cf_dibv5(1, 2, &[0; 4]).is_err());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn test_self_clipboard_settle_window_is_inactive_off_windows() {
+        record_self_clipboard_write();
+        assert!(!in_self_clipboard_write_settle_window());
     }
 
     #[test]
