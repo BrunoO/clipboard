@@ -769,7 +769,9 @@ impl ClipboardApp {
             return;
         };
         if let Some(cb) = &mut self.clipboard_writer {
-            if let Ok(current) = cb.get_text() {
+            if let crate::platform::ClipboardTextRead::Text(current) =
+                crate::platform::read_clipboard_text(cb)
+            {
                 if current == *expected_secret {
                     let _ = crate::platform::clear_clipboard(cb);
                 }

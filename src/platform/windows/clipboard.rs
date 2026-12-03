@@ -100,6 +100,77 @@ unsafe fn open_clipboard_with_owner(op: &str) -> Result<(), String> {
     Err("System clipboard is currently busy.".to_string())
 }
 
+/// Reads `CF_UNICODETEXT` from the Windows clipboard using our registered main window
+/// as the requesting `HWND` so delayed-rendering providers (such as RDP `mstsc.exe`)
+/// see a real `GetOpenClipboardWindow()` during `WM_RENDERFORMAT`.
+pub(in crate::platform) fn read_clipboard_text() -> crate::platform::ClipboardTextRead {
+    // SAFETY: `IsClipboardFormatAvailable` only queries the global clipboard format table.
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) } == 0 {
+        return crate::platform::ClipboardTextRead::NotAvailable;
+    }
+
+    let owner = super::cached_main_window()
+        .or_else(super::find_main_window)
+        .unwrap_or(std::ptr::null_mut());
+
+    // SAFETY: `OpenClipboard` is checked; `GlobalSize` and `GlobalLock` are checked before
+    // reading; `GlobalUnlock` and `CloseClipboard` always run.
+    unsafe {
+        if OpenClipboard(owner) == 0 {
+            return crate::platform::ClipboardTextRead::Occupied;
+        }
+        let result = read_cf_unicodetext_while_open();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// # Safety
+/// Caller must hold the Win32 clipboard open via `OpenClipboard`.
+unsafe fn read_cf_unicodetext_while_open() -> crate::platform::ClipboardTextRead {
+    let hmem = GetClipboardData(CF_UNICODETEXT);
+    if hmem.is_null() {
+        let code = GetLastError();
+        crate::logging::log_message(
+            "WARN",
+            &format!(
+                "GetClipboardData(CF_UNICODETEXT) returned null while format was advertised (Win32 error {code}); retrying"
+            ),
+        );
+        return crate::platform::ClipboardTextRead::Occupied;
+    }
+
+    let byte_len = GlobalSize(hmem);
+    if byte_len < std::mem::size_of::<u16>() {
+        return crate::platform::ClipboardTextRead::NotAvailable;
+    }
+    let max_bytes = crate::monitor::MAX_TEXT_LENGTH
+        .saturating_mul(std::mem::size_of::<u16>())
+        .saturating_add(std::mem::size_of::<u16>());
+    if byte_len > max_bytes {
+        return crate::platform::ClipboardTextRead::NotAvailable;
+    }
+
+    let ptr = GlobalLock(hmem).cast::<u8>();
+    if ptr.is_null() {
+        return crate::platform::ClipboardTextRead::Occupied;
+    }
+
+    let raw_bytes = std::slice::from_raw_parts(ptr, byte_len);
+    let (pairs, _) = raw_bytes.as_chunks::<2>();
+    let mut utf16 = Vec::with_capacity(pairs.len().min(4096));
+    for &[lo, hi] in pairs {
+        let unit = u16::from_le_bytes([lo, hi]);
+        if unit == 0 {
+            break;
+        }
+        utf16.push(unit);
+    }
+    let _ = GlobalUnlock(hmem);
+
+    crate::platform::ClipboardTextRead::Text(String::from_utf16_lossy(&utf16))
+}
+
 /// Writes Unicode text using the app's real window as clipboard owner.
 ///
 /// `arboard`'s Windows backend opens the clipboard without an owner HWND. RDP

@@ -846,6 +846,40 @@ pub(crate) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> 
     res
 }
 
+/// Result of attempting to read Unicode text from the OS clipboard.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ClipboardTextRead {
+    /// Text payload decoded from the clipboard.
+    Text(String),
+    /// Clipboard does not currently advertise text (or payload is empty/oversized).
+    NotAvailable,
+    /// Clipboard is transiently busy or a delayed-render provider (such as RDP `mstsc.exe`)
+    /// has not finished rendering the advertised text yet; caller should retry on the next tick.
+    Occupied,
+}
+
+/// Reads Unicode text using the platform's clipboard backend.
+///
+/// Windows pre-checks `CF_UNICODETEXT`, opens the clipboard with our registered main window
+/// HWND so RDP delayed-rendering providers (`mstsc.exe`) see a real requester window, and
+/// surfaces transient delayed-render failures as [`ClipboardTextRead::Occupied`] for retry.
+#[cfg_attr(target_os = "windows", allow(clippy::needless_pass_by_ref_mut))]
+pub(crate) fn read_clipboard_text(clipboard: &mut arboard::Clipboard) -> ClipboardTextRead {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = clipboard;
+        backend::read_clipboard_text()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        match clipboard.get_text() {
+            Ok(text) => ClipboardTextRead::Text(text),
+            Err(arboard::Error::ClipboardOccupied) => ClipboardTextRead::Occupied,
+            Err(_) => ClipboardTextRead::NotAvailable,
+        }
+    }
+}
+
 /// Writes text using the platform's clipboard backend.
 ///
 /// Windows uses the application's owning HWND so clipboard redirection

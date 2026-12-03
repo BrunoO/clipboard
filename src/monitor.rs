@@ -66,11 +66,11 @@ pub(crate) fn start_clipboard_monitor(
 
                 match poll_clipboard_files(&db, &notify_tx, &ctx, &mut state) {
                     PollOutcome::Handled => {
-                        state.change_token = change_token;
+                        state.latch_token(change_token);
                         continue;
                     }
                     PollOutcome::Occupied => {
-                        // Clipboard is transiently locked by another process; retry next tick.
+                        state.record_occupied(change_token);
                         continue;
                     }
                     PollOutcome::NotAvailable => {}
@@ -78,11 +78,11 @@ pub(crate) fn start_clipboard_monitor(
 
                 match poll_clipboard_text(&mut clipboard, &db, &notify_tx, &ctx, &mut state) {
                     PollOutcome::Handled => {
-                        state.change_token = change_token;
+                        state.latch_token(change_token);
                         continue;
                     }
                     PollOutcome::Occupied => {
-                        // Clipboard is transiently locked by another process; retry next tick.
+                        state.record_occupied(change_token);
                         continue;
                     }
                     PollOutcome::NotAvailable => {}
@@ -90,9 +90,11 @@ pub(crate) fn start_clipboard_monitor(
 
                 match poll_clipboard_image(&mut clipboard, &db, &notify_tx, &ctx, &mut state) {
                     PollOutcome::Handled | PollOutcome::NotAvailable => {
-                        state.change_token = change_token;
+                        state.latch_token(change_token);
                     }
-                    PollOutcome::Occupied => {}
+                    PollOutcome::Occupied => {
+                        state.record_occupied(change_token);
+                    }
                 }
             }
         })
@@ -101,12 +103,45 @@ pub(crate) fn start_clipboard_monitor(
     (handle, shutdown_tx)
 }
 
+/// Maximum consecutive `Occupied` / delayed-render retry ticks for the same OS clipboard
+/// change token (~1.6s at 200ms poll interval) before giving up on that token.
+const MAX_OCCUPIED_RETRIES: u8 = 8;
+
 #[derive(Default)]
 struct MonitorState {
     last_copied_text: Option<String>,
     last_copied_image_hash: Option<u64>,
     last_copied_files: Option<String>,
     change_token: Option<u64>,
+    occupied_token: Option<u64>,
+    occupied_retries: u8,
+}
+
+impl MonitorState {
+    const fn latch_token(&mut self, token: Option<u64>) {
+        self.change_token = token;
+        self.occupied_token = None;
+        self.occupied_retries = 0;
+    }
+
+    fn record_occupied(&mut self, token: Option<u64>) {
+        let Some(tok) = token else {
+            return;
+        };
+        if self.occupied_token == Some(tok) {
+            self.occupied_retries = self.occupied_retries.saturating_add(1);
+        } else {
+            self.occupied_token = Some(tok);
+            self.occupied_retries = 1;
+        }
+        if self.occupied_retries >= MAX_OCCUPIED_RETRIES {
+            crate::logging::log_message(
+                "WARN",
+                "Clipboard remained busy/unreadable across retries; skipping this update",
+            );
+            self.latch_token(Some(tok));
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,10 +236,10 @@ fn poll_clipboard_text(
     ctx: &egui::Context,
     state: &mut MonitorState,
 ) -> PollOutcome {
-    let text = match clipboard.get_text() {
-        Ok(text) => text,
-        Err(arboard::Error::ClipboardOccupied) => return PollOutcome::Occupied,
-        Err(_) => return PollOutcome::NotAvailable,
+    let text = match crate::platform::read_clipboard_text(clipboard) {
+        crate::platform::ClipboardTextRead::Text(text) => text,
+        crate::platform::ClipboardTextRead::Occupied => return PollOutcome::Occupied,
+        crate::platform::ClipboardTextRead::NotAvailable => return PollOutcome::NotAvailable,
     };
     if text.trim().is_empty() {
         return PollOutcome::NotAvailable;
