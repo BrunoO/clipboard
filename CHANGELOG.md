@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Transform Workbench:** When **"Show all transforms"** is enabled, non-matching transforms now render with muted text and a second-line hover tooltip (*"Not auto-detected for this text — click to try anyway."*) instead of a `(force)` label suffix.
-- **UI rendering performance:** Eliminated a per-frame full-history SQLCipher scan in the History view, switched static toast and copy-pulse repaints to timed `request_repaint_after`, cached per-card code language/line counts, bounded masked secret scans, and removed per-frame buffer cloning and line/character rescans in the Transform Workbench.
+- **UI & search performance:** Eliminated a per-frame full-history SQLCipher scan in the History view, moved search filtering to zero-DB in-memory matching (preserving Secret/Files privacy rules), added O(1) incremental DB refreshes on new copies, added a zero-allocation byte fast-path for embedded color extraction, lowered the initial visible card batch from 150 to 50, switched static toast and copy-pulse repaints to timed `request_repaint_after`, cached per-card code language/line counts, bounded masked secret scans, and removed per-frame buffer cloning and line/character rescans in the Transform Workbench.
 
 ### Fixed
 - **Windows Remote Desktop (RDP) bidirectional copy/paste:**

@@ -483,6 +483,9 @@ fn try_extract_0x(chars: &[char], i: usize) -> Option<(ParsedColor, usize)> {
 }
 
 fn try_extract_func(chars: &[char], i: usize) -> Option<(ParsedColor, usize)> {
+    if !matches!(chars[i], 'r' | 'h') {
+        return None;
+    }
     let remaining: String = chars[i..].iter().take(6).collect();
     let is_rgb = remaining.starts_with("rgb(");
     let is_rgba = remaining.starts_with("rgba(");
@@ -529,6 +532,21 @@ fn try_extract_func(chars: &[char], i: usize) -> Option<(ParsedColor, usize)> {
 /// and CSS functional notations `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`.
 #[must_use]
 pub(crate) fn extract_colors(text: &str) -> Vec<ParsedColor> {
+    // Fast-path byte scan avoids allocating `Vec<char>` for the vast majority of
+    // clipboard items that contain no color literal prefixes at all.
+    let bytes = text.as_bytes();
+    let might_have_color = bytes.contains(&b'#')
+        || bytes.windows(2).any(|w| w == b"0x" || w == b"0X")
+        || bytes.windows(4).any(|w| {
+            w.eq_ignore_ascii_case(b"rgb(")
+                || w.eq_ignore_ascii_case(b"rgba")
+                || w.eq_ignore_ascii_case(b"hsl(")
+                || w.eq_ignore_ascii_case(b"hsla")
+        });
+    if !might_have_color {
+        return Vec::new();
+    }
+
     let mut colors = Vec::new();
     let chars: Vec<char> = text.chars().collect();
     let len = chars.len();

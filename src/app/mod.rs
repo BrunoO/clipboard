@@ -165,11 +165,17 @@ struct FilterCounts {
 
 impl FilterCounts {
     fn from_items(items: &[ClipboardItem]) -> Self {
-        let mut counts = Self {
-            all: items.len(),
-            ..Self::default()
-        };
+        Self::from_items_matching(items, "")
+    }
+
+    fn from_items_matching(items: &[ClipboardItem], search_query: &str) -> Self {
+        let query_lower = search_query.trim().to_lowercase();
+        let mut counts = Self::default();
         for item in items {
+            if !query_lower.is_empty() && !item_matches_search_query(item, &query_lower) {
+                continue;
+            }
+            counts.all += 1;
             match item.kind {
                 ItemKind::Text => counts.text += 1,
                 ItemKind::Url => counts.links += 1,
@@ -234,7 +240,7 @@ impl AppServices {
 }
 
 /// Ephemeral dialog and modal interaction state.
-pub(super) const HISTORY_VISIBLE_BATCH_STEP: usize = 150;
+pub(super) const HISTORY_VISIBLE_BATCH_STEP: usize = 50;
 /// Internal upper bound on rows loaded into RAM for UI search/browse (pruning is governed by `max_db_size_mb`).
 const MAX_LOADED_HISTORY_ROWS: usize = 25_000;
 
@@ -426,7 +432,7 @@ impl ClipboardApp {
             settings.generator_reveal_value,
         );
         let filter_counts = FilterCounts::from_items(&initial_items);
-        let filtered_indices = compute_filtered_indices(&initial_items, ContentFilter::All);
+        let filtered_indices = compute_filtered_indices(&initial_items, ContentFilter::All, "");
         let newest_stackable_item_id = initial_items
             .iter()
             .find(|i| i.kind != ItemKind::Files)
@@ -481,27 +487,17 @@ impl ClipboardApp {
     }
 
     fn refresh_items(&mut self) {
-        let filter = if self.search_query.trim().is_empty() {
-            None
-        } else {
-            Some(self.search_query.as_str())
-        };
-        let has_filter = filter.is_some();
-        match self.db.get_recent(MAX_LOADED_HISTORY_ROWS, filter) {
+        match self.db.get_recent(MAX_LOADED_HISTORY_ROWS, None) {
             Ok(items) => {
                 self.items = items;
-                self.filter_counts = FilterCounts::from_items(&self.items);
+                self.newest_stackable_item_id = self
+                    .items
+                    .iter()
+                    .find(|i| i.kind != ItemKind::Files)
+                    .map(|i| i.id);
+                self.filter_counts =
+                    FilterCounts::from_items_matching(&self.items, &self.search_query);
                 self.rebuild_filtered_indices();
-                self.newest_stackable_item_id = if has_filter {
-                    self.db
-                        .newest_stackable_item_id()
-                        .unwrap_or(self.newest_stackable_item_id)
-                } else {
-                    self.items
-                        .iter()
-                        .find(|i| i.kind != ItemKind::Files)
-                        .map(|i| i.id)
-                };
                 let active_ids: HashSet<i64> = self.items.iter().map(|it| it.id).collect();
                 self.texture_cache.retain_active(&active_ids);
                 self.code_meta_cache.retain(|id, _| active_ids.contains(id));
@@ -518,6 +514,51 @@ impl ClipboardApp {
                 ));
             }
         }
+    }
+
+    /// Fast-path refresh when the background monitor inserts new items: fetches only rows
+    /// with `id > max_id` and prepends them in O(1) whenever no dedup/pruning removed older rows.
+    /// Falls back to a full `refresh_items()` whenever the row count diverges.
+    fn refresh_items_incremental(&mut self) {
+        const INCREMENTAL_BATCH_CAP: usize = 64;
+
+        let Some(max_id) = self.items.first().map(|item| item.id) else {
+            self.refresh_items();
+            return;
+        };
+        if self.items.len() >= MAX_LOADED_HISTORY_ROWS {
+            self.refresh_items();
+            return;
+        }
+
+        let Ok(new_items) = self.db.get_since_id(max_id, INCREMENTAL_BATCH_CAP) else {
+            self.refresh_items();
+            return;
+        };
+        if new_items.is_empty() || new_items.len() >= INCREMENTAL_BATCH_CAP {
+            self.refresh_items();
+            return;
+        }
+
+        let Ok(db_total) = self.db.count_items() else {
+            self.refresh_items();
+            return;
+        };
+        if self.items.len().saturating_add(new_items.len()) != db_total {
+            // A deduplication promotion, deletion, or storage-budget prune altered older rows.
+            self.refresh_items();
+            return;
+        }
+
+        self.items.splice(0..0, new_items);
+        self.newest_stackable_item_id = self
+            .items
+            .iter()
+            .find(|i| i.kind != ItemKind::Files)
+            .map(|i| i.id);
+        self.filter_counts = FilterCounts::from_items_matching(&self.items, &self.search_query);
+        self.rebuild_filtered_indices();
+        self.dialogs.db_size_bytes = db_disk_size_bytes(&self.data_dir);
     }
 
     fn show_toast(&mut self, message: &str) {
@@ -2106,7 +2147,14 @@ impl ClipboardApp {
 
         let query_changed = self.search_query != self.last_query_cached;
         if monitor_update_needs_refresh(new_items_detected, query_changed) {
-            self.refresh_items();
+            if new_items_detected {
+                self.refresh_items_incremental();
+            } else {
+                // Search-only update: filter the in-memory items without touching SQLCipher.
+                self.filter_counts =
+                    FilterCounts::from_items_matching(&self.items, &self.search_query);
+                self.rebuild_filtered_indices();
+            }
             self.last_query_cached = self.search_query.clone();
             self.selected_index = 0;
             self.scroll_to_selected = true;
@@ -2122,7 +2170,8 @@ impl ClipboardApp {
     }
 
     pub(super) fn rebuild_filtered_indices(&mut self) {
-        self.filtered_indices = compute_filtered_indices(&self.items, self.content_filter);
+        self.filtered_indices =
+            compute_filtered_indices(&self.items, self.content_filter, &self.search_query);
     }
 
     fn get_filtered_indices(&self) -> std::sync::Arc<[usize]> {
@@ -2130,14 +2179,61 @@ impl ClipboardApp {
     }
 }
 
+/// Case-insensitive substring check that avoids allocating a lowercased haystack when
+/// `query_lower` is pure ASCII (the common case for developer searches).
+fn contains_case_insensitive(haystack: &str, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    if query_lower.is_ascii() {
+        let needle = query_lower.as_bytes();
+        return haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle));
+    }
+    haystack.to_lowercase().contains(query_lower)
+}
+
+/// Matches a history entry against a pre-lowercased search query while preserving
+/// the `SQLCipher` privacy rules:
+/// - `Secret` entries match only `label` or `notes` (never raw secret `content`).
+/// - `Files` entries match only decoded file basenames, `label`, or `notes`.
+fn item_matches_search_query(item: &ClipboardItem, query_lower: &str) -> bool {
+    let meta_matches = item
+        .label
+        .as_deref()
+        .is_some_and(|l| contains_case_insensitive(l, query_lower))
+        || item
+            .notes
+            .as_deref()
+            .is_some_and(|n| contains_case_insensitive(n, query_lower));
+    if meta_matches {
+        return true;
+    }
+    match item.kind {
+        ItemKind::Secret => false,
+        ItemKind::Files => item
+            .file_refs()
+            .iter()
+            .any(|entry| contains_case_insensitive(&entry.display_name, query_lower)),
+        _ => contains_case_insensitive(&item.content, query_lower),
+    }
+}
+
 fn compute_filtered_indices(
     items: &[ClipboardItem],
     filter: ContentFilter,
+    search_query: &str,
 ) -> std::sync::Arc<[usize]> {
+    let query_lower = search_query.trim().to_lowercase();
     items
         .iter()
         .enumerate()
         .filter_map(|(idx, item)| {
+            if !query_lower.is_empty() && !item_matches_search_query(item, &query_lower) {
+                return None;
+            }
             let matches = match filter {
                 ContentFilter::All => true,
                 ContentFilter::Text => item.kind == ItemKind::Text,
@@ -2150,11 +2246,7 @@ fn compute_filtered_indices(
                 ContentFilter::Pinned => item.is_pinned,
                 ContentFilter::Image => item.kind == ItemKind::Image,
             };
-            if matches {
-                Some(idx)
-            } else {
-                None
-            }
+            matches.then_some(idx)
         })
         .collect::<Vec<_>>()
         .into()
@@ -2776,5 +2868,80 @@ mod tests {
         app.handle_tray_events(&ctx);
         assert!(app.is_quitting);
         assert!(!app.window_state.is_visible);
+    }
+
+    #[test]
+    fn test_in_memory_search_respects_secret_and_files_privacy() {
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let text_id = app.db.insert("Deploy résumé to prod").unwrap().unwrap();
+        let secret_id = app
+            .db
+            .insert_manual_secret(
+                "super-hidden-token-999",
+                Some("Prod API"),
+                Some("rotates monthly"),
+                false,
+            )
+            .unwrap();
+        let payload =
+            crate::files::serialize_file_urls(&["file:///Users/alice/Private/report.pdf".into()])
+                .unwrap();
+        let files_id = app.db.insert_files(&payload).unwrap().unwrap();
+        app.refresh_items();
+
+        // Secret content must NEVER be searchable
+        app.search_query = "super-hidden-token".to_string();
+        app.handle_monitor_updates();
+        assert!(app.filtered_indices.is_empty());
+
+        // Secret label/notes ARE searchable (ASCII case-insensitive)
+        app.search_query = "prod api".to_string();
+        app.handle_monitor_updates();
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.items[app.filtered_indices[0]].id, secret_id);
+
+        // Files match display_name, not hidden parent path segments
+        app.search_query = "report.pdf".to_string();
+        app.handle_monitor_updates();
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.items[app.filtered_indices[0]].id, files_id);
+
+        app.search_query = "Private".to_string();
+        app.handle_monitor_updates();
+        assert!(app.filtered_indices.is_empty());
+
+        // Non-ASCII Unicode case-insensitive search works
+        app.search_query = "RÉSUMÉ".to_string();
+        app.handle_monitor_updates();
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.items[app.filtered_indices[0]].id, text_id);
+    }
+
+    #[test]
+    fn test_refresh_items_incremental_prepends_and_falls_back_on_dedup() {
+        let (mut app, notify_tx, _dir) = test_app_with_channels();
+        let id1 = app.db.insert("first entry").unwrap().unwrap();
+        app.refresh_items();
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].id, id1);
+
+        // New unique insert: incremental path prepends without losing existing entry
+        let id2 = app.db.insert("second entry").unwrap().unwrap();
+        notify_tx.send(()).unwrap();
+        app.handle_monitor_updates();
+        assert_eq!(app.items.len(), 2);
+        assert_eq!(app.items[0].id, id2);
+        assert_eq!(app.items[1].id, id1);
+        assert_eq!(app.newest_stackable_item_id, Some(id2));
+
+        // Duplicate insert promotes "first entry" (DB deletes old row, inserts new id3):
+        // incremental count check detects divergence and falls back to full refresh cleanly.
+        let id3 = app.db.insert("first entry").unwrap().unwrap();
+        notify_tx.send(()).unwrap();
+        app.handle_monitor_updates();
+        assert_eq!(app.items.len(), 2);
+        assert_eq!(app.items[0].id, id3);
+        assert_eq!(app.items[1].id, id2);
+        assert_eq!(app.newest_stackable_item_id, Some(id3));
     }
 }

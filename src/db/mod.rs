@@ -1211,6 +1211,7 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if the query fails.
+    #[cfg(test)]
     pub(crate) fn newest_stackable_item_id(&self) -> Result<Option<i64>, rusqlite::Error> {
         let conn = self.lock_conn();
         conn.query_row(
@@ -1219,6 +1220,58 @@ impl Database {
             |row| row.get(0),
         )
         .optional()
+    }
+
+    /// Returns the total number of rows currently stored in `clipboard_history`.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails.
+    pub(crate) fn count_items(&self) -> Result<usize, rusqlite::Error> {
+        let conn = self.lock_conn();
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| {
+            row.get(0)
+        })?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// Fetches only entries inserted after `after_id` (ordered newest-first) for O(1)
+    /// incremental refreshes when a new clipboard item arrives.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query or row extraction fails.
+    pub(crate) fn get_since_id(
+        &self,
+        after_id: i64,
+        limit: usize,
+    ) -> Result<Vec<ClipboardItem>, rusqlite::Error> {
+        let raw_rows = {
+            let conn = self.lock_conn();
+            let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+            let mut stmt = conn.prepare(
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel
+                 FROM clipboard_history
+                 WHERE id > ?1
+                 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let mut rows = stmt.query(params![after_id, limit_i64])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push(RawRecentRow {
+                    id: row.get(0)?,
+                    kind_str: row.get(1)?,
+                    content: row.get(2)?,
+                    width: row.get(3)?,
+                    height: row.get(4)?,
+                    created_at: row.get(5)?,
+                    label: row.get(6)?,
+                    notes: row.get(7)?,
+                    is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
+                    is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
+                });
+            }
+            out
+        };
+        Ok(Self::classify_raw_rows(raw_rows))
     }
 
     /// Loads the PNG bytes for a single image entry only when the UI needs them.
