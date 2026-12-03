@@ -29,6 +29,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use super::super::{DragError, DragOutcome, DragPayload, DragPayloadKind};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CANCELMODE, WM_LBUTTONUP};
 
 static NATIVE_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NATIVE_DRAG_ENDED: AtomicBool = AtomicBool::new(false);
@@ -511,8 +512,8 @@ pub(super) fn start_native_drag(
         // `DoDragDrop` consumes `WM_LBUTTONUP` in its modal loop; notify our main
         // window so `winit`/`egui` cleanly releases primary pointer state.
         if let Some(hwnd) = super::cached_main_window() {
-            let _ = super::PostMessageW(hwnd, super::WM_CANCELMODE, 0, 0);
-            let _ = super::PostMessageW(hwnd, super::WM_LBUTTONUP, 0, 0);
+            let _ = PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
+            let _ = PostMessageW(hwnd, WM_LBUTTONUP, 0, 0);
         }
 
         if hr == DRAGDROP_S_DROP {

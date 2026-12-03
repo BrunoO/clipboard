@@ -601,7 +601,7 @@ fn run_tray_thread(
 #[derive(Debug)]
 pub(crate) struct WindowsTray {
     hwnd: isize,
-    icon_live: Arc<AtomicBool>,
+    pub(super) icon_live: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 

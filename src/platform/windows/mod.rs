@@ -1108,7 +1108,7 @@ mod tests {
             url: None,
             png_bytes: None,
         };
-        let data_object: IDataObject = super::drag_out::CipherDataObject::new(payload).into();
+        let data_object: IDataObject = super::drag::CipherDataObject::new(payload).into();
 
         let hglobal_tymed = u32::try_from(TYMED_HGLOBAL.0).unwrap_or(1);
         let istream_tymed = u32::try_from(TYMED_ISTREAM.0).unwrap_or(4);
@@ -1195,7 +1195,7 @@ mod tests {
             url: Some("https://example.com/".to_string()),
             png_bytes: None,
         };
-        let url_obj: IDataObject = super::drag_out::CipherDataObject::new(url_payload).into();
+        let url_obj: IDataObject = super::drag::CipherDataObject::new(url_payload).into();
 
         let png = crate::media::rgba_to_png(2, 2, &[255; 16]).unwrap();
         let img_payload = super::super::DragPayload {
@@ -1206,7 +1206,7 @@ mod tests {
             url: None,
             png_bytes: Some(png),
         };
-        let img_obj: IDataObject = super::drag_out::CipherDataObject::new(img_payload).into();
+        let img_obj: IDataObject = super::drag::CipherDataObject::new(img_payload).into();
 
         // SAFETY: Exercising our own in-process COM `IDataObject` implementations.
         unsafe {
