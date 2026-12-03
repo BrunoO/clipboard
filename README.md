@@ -1,6 +1,6 @@
 # CipherClipboard 📋🔒
 
-A fast, developer-centric **encrypted clipboard & snippet vault** written in Rust.
+A fast, developer-centric **encrypted clipboard & snippet vault** written in Rust. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 > [!NOTE]
 > **Platform testing status:** Currently, only the **macOS** and **Windows** builds have been reasonably tested in real-world use. The **Linux** build compiles and passes CI checks, but has not yet been tested on a live Linux desktop.
