@@ -1,3 +1,5 @@
+mod card_menu;
+mod card_view;
 mod chrome_view;
 mod dialogs;
 mod generator_view;

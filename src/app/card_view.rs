@@ -1,0 +1,1761 @@
+//! Individual clipboard item card rendering: headers, badges, overlays, and per-kind content.
+
+use super::history_view::ItemAction;
+use super::{ClipboardApp, ImageTextureCache};
+use crate::db::{ClipboardItem, Database, ItemKind};
+use crate::icons;
+use eframe::egui;
+
+#[derive(Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "orthogonal per-frame card rendering flags"
+)]
+pub(super) struct ItemRenderState {
+    pub(super) is_selected: bool,
+    pub(super) shortcut_num: Option<usize>,
+    pub(super) should_scroll: bool,
+    pub(super) is_revealed: bool,
+    pub(super) is_dark: bool,
+    pub(super) is_pulse: bool,
+    pub(super) paste_next_enabled: bool,
+    pub(super) is_next_marker: bool,
+    pub(super) form_progress: Option<(usize, usize)>,
+    pub(super) is_newest_item: bool,
+    pub(super) is_minimal: bool,
+    pub(super) allow_drag: bool,
+    pub(super) stack_mode: super::StackMode,
+    pub(super) now: jiff::civil::DateTime,
+}
+
+pub(super) struct CardRenderCtx<'a> {
+    pub(super) db: &'a Database,
+    pub(super) texture_cache: &'a mut ImageTextureCache,
+    pub(super) image_decode_budget: &'a mut usize,
+    pub(super) ctx: &'a egui::Context,
+    pub(super) paste_next_badge: &'a str,
+    pub(super) scripts: Option<&'a crate::script::ScriptRegistry>,
+}
+
+impl ClipboardApp {
+    fn render_item_card_inner(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        render_ctx: &mut CardRenderCtx<'_>,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        let mut action = Self::render_item_header_with_stack(
+            ui,
+            item,
+            render_ctx.paste_next_badge,
+            render_ctx.scripts,
+            state,
+        );
+
+        ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
+
+        let content_action = match item.kind {
+            ItemKind::Text => {
+                Self::render_text_content(ui, &item.content, state.is_dark);
+                ItemAction::None
+            }
+            ItemKind::Url => Self::render_url_content(ui, &item.content, state.is_dark),
+            ItemKind::Code => Self::render_code_content(ui, item, state.is_dark),
+            ItemKind::Color => Self::render_color_content(ui, item, state.is_dark),
+            ItemKind::Secret => {
+                Self::render_secret_content(ui, &item.content, state.is_revealed, state.is_dark);
+                ItemAction::None
+            }
+            ItemKind::Image => {
+                Self::render_image_content(
+                    ui,
+                    item,
+                    render_ctx.db,
+                    render_ctx.texture_cache,
+                    render_ctx.image_decode_budget,
+                    render_ctx.ctx,
+                    state.is_dark,
+                );
+                ItemAction::None
+            }
+            ItemKind::Files => {
+                Self::render_files_content(ui, item, state.is_dark, state.is_minimal);
+                ItemAction::None
+            }
+        };
+        if !matches!(content_action, ItemAction::None) {
+            action = content_action;
+        }
+
+        if matches!(item.kind, ItemKind::Text | ItemKind::Code) {
+            let embedded = item.embedded_colors();
+            if !embedded.is_empty() {
+                ui.add_space(4.0);
+                let color_action = Self::render_embedded_colors(ui, embedded, state.is_dark);
+                if !matches!(color_action, ItemAction::None) {
+                    action = color_action;
+                }
+            }
+        }
+
+        if let Some(notes) = item.notes.as_deref() {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(notes)
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(state.is_dark)),
+            );
+        }
+
+        action
+    }
+
+    fn render_paste_next_menu_items(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        if !state.paste_next_enabled || item.kind == ItemKind::Files {
+            return ItemAction::None;
+        }
+        let mut action = ItemAction::None;
+        let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
+        let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
+        if ui
+            .button(format!(
+                "{dir_arrow} Paste next from here ({shortcut_hint})"
+            ))
+            .clicked()
+        {
+            action = ItemAction::SetPasteNextMarker(item.id);
+            ui.close();
+        }
+        if let Some(cells) = crate::transform::extract_form_mode_cells(item) {
+            let count = cells.len();
+            if ui
+                .button(format!(
+                    "{} Form Mode: Queue {count} cells for Paste Next",
+                    icons::STACK
+                ))
+                .on_hover_text(
+                    "Paste each spreadsheet cell one-by-one using Paste Next (empty cells advance without pasting)",
+                )
+                .clicked()
+            {
+                action = ItemAction::StartFormQueue(item.id);
+                ui.close();
+            }
+        }
+        ui.separator();
+        action
+    }
+
+    fn attach_card_context_menu(
+        response: &egui::Response,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        let mut context_action = ItemAction::None;
+        response.context_menu(|ui| {
+            let paste_act = Self::render_paste_next_menu_items(ui, item, state);
+            if !matches!(paste_act, ItemAction::None) {
+                context_action = paste_act;
+            }
+            let menu_act = Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
+            if !matches!(menu_act, ItemAction::None) {
+                context_action = menu_act;
+            }
+        });
+        context_action
+    }
+
+    fn paint_card_overlays(
+        ui: &egui::Ui,
+        card_rect: egui::Rect,
+        rounding: egui::CornerRadius,
+        state: ItemRenderState,
+    ) {
+        if state.is_selected {
+            // Crisp vertical accent indicator along the left edge of the selected card
+            let strip_rect = egui::Rect::from_min_size(
+                egui::pos2(card_rect.min.x, card_rect.min.y + 3.0),
+                egui::vec2(3.0, (card_rect.height() - 6.0).max(4.0)),
+            );
+            ui.painter().rect_filled(
+                strip_rect,
+                egui::CornerRadius {
+                    nw: 2,
+                    ne: 0,
+                    sw: 2,
+                    se: 0,
+                },
+                crate::theme::accent_color(state.is_dark),
+            );
+        }
+
+        if state.is_pulse {
+            ui.painter().rect_stroke(
+                card_rect,
+                rounding,
+                egui::Stroke::new(2.0, crate::theme::success_color(state.is_dark)),
+                egui::StrokeKind::Inside,
+            );
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn render_clipboard_item(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        render_ctx: &mut CardRenderCtx<'_>,
+        state: ItemRenderState,
+    ) -> (ItemAction, bool) {
+        const DRAG_THRESHOLD_PX: f32 = 6.0;
+
+        let stroke = crate::theme::card_stroke(state.is_dark, state.is_selected);
+        let fill = crate::theme::card_fill(state.is_dark, state.is_selected);
+        let rounding = crate::theme::card_rounding();
+        let shadow = crate::theme::card_shadow(state.is_dark, state.is_selected);
+        let card_margin = if state.is_minimal {
+            egui::Margin::symmetric(8, 5)
+        } else {
+            egui::Margin::same(8)
+        };
+        let can_drag = crate::platform::native_drag_supported()
+            && crate::platform::is_item_draggable(item.kind);
+        let card_sense = if can_drag {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        };
+
+        let scope_resp = ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt(("history_card", item.id))
+                .sense(card_sense),
+            |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                egui::Frame::group(ui.style())
+                    .corner_radius(rounding)
+                    .stroke(stroke)
+                    .fill(fill)
+                    .shadow(shadow)
+                    .inner_margin(card_margin)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        Self::render_item_card_inner(ui, item, render_ctx, state)
+                    })
+                    .inner
+            },
+        );
+
+        let mut action = scope_resp.inner;
+        let card_resp = scope_resp.response;
+
+        if state.should_scroll {
+            card_resp.scroll_to_me(Some(egui::Align::Center));
+        }
+
+        let context_action =
+            Self::attach_card_context_menu(&card_resp, item, render_ctx.scripts, state);
+        if !matches!(context_action, ItemAction::None) {
+            action = context_action;
+        }
+
+        let double_clicked = card_resp.double_clicked();
+        if double_clicked && matches!(action, ItemAction::None) {
+            action = Self::item_copy_action(item);
+        }
+
+        if can_drag
+            && state.allow_drag
+            && matches!(action, ItemAction::None)
+            && card_resp.dragged_by(egui::PointerButton::Primary)
+        {
+            let drag_pos = render_ctx.ctx.input(|i| {
+                let origin = i.pointer.press_origin()?;
+                let current = i.pointer.interact_pos()?;
+                (origin.distance(current) >= DRAG_THRESHOLD_PX).then_some(current)
+            });
+            if let Some(pointer_pos) = drag_pos {
+                action = ItemAction::StartDrag {
+                    item_id: item.id,
+                    pointer_pos,
+                };
+            }
+        }
+
+        let clicked = card_resp.clicked()
+            || double_clicked
+            || card_resp.secondary_clicked()
+            || !matches!(action, ItemAction::None | ItemAction::Delete(_));
+
+        Self::paint_card_overlays(ui, card_resp.rect, rounding, state);
+
+        (action, clicked)
+    }
+
+    fn render_badge_meta(
+        ui: &mut egui::Ui,
+        meta: Option<&str>,
+        created_at: &str,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        if let Some(meta_text) = meta.filter(|s| !s.is_empty()) {
+            if ui.available_width() > 0.0 {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(meta_text)
+                            .size(10.0_f32)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    )
+                    .truncate(),
+                );
+            }
+        }
+
+        let relative = super::history_view::format_relative_time_from(created_at, now);
+        let ts_text = egui::RichText::new(format!("• {relative}"))
+            .size(10.0_f32)
+            .color(crate::theme::text_secondary(is_dark));
+        let galley = egui::WidgetText::from(ts_text).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        );
+        if galley.size().x <= ui.available_width() {
+            ui.add(egui::Label::new(galley).selectable(false))
+                .on_hover_text(created_at);
+        }
+    }
+
+    fn render_text_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let embedded = item.embedded_colors();
+        let color_hint = match embedded.len() {
+            0 => None,
+            1 => Some(format!("• {} 1 color", icons::PALETTE)),
+            n => Some(format!("• {} {n} colors", icons::PALETTE)),
+        };
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Text);
+        crate::theme::render_pill_tag(ui, icons::FILE_TEXT, "Text", text_c, bg_c, stroke_c);
+        Self::render_badge_meta(ui, color_hint.as_deref(), &item.created_at, is_dark, now);
+    }
+
+    fn render_url_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let host = item.url_host().unwrap_or_else(|| "link".to_string());
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Url);
+        crate::theme::render_pill_tag(ui, icons::LINK, "Link", text_c, bg_c, stroke_c);
+        let meta = format!("• {host}");
+        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+    }
+
+    fn render_code_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let (icon, lang_name) = item
+            .code_language()
+            .map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
+        let line_count = item.content.lines().count();
+        let embedded = item.embedded_colors();
+        let color_hint = match embedded.len() {
+            0 => String::new(),
+            1 => format!(" • {} 1 color", icons::PALETTE),
+            n => format!(" • {} {n} colors", icons::PALETTE),
+        };
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Code);
+        crate::theme::render_pill_tag(ui, icon, lang_name, text_c, bg_c, stroke_c);
+        let meta = format!("• {line_count} lines{color_hint}");
+        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+    }
+
+    fn render_color_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let hex = item
+            .parsed_color()
+            .map_or_else(|| item.content.clone(), crate::color::ParsedColor::to_hex);
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Color);
+        crate::theme::render_pill_tag(ui, icons::PALETTE, "Color", text_c, bg_c, stroke_c);
+        let meta = format!("• {hex}");
+        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+    }
+
+    fn render_secret_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let (text_c, bg_c, stroke_c) =
+            crate::theme::category_pill_colors(is_dark, ItemKind::Secret);
+        crate::theme::render_pill_tag(ui, icons::LOCK, "Secret", text_c, bg_c, stroke_c);
+        Self::render_badge_meta(ui, None, &item.created_at, is_dark, now);
+    }
+
+    fn render_image_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let dims = match (item.width, item.height) {
+            (Some(w), Some(h)) => format!("Image ({w}x{h})"),
+            _ => "Image".to_string(),
+        };
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Image);
+        crate::theme::render_pill_tag(ui, icons::IMAGE, &dims, text_c, bg_c, stroke_c);
+        Self::render_badge_meta(ui, None, &item.created_at, is_dark, now);
+    }
+
+    fn render_files_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        let count = item.file_refs().len();
+        let meta = if count == 1 {
+            "• 1 item".to_string()
+        } else {
+            format!("• {count} items")
+        };
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
+        crate::theme::render_pill_tag(ui, icons::FOLDER, "Files", text_c, bg_c, stroke_c);
+        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+    }
+
+    fn render_item_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) {
+        match item.kind {
+            ItemKind::Text => Self::render_text_badge(ui, item, is_dark, now),
+            ItemKind::Url => Self::render_url_badge(ui, item, is_dark, now),
+            ItemKind::Code => Self::render_code_badge(ui, item, is_dark, now),
+            ItemKind::Color => Self::render_color_badge(ui, item, is_dark, now),
+            ItemKind::Files => Self::render_files_badge(ui, item, is_dark, now),
+            ItemKind::Secret => Self::render_secret_badge(ui, item, is_dark, now),
+            ItemKind::Image => Self::render_image_badge(ui, item, is_dark, now),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn render_item_header(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        shortcut_num: Option<usize>,
+        is_selected: bool,
+        is_revealed: bool,
+        is_dark: bool,
+        now: jiff::civil::DateTime,
+    ) -> ItemAction {
+        Self::render_item_header_with_stack(
+            ui,
+            item,
+            "",
+            None,
+            ItemRenderState {
+                is_selected,
+                shortcut_num,
+                should_scroll: false,
+                is_revealed,
+                is_dark,
+                is_pulse: false,
+                paste_next_enabled: false,
+                is_next_marker: false,
+                form_progress: None,
+                is_newest_item: false,
+                is_minimal: false,
+                allow_drag: false,
+                stack_mode: super::StackMode::Lifo,
+                now,
+            },
+        )
+    }
+
+    fn render_form_progress_pill(
+        ui: &mut egui::Ui,
+        current: usize,
+        total: usize,
+        hotkey_badge: &str,
+        is_dark: bool,
+    ) {
+        let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, true);
+        let tip = format!(
+            "Form Mode active ({current}/{total}) — press {hotkey_badge} to paste cells sequentially"
+        );
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(bg_c)
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .inner_margin(egui::Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("FORM {current}/{total}"))
+                        .size(9.5_f32)
+                        .color(text_c)
+                        .strong(),
+                );
+            })
+            .response
+            .on_hover_text(tip);
+    }
+
+    fn render_next_marker_pill(
+        ui: &mut egui::Ui,
+        mode: super::StackMode,
+        hotkey_badge: &str,
+        is_dark: bool,
+    ) {
+        let is_fifo = mode == super::StackMode::Fifo;
+        let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, is_fifo);
+        let (label, tip) = if is_fifo {
+            (
+                "↑ NEXT",
+                format!(
+                    "Next to paste with {hotkey_badge} — pasting upward (oldest → newest, then back to LIFO)"
+                ),
+            )
+        } else {
+            (
+                "↓ NEXT",
+                format!("Next to paste with {hotkey_badge} — pasting downward (newest → oldest)"),
+            )
+        };
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(bg_c)
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .inner_margin(egui::Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(9.5_f32)
+                        .color(text_c)
+                        .strong(),
+                );
+            })
+            .response
+            .on_hover_text(tip);
+    }
+
+    fn render_item_header_left_meta(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        state: ItemRenderState,
+    ) {
+        if item.is_pinned {
+            ui.label(
+                egui::RichText::new(icons::PUSH_PIN)
+                    .size(12.0)
+                    .color(crate::theme::warning_color(state.is_dark)),
+            )
+            .on_hover_text("Pinned (protected from pruning & Clear All)");
+        }
+
+        if state.is_minimal && !state.is_selected && item.kind == ItemKind::Secret {
+            ui.label(
+                egui::RichText::new(icons::LOCK)
+                    .size(11.5)
+                    .color(crate::theme::warning_color(state.is_dark)),
+            )
+            .on_hover_text("Masked secret");
+        }
+
+        if let Some(label) = item.label.as_deref() {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(label)
+                        .size(if state.is_minimal { 12.0 } else { 13.5 })
+                        .strong()
+                        .color(crate::theme::text_primary(state.is_dark)),
+                )
+                .truncate(),
+            );
+            ui.add_space(4.0);
+        }
+
+        if !state.is_minimal || state.is_selected {
+            Self::render_item_badge(ui, item, state.is_dark, state.now);
+        }
+    }
+
+    fn render_item_header_with_stack(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        paste_next_badge: &str,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+
+        ui.horizontal(|ui| {
+            // Lay out right-aligned actions first so the left-aligned badge/metadata
+            // receives the exact remaining width and can hide the timestamp when
+            // dynamic action buttons would otherwise overlap it.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(num) = state.shortcut_num {
+                    Self::render_shortcut_badge(ui, num, state.is_selected, state.is_dark);
+                }
+
+                if let Some((current, total)) = state.form_progress {
+                    Self::render_form_progress_pill(
+                        ui,
+                        current,
+                        total,
+                        paste_next_badge,
+                        state.is_dark,
+                    );
+                } else if state.paste_next_enabled && state.is_next_marker {
+                    Self::render_next_marker_pill(
+                        ui,
+                        state.stack_mode,
+                        paste_next_badge,
+                        state.is_dark,
+                    );
+                }
+
+                action = Self::render_item_header_actions(ui, item, scripts, state);
+
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    Self::render_item_header_left_meta(ui, item, state);
+                });
+            });
+        });
+
+        action
+    }
+
+    fn render_shortcut_badge(ui: &mut egui::Ui, num: usize, is_selected: bool, is_dark: bool) {
+        let shortcut_str = crate::platform::format_item_shortcut(num);
+
+        let (text_c, bg_c, stroke_c) = crate::theme::shortcut_badge_colors(is_dark, is_selected);
+
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(bg_c)
+            .stroke(egui::Stroke::new(1.0_f32, stroke_c))
+            .inner_margin(egui::Margin::symmetric(5, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(shortcut_str)
+                        .size(9.5_f32)
+                        .color(text_c)
+                        .strong(),
+                );
+            });
+    }
+
+    fn render_item_header_actions(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+
+        let mut overflow_action = ItemAction::None;
+        ui.menu_button("⋯", |ui| {
+            let paste_act = Self::render_paste_next_menu_items(ui, item, state);
+            if !matches!(paste_act, ItemAction::None) {
+                overflow_action = paste_act;
+            }
+            let menu_action =
+                Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
+            if !matches!(menu_action, ItemAction::None) {
+                overflow_action = menu_action;
+            }
+        });
+        if !matches!(overflow_action, ItemAction::None) {
+            action = overflow_action;
+        }
+
+        let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
+        if !matches!(eye_action, ItemAction::None) {
+            action = eye_action;
+        }
+
+        if state.is_minimal {
+            return action;
+        }
+
+        let marker_action = Self::render_paste_next_hover_button(ui, item, state);
+        if !matches!(marker_action, ItemAction::None) {
+            action = marker_action;
+        }
+
+        if !state.is_selected {
+            return action;
+        }
+
+        if ui
+            .small_button(icons::button_icon(icons::TRASH))
+            .on_hover_text("Delete entry (Delete or Cmd+Backspace)")
+            .clicked()
+        {
+            action = ItemAction::Delete(item.id);
+        }
+
+        let lock_action = Self::render_secret_toggle_button(ui, item);
+        if !matches!(lock_action, ItemAction::None) {
+            action = lock_action;
+        }
+
+        if ui
+            .small_button(icons::button_icon(icons::PENCIL))
+            .on_hover_text("Edit annotation (F2)")
+            .clicked()
+        {
+            action = ItemAction::EditAnnotation(item.id);
+        }
+
+        let pin_tip = if item.is_pinned {
+            "Unpin item"
+        } else {
+            "Pin item (keep from pruning & Clear All)"
+        };
+        let pin_text = if item.is_pinned {
+            icons::button_icon(icons::PUSH_PIN)
+                .color(crate::theme::warning_color(ui.visuals().dark_mode))
+        } else {
+            icons::button_icon(icons::PUSH_PIN)
+        };
+        if ui.small_button(pin_text).on_hover_text(pin_tip).clicked() {
+            action = ItemAction::TogglePin(item.id);
+        }
+
+        if ui
+            .small_button(format!("{} Copy", icons::COPY))
+            .on_hover_text("Copy back to clipboard (Enter)")
+            .clicked()
+        {
+            action = Self::item_copy_action(item);
+        }
+
+        let extra_action = Self::render_kind_extra_buttons(ui, item);
+        if !matches!(extra_action, ItemAction::None) {
+            action = extra_action;
+        }
+
+        action
+    }
+
+    fn render_paste_next_hover_button(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        let show_quick_actions = state.is_selected || ui.rect_contains_pointer(ui.max_rect());
+        if item.kind == ItemKind::Files
+            || !(state.paste_next_enabled && !state.is_next_marker && show_quick_actions)
+        {
+            return ItemAction::None;
+        }
+        let is_fifo_target = !state.is_newest_item;
+        let (text_c, bg_c, stroke_c) =
+            crate::theme::paste_stack_pill_colors(state.is_dark, is_fifo_target);
+        let (arrow, tip) = if state.is_newest_item {
+            (
+                "↓",
+                format!(
+                    "Paste next from here — LIFO ({}+Shift+M)",
+                    crate::platform::PRIMARY_MODIFIER_NAME
+                ),
+            )
+        } else {
+            (
+                "↑",
+                format!(
+                    "Paste next from here — FIFO ({}+Shift+M)",
+                    crate::platform::PRIMARY_MODIFIER_NAME
+                ),
+            )
+        };
+        let btn = egui::Button::new(egui::RichText::new(arrow).size(11.0).color(text_c).strong())
+            .fill(bg_c)
+            .stroke(egui::Stroke::new(1.0, stroke_c))
+            .corner_radius(crate::theme::pill_rounding())
+            .small();
+        if ui.add(btn).on_hover_text(tip).clicked() {
+            ItemAction::SetPasteNextMarker(item.id)
+        } else {
+            ItemAction::None
+        }
+    }
+
+    pub(super) fn render_secret_reveal_button(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_revealed: bool,
+    ) -> ItemAction {
+        if item.kind == ItemKind::Secret {
+            let (eye_icon, eye_tip) = if is_revealed {
+                (icons::EYE_SLASH, "Mask secret")
+            } else {
+                (icons::EYE, "Reveal secret")
+            };
+            if ui
+                .small_button(icons::button_icon(eye_icon))
+                .on_hover_text(eye_tip)
+                .clicked()
+            {
+                return ItemAction::ToggleRevealSecret(item.id);
+            }
+        }
+        ItemAction::None
+    }
+
+    pub(super) fn render_secret_toggle_button(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+    ) -> ItemAction {
+        if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
+            let is_secret = item.kind == ItemKind::Secret;
+            let (lock_icon, lock_tip) = if is_secret {
+                (
+                    icons::LOCK_OPEN,
+                    format!(
+                        "Unmark as Secret ({}+L)",
+                        crate::platform::PRIMARY_MODIFIER_NAME
+                    ),
+                )
+            } else {
+                (
+                    icons::LOCK,
+                    format!(
+                        "Mask as Secret (hide content & auto-clear on copy, {}+L)",
+                        crate::platform::PRIMARY_MODIFIER_NAME
+                    ),
+                )
+            };
+            if ui
+                .small_button(icons::button_icon(lock_icon))
+                .on_hover_text(lock_tip)
+                .clicked()
+            {
+                return ItemAction::ToggleSecret(item.id, !is_secret);
+            }
+        }
+        ItemAction::None
+    }
+
+    pub(super) fn item_copy_action(item: &ClipboardItem) -> ItemAction {
+        match item.kind {
+            ItemKind::Text | ItemKind::Url | ItemKind::Code | ItemKind::Color => {
+                ItemAction::CopyText(item.content.clone())
+            }
+            ItemKind::Secret => ItemAction::CopySecret(item.content.clone()),
+            ItemKind::Image => ItemAction::CopyImage(item.id),
+            ItemKind::Files => ItemAction::CopyFiles(item.content.clone()),
+        }
+    }
+
+    fn render_kind_extra_buttons(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
+        let mut action = if item.kind == ItemKind::Url
+            && ui
+                .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
+                .on_hover_text("Open link in default browser")
+                .clicked()
+        {
+            ItemAction::OpenBrowser(item.content.trim().to_string())
+        } else {
+            ItemAction::None
+        };
+
+        if item.code_language() == Some(crate::code::CodeLanguage::Json) {
+            if let Some(pretty) = crate::code::format_json(&item.content) {
+                if ui
+                    .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
+                    .on_hover_text("Copy formatted JSON with indentation")
+                    .clicked()
+                {
+                    action = ItemAction::CopyTransformed {
+                        content: pretty,
+                        toast: format!("{} Copied formatted JSON to clipboard!", icons::CHECK),
+                        is_secret: item.kind == ItemKind::Secret,
+                    };
+                }
+            }
+        }
+
+        if crate::transform::has_strippable_formatting(item)
+            && ui
+                .small_button(format!("{} Raw", icons::FILE_TEXT))
+                .on_hover_text(
+                    "Copy stripped plain text (no HTML, Markdown, or ANSI formatting, Shift+Enter)",
+                )
+                .clicked()
+        {
+            let raw = crate::transform::strip_source_formatting(&item.content);
+            action = ItemAction::CopyTransformed {
+                content: raw,
+                toast: format!("{} Copied raw plain text to clipboard!", icons::CHECK),
+                is_secret: item.kind == ItemKind::Secret,
+            };
+        }
+
+        if item.kind == ItemKind::Image
+            && crate::platform::supports_image_ocr()
+            && ui
+                .small_button(format!("{} Extract Text", icons::FILE_TEXT))
+                .on_hover_text("Extract text from image using on-device OCR")
+                .clicked()
+        {
+            action = ItemAction::ExtractTextFromImage(item.id);
+        }
+
+        action
+    }
+
+    fn render_secret_content(ui: &mut egui::Ui, content: &str, is_revealed: bool, is_dark: bool) {
+        let warn_c = crate::theme::warning_color(is_dark);
+
+        let bg_fill = themed_rgba(is_dark, [36, 28, 16, 140], [254, 249, 238, 220]);
+        let stroke = egui::Stroke::new(
+            1.0,
+            themed_rgba(is_dark, [120, 90, 40, 140], [230, 200, 140, 200]),
+        );
+
+        egui::Frame::new()
+            .fill(bg_fill)
+            .stroke(stroke)
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                if is_revealed {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{} Sensitive", icons::WARNING))
+                                .size(10.5)
+                                .color(warn_c)
+                                .strong(),
+                        );
+                        ui.label(
+                            egui::RichText::new("• Double-click to copy")
+                                .size(10.0)
+                                .color(crate::theme::text_secondary(is_dark)),
+                        );
+                    });
+                    ui.add_space(4.0);
+
+                    let display = Self::format_display_preview(content, 180);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(display)
+                                .monospace()
+                                .size(12.0)
+                                .color(crate::theme::text_primary(is_dark)),
+                        )
+                        .wrap(),
+                    );
+                } else {
+                    let char_count = content.chars().count().clamp(8, 24);
+                    let mut bullet_groups = Vec::new();
+                    let mut remaining = char_count;
+                    while remaining > 0 {
+                        let chunk = remaining.min(4);
+                        bullet_groups.push("•".repeat(chunk));
+                        remaining -= chunk;
+                    }
+                    let bullets_display = bullet_groups.join("  ");
+
+                    ui.horizontal(|ui| {
+                        ui.label(icons::outlined(icons::LOCK).size(14.0).color(warn_c));
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(bullets_display)
+                                .monospace()
+                                .size(13.0)
+                                .strong()
+                                .color(warn_c),
+                        );
+                    });
+
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new("Encrypted vault entry • Double-click to copy")
+                            .size(10.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                }
+            });
+    }
+
+    fn render_code_header_bar(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        lang: crate::code::CodeLanguage,
+        is_dark: bool,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+        ui.horizontal(|ui| {
+            let (dot_rect, _) =
+                ui.allocate_exact_size(egui::vec2(36.0, 10.0), egui::Sense::hover());
+            let p = ui.painter();
+            let cy = dot_rect.center().y;
+            let r = 3.5_f32;
+            p.circle_filled(
+                egui::pos2(dot_rect.min.x + 4.0, cy),
+                r,
+                egui::Color32::from_rgb(255, 95, 86),
+            );
+            p.circle_filled(
+                egui::pos2(dot_rect.min.x + 15.0, cy),
+                r,
+                egui::Color32::from_rgb(255, 189, 46),
+            );
+            p.circle_filled(
+                egui::pos2(dot_rect.min.x + 26.0, cy),
+                r,
+                egui::Color32::from_rgb(39, 201, 63),
+            );
+
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(lang.name())
+                    .monospace()
+                    .size(10.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+
+            if lang == crate::code::CodeLanguage::Json {
+                if let Some(pretty) = crate::code::format_json(&item.content) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
+                            .on_hover_text("Copy formatted JSON with indentation")
+                            .clicked()
+                        {
+                            action = ItemAction::CopyTransformed {
+                                content: pretty,
+                                toast: format!(
+                                    "{} Copied formatted JSON to clipboard!",
+                                    icons::CHECK
+                                ),
+                                is_secret: item.kind == ItemKind::Secret,
+                            };
+                        }
+                    });
+                }
+            }
+        });
+        action
+    }
+
+    fn render_code_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) -> ItemAction {
+        let lang = item
+            .code_language()
+            .unwrap_or(crate::code::CodeLanguage::Rust);
+
+        let mut action = ItemAction::None;
+
+        let canvas_fill = if is_dark {
+            egui::Color32::from_rgb(20, 21, 26)
+        } else {
+            egui::Color32::from_rgb(243, 244, 248)
+        };
+        let canvas_stroke = if is_dark {
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(45, 48, 58))
+        } else {
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(218, 220, 228))
+        };
+
+        egui::Frame::canvas(ui.style())
+            .corner_radius(6)
+            .fill(canvas_fill)
+            .stroke(canvas_stroke)
+            .inner_margin(egui::Margin {
+                left: 8,
+                right: 8,
+                top: 6,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
+                action = Self::render_code_header_bar(ui, item, lang, is_dark);
+
+                ui.add_space(3.0);
+                let sep_color = if is_dark {
+                    egui::Color32::from_rgb(38, 40, 48)
+                } else {
+                    egui::Color32::from_rgb(228, 230, 236)
+                };
+                let (sep_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 1.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect_filled(sep_rect, 0, sep_color);
+                ui.add_space(4.0);
+
+                let preview: String = item
+                    .content
+                    .lines()
+                    .take(8)
+                    .collect::<Vec<&str>>()
+                    .join("\n");
+                let has_more = item.content.lines().count() > 8;
+                let display_text = if has_more {
+                    format!("{preview}\n// ... (more lines)")
+                } else {
+                    preview
+                };
+
+                // Skip syntax highlighting for offscreen code cards so summoning a large history
+                // stays fast; plain monospace preserves identical line height for scrolling.
+                let approx_rect = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width().max(1.0), 140.0),
+                );
+                if ui.is_rect_visible(approx_rect) {
+                    let job =
+                        crate::code::highlight_code(ui.ctx(), ui.style(), &display_text, lang);
+                    ui.add(egui::Label::new(job));
+                } else {
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(&display_text).monospace().size(11.5),
+                    ));
+                }
+            });
+
+        action
+    }
+
+    fn render_color_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) -> ItemAction {
+        let Some(parsed) = item.parsed_color() else {
+            Self::render_text_content(ui, &item.content, is_dark);
+            return ItemAction::None;
+        };
+
+        let mut action = ItemAction::None;
+
+        ui.horizontal(|ui| {
+            Self::render_color_swatch(ui, parsed);
+
+            ui.vertical(|ui| {
+                Self::render_color_hex_row(ui, parsed, is_dark);
+
+                let btn_action = Self::render_color_format_buttons(ui, parsed, &item.content);
+                if !matches!(btn_action, ItemAction::None) {
+                    action = btn_action;
+                }
+            });
+        });
+
+        action
+    }
+
+    fn render_color_hex_row(ui: &mut egui::Ui, parsed: crate::color::ParsedColor, is_dark: bool) {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(parsed.to_hex())
+                    .monospace()
+                    .strong()
+                    .color(crate::theme::text_primary(is_dark)),
+            );
+
+            let opacity_pct = u32::from(parsed.a) * 100 / 255;
+            let opacity_note = if parsed.a < 255 {
+                format!(" • {opacity_pct}% alpha")
+            } else {
+                String::new()
+            };
+
+            ui.label(
+                egui::RichText::new(format!("{}{}", parsed.to_rgb_string(), opacity_note))
+                    .monospace()
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        });
+    }
+
+    fn render_basic_color_copy_buttons(
+        ui: &mut egui::Ui,
+        color: crate::color::ParsedColor,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+        for (btn_label, value, kind_label) in [
+            ("# HEX", color.to_hex(), "HEX"),
+            ("RGB", color.to_rgb_string(), "RGB"),
+            ("HSL", color.to_hsl_string(), "HSL"),
+        ] {
+            if ui
+                .small_button(btn_label)
+                .on_hover_text(format!("Copy {value}"))
+                .clicked()
+            {
+                action = ItemAction::CopyColor(value, kind_label.to_string());
+            }
+        }
+        action
+    }
+
+    fn render_color_format_buttons(
+        ui: &mut egui::Ui,
+        parsed: crate::color::ParsedColor,
+        raw_content: &str,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+        ui.horizontal(|ui| {
+            action = Self::render_basic_color_copy_buttons(ui, parsed);
+
+            if crate::color::is_eight_digit_hex(raw_content) {
+                if let Some(argb) = crate::color::parse_argb_hex(raw_content) {
+                    if ui
+                        .small_button("ARGB")
+                        .on_hover_text("Copy as Android/Flutter ARGB (AARRGGBB)")
+                        .clicked()
+                    {
+                        action = ItemAction::CopyColor(argb.to_rgb_string(), "ARGB".to_string());
+                    }
+                }
+            }
+        });
+        action
+    }
+
+    fn paint_color_swatch(
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        parsed: crate::color::ParsedColor,
+        r_radius: u8,
+    ) {
+        if parsed.a == 255 {
+            // Fully opaque color: clean solid rounded fill
+            painter.rect_filled(rect, r_radius, parsed.to_color32());
+        } else {
+            // Semi-transparent color:
+            // Left half: Pure opaque base color (clearly identifies true hue)
+            // Right half: Translucent color rendered over a standard light checkerboard
+            let half_w = rect.width() / 2.0;
+            let left_rect = egui::Rect::from_min_size(rect.min, egui::vec2(half_w, rect.height()));
+            let right_rect = egui::Rect::from_min_size(
+                rect.min + egui::vec2(half_w, 0.0),
+                egui::vec2(half_w, rect.height()),
+            );
+
+            // Left half: Opaque base color
+            painter.rect_filled(
+                left_rect,
+                egui::CornerRadius {
+                    nw: r_radius,
+                    ne: 0,
+                    sw: r_radius,
+                    se: 0,
+                },
+                egui::Color32::from_rgb(parsed.r, parsed.g, parsed.b),
+            );
+
+            // Right half: Light checkerboard base
+            painter.rect_filled(
+                right_rect,
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: r_radius,
+                    sw: 0,
+                    se: r_radius,
+                },
+                egui::Color32::from_gray(245),
+            );
+
+            let cell = (rect.height() / 4.0).clamp(3.0, 6.0);
+            let q_top_left = egui::Rect::from_min_size(right_rect.min, egui::vec2(cell, cell));
+            let q_mid = egui::Rect::from_min_size(
+                right_rect.min + egui::vec2(cell, cell),
+                egui::vec2(cell, cell),
+            );
+            painter.rect_filled(q_top_left, 0, egui::Color32::from_gray(190));
+            painter.rect_filled(q_mid, 0, egui::Color32::from_gray(190));
+
+            // Alpha overlay on right half
+            painter.rect_filled(
+                right_rect,
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: r_radius,
+                    sw: 0,
+                    se: r_radius,
+                },
+                parsed.to_color32(),
+            );
+
+            // Subtle divider line between opaque and alpha preview
+            painter.line_segment(
+                [
+                    egui::pos2(rect.min.x + half_w, rect.min.y),
+                    egui::pos2(rect.min.x + half_w, rect.max.y),
+                ],
+                egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(50)),
+            );
+        }
+
+        // Tactile enameled tile sheen on top 38%
+        if rect.height() >= 12.0 && rect.width() >= 12.0 {
+            let sheen_h = (rect.height() * 0.38).round().max(3.0);
+            let sheen_rect = egui::Rect::from_min_size(
+                rect.min + egui::vec2(1.0, 1.0),
+                egui::vec2(rect.width() - 2.0, sheen_h),
+            );
+            painter.rect_filled(
+                sheen_rect,
+                egui::CornerRadius {
+                    nw: r_radius.saturating_sub(1),
+                    ne: r_radius.saturating_sub(1),
+                    sw: 0,
+                    se: 0,
+                },
+                egui::Color32::from_white_alpha(32),
+            );
+        }
+
+        // Crisp double border: dark inner shadow stroke + soft white outer highlight
+        painter.rect_stroke(
+            rect,
+            r_radius,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(35)),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            rect,
+            r_radius,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(45)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    fn render_color_tooltip(ui: &mut egui::Ui, parsed: crate::color::ParsedColor) {
+        if parsed.a == 255 {
+            ui.label(format!("Color: {}", parsed.to_hex()));
+            ui.label(format!("RGB: {}", parsed.to_rgb_string()));
+            ui.label(format!("HSL: {}", parsed.to_hsl_string()));
+        } else {
+            let opacity_pct = u32::from(parsed.a) * 100 / 255;
+            ui.label(format!(
+                "Left: 100% Opaque (#{:02X}{:02X}{:02X})",
+                parsed.r, parsed.g, parsed.b
+            ));
+            ui.label(format!("Right: {opacity_pct}% Opacity over light canvas"));
+            ui.label(format!("RGBA: {}", parsed.to_rgb_string()));
+            ui.label(format!("HSLA: {}", parsed.to_hsl_string()));
+        }
+    }
+
+    fn render_color_swatch(ui: &mut egui::Ui, parsed: crate::color::ParsedColor) {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 34.0), egui::Sense::hover());
+        Self::paint_color_swatch(ui.painter(), rect, parsed, 6);
+        response.on_hover_ui(|ui| {
+            Self::render_color_tooltip(ui, parsed);
+        });
+    }
+
+    fn render_mini_color_swatch(
+        ui: &mut egui::Ui,
+        parsed: crate::color::ParsedColor,
+    ) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 16.0), egui::Sense::click());
+        Self::paint_color_swatch(ui.painter(), rect, parsed, 3);
+        response.on_hover_ui(|ui| {
+            Self::render_color_tooltip(ui, parsed);
+        })
+    }
+
+    fn render_embedded_colors(
+        ui: &mut egui::Ui,
+        colors: &[crate::color::ParsedColor],
+        is_dark: bool,
+    ) -> ItemAction {
+        const VISIBLE: usize = 3;
+        let mut action = ItemAction::None;
+
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{} Colors:", icons::PALETTE))
+                    .size(11.0)
+                    .color(crate::theme::warning_color(is_dark))
+                    .strong(),
+            );
+
+            let (bg, stroke) = if is_dark {
+                (
+                    egui::Color32::from_white_alpha(8),
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(24)),
+                )
+            } else {
+                (
+                    egui::Color32::from_black_alpha(10),
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(25)),
+                )
+            };
+
+            for &color in colors.iter().take(VISIBLE) {
+                let chip_action = Self::render_embedded_color_chip(ui, color, bg, stroke, is_dark);
+                if !matches!(chip_action, ItemAction::None) {
+                    action = chip_action;
+                }
+            }
+            if colors.len() > VISIBLE {
+                egui::CollapsingHeader::new(format!("{} more colors", colors.len() - VISIBLE))
+                    .id_salt(("more_colors", colors.len(), colors[0].to_hex()))
+                    .show(ui, |ui| {
+                        for &color in &colors[VISIBLE..] {
+                            let chip_action =
+                                Self::render_embedded_color_chip(ui, color, bg, stroke, is_dark);
+                            if !matches!(chip_action, ItemAction::None) {
+                                action = chip_action;
+                            }
+                        }
+                    });
+            }
+        });
+
+        action
+    }
+
+    fn render_embedded_color_chip(
+        ui: &mut egui::Ui,
+        color: crate::color::ParsedColor,
+        bg: egui::Color32,
+        stroke: egui::Stroke,
+        is_dark: bool,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+        egui::Frame::new()
+            .fill(bg)
+            .stroke(stroke)
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(5, 2))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let swatch_res = Self::render_mini_color_swatch(ui, color);
+                    if swatch_res.clicked() {
+                        action = ItemAction::CopyColor(color.to_hex(), "HEX".to_string());
+                    } else if swatch_res.hovered() {
+                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                    }
+
+                    let hex_label = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(color.to_hex())
+                                .monospace()
+                                .size(11.0)
+                                .strong()
+                                .color(crate::theme::text_primary(is_dark)),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if hex_label.clicked() {
+                        action = ItemAction::CopyColor(color.to_hex(), "HEX".to_string());
+                    } else if hex_label.hovered() {
+                        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                    }
+
+                    let format_action = Self::render_basic_color_copy_buttons(ui, color);
+                    if !matches!(format_action, ItemAction::None) {
+                        action = format_action;
+                    }
+                    if color.a < 255
+                        && ui
+                            .small_button("ARGB")
+                            .on_hover_text("Copy as Android/Flutter ARGB")
+                            .clicked()
+                    {
+                        let argb_hex = format!(
+                            "#{:02X}{:02X}{:02X}{:02X}",
+                            color.a, color.r, color.g, color.b
+                        );
+                        action = ItemAction::CopyColor(argb_hex, "ARGB".to_string());
+                    }
+                });
+            });
+        action
+    }
+
+    pub(super) fn format_display_preview(content: &str, max_chars: usize) -> String {
+        let mut out = String::with_capacity(content.len().min(max_chars * 4));
+        let mut count = 0;
+        let mut truncated = false;
+        for ch in content.chars() {
+            // Strip invisible Unicode variation selectors and zero-width chars that
+            // egui's font rasterizer renders as missing-glyph tofu boxes (□).
+            if matches!(
+                ch,
+                '\u{FE0E}' | '\u{FE0F}' | '\u{200B}' | '\u{200D}' | '\u{FEFF}'
+            ) {
+                continue;
+            }
+            if count >= max_chars {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+        }
+        if truncated {
+            out.push_str("...");
+        }
+        out
+    }
+
+    fn render_url_content(ui: &mut egui::Ui, content: &str, is_dark: bool) -> ItemAction {
+        let trimmed = content.trim();
+        let (host, path_display) = url::Url::parse(trimmed).map_or_else(
+            |_| ("link".to_string(), trimmed.to_string()),
+            |parsed_url| {
+                let h = parsed_url.host_str().unwrap_or("link").to_string();
+                let mut p = parsed_url.path().to_string();
+                if let Some(q) = parsed_url.query() {
+                    p.push('?');
+                    p.push_str(q);
+                }
+                if p == "/" {
+                    p = String::new();
+                }
+                (h, p)
+            },
+        );
+
+        let mut action = ItemAction::None;
+        let link_color = crate::theme::link_color(is_dark);
+
+        let bg_fill = themed_rgba(is_dark, [20, 35, 60, 60], [235, 243, 255, 180]);
+        let stroke = egui::Stroke::new(
+            1.0,
+            themed_rgba(is_dark, [40, 70, 120, 70], [180, 210, 250, 180]),
+        );
+
+        egui::Frame::new()
+            .fill(bg_fill)
+            .stroke(stroke)
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(icons::outlined(icons::LINK).size(13.0).color(link_color));
+
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(&host)
+                            .size(12.5)
+                            .strong()
+                            .color(link_color),
+                    ));
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
+                            .on_hover_text("Open link in default browser")
+                            .clicked()
+                        {
+                            action = ItemAction::OpenBrowser(trimmed.to_string());
+                        }
+                    });
+                });
+
+                if !path_display.is_empty() {
+                    ui.add_space(2.0);
+                    let display_path = Self::format_display_preview(&path_display, 120);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(display_path)
+                                .size(11.0)
+                                .line_height(Some(15.0))
+                                .color(crate::theme::text_secondary(is_dark)),
+                        )
+                        .wrap(),
+                    );
+                }
+            });
+
+        action
+    }
+
+    fn render_text_content(ui: &mut egui::Ui, content: &str, is_dark: bool) {
+        let preview = Self::format_display_preview(content, 180);
+
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(preview)
+                    .size(12.5)
+                    .line_height(Some(17.0))
+                    .color(crate::theme::text_primary(is_dark)),
+            )
+            .wrap(),
+        );
+    }
+
+    fn image_preview_size(width: Option<u32>, height: Option<u32>) -> egui::Vec2 {
+        const MAX_W: f32 = 340.0;
+        const MAX_H: f32 = 160.0;
+        match (width, height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => {
+                #[allow(clippy::cast_precision_loss)]
+                let (w, h) = (w as f32, h as f32);
+                let scale = (MAX_W / w).min(MAX_H / h).min(1.0);
+                egui::vec2(w * scale, h * scale)
+            }
+            _ => egui::vec2(MAX_W, 120.0),
+        }
+    }
+
+    fn render_image_content(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        db: &Database,
+        texture_cache: &mut ImageTextureCache,
+        image_decode_budget: &mut usize,
+        ctx: &egui::Context,
+        is_dark: bool,
+    ) {
+        let preview_size = Self::image_preview_size(item.width, item.height);
+        let preview_rect = egui::Rect::from_min_size(ui.cursor().min, preview_size);
+        let is_visible = ui.is_rect_visible(preview_rect);
+
+        if !texture_cache.is_cached(item.id) {
+            if !is_visible {
+                // Offscreen image: reserve exact layout space without fetching or decoding PNG.
+                ui.allocate_exact_size(preview_size, egui::Sense::hover());
+                if let (Some(w), Some(h)) = (item.width, item.height) {
+                    ui.label(
+                        egui::RichText::new(format!("{w} × {h} px"))
+                            .size(10.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                }
+                return;
+            }
+            if *image_decode_budget == 0 {
+                // Defer remaining visible image decodes to the next frame for instant first paint.
+                ui.allocate_exact_size(preview_size, egui::Sense::hover());
+                if let (Some(w), Some(h)) = (item.width, item.height) {
+                    ui.label(
+                        egui::RichText::new(format!("{w} × {h} px"))
+                            .size(10.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                }
+                ctx.request_repaint();
+                return;
+            }
+            *image_decode_budget -= 1;
+        }
+
+        let texture = texture_cache.get_or_load(item.id, db, ctx);
+
+        if let Some(texture) = texture {
+            ui.add(egui::Image::new(texture).max_size(egui::vec2(340.0, 160.0)));
+
+            if let (Some(w), Some(h)) = (item.width, item.height) {
+                ui.label(
+                    egui::RichText::new(format!("{w} × {h} px"))
+                        .size(10.0)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+            }
+        } else {
+            ui.label(
+                egui::RichText::new("Failed to load image preview")
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+    }
+
+    fn render_files_content(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_dark: bool,
+        is_minimal: bool,
+    ) {
+        const MAX_PREVIEW_FILES: usize = 3;
+
+        let files = item.file_refs();
+        if files.is_empty() {
+            ui.label(
+                egui::RichText::new("Invalid file reference entry")
+                    .size(11.5)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+            return;
+        }
+
+        let (accent_c, _, _) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
+        let text_primary = crate::theme::text_primary(is_dark);
+        let text_secondary = crate::theme::text_secondary(is_dark);
+
+        if is_minimal {
+            let first = &files[0];
+            let icon = if first.is_dir_hint {
+                icons::FOLDER
+            } else {
+                icons::FILE_GENERIC
+            };
+            let summary = if files.len() > 1 {
+                format!("{}  (+{} more)", first.display_name, files.len() - 1)
+            } else {
+                first.display_name.clone()
+            };
+            ui.horizontal(|ui| {
+                ui.label(icons::outlined(icon).size(12.5).color(accent_c));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(summary).size(12.0).color(text_primary))
+                        .truncate(),
+                );
+            });
+            return;
+        }
+
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for entry in files.iter().take(MAX_PREVIEW_FILES) {
+                let icon = if entry.is_dir_hint {
+                    icons::FOLDER
+                } else {
+                    icons::FILE_GENERIC
+                };
+                ui.horizontal(|ui| {
+                    ui.label(icons::outlined(icon).size(13.0).color(accent_c));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&entry.display_name)
+                                .size(12.0)
+                                .color(text_primary),
+                        )
+                        .truncate(),
+                    );
+                });
+            }
+            if files.len() > MAX_PREVIEW_FILES {
+                let remaining = files.len() - MAX_PREVIEW_FILES;
+                ui.label(
+                    egui::RichText::new(format!("and {remaining} more"))
+                        .size(11.0)
+                        .italics()
+                        .color(text_secondary),
+                );
+            }
+        });
+    }
+}
+
+const fn themed_rgba(is_dark: bool, dark: [u8; 4], light: [u8; 4]) -> egui::Color32 {
+    let [r, g, b, a] = if is_dark { dark } else { light };
+    egui::Color32::from_rgba_premultiplied(r, g, b, a)
+}

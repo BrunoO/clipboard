@@ -1,0 +1,427 @@
+//! Card transform, custom script, security, and footer context-menu rendering.
+
+use super::history_view::ItemAction;
+use super::ClipboardApp;
+use crate::db::{ClipboardItem, ItemKind};
+use crate::icons;
+use eframe::egui;
+
+impl ClipboardApp {
+    pub(super) fn render_card_transform_menu(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_revealed: bool,
+        scripts: Option<&crate::script::ScriptRegistry>,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+
+        let image_action = Self::render_transform_menu_image_section(ui, item, scripts);
+        if !matches!(image_action, ItemAction::None) {
+            action = image_action;
+        }
+
+        let transform_action =
+            Self::render_transform_menu_text_sections(ui, item, is_revealed, scripts);
+        if !matches!(transform_action, ItemAction::None) {
+            action = transform_action;
+        }
+
+        let security_action = Self::render_transform_menu_security_section(ui, item, is_revealed);
+        if !matches!(security_action, ItemAction::None) {
+            action = security_action;
+        }
+
+        let footer_action = Self::render_transform_menu_footer_actions(ui, item);
+        if !matches!(footer_action, ItemAction::None) {
+            action = footer_action;
+        }
+
+        action
+    }
+
+    fn render_transform_menu_image_section(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+    ) -> ItemAction {
+        if item.kind != ItemKind::Image {
+            return ItemAction::None;
+        }
+
+        let mut action = ItemAction::None;
+        let mut rendered_any = false;
+
+        if crate::platform::supports_image_ocr() {
+            rendered_any = true;
+            if ui
+                .button(format!("{} Extract Text", icons::FILE_TEXT))
+                .on_hover_text("Extract text from image using on-device OCR")
+                .clicked()
+            {
+                ui.close();
+                action = ItemAction::ExtractTextFromImage(item.id);
+            }
+        }
+
+        let image_scripts: Vec<&crate::script::CustomScript> = scripts
+            .map(|reg| {
+                reg.scripts()
+                    .iter()
+                    .filter(|s| {
+                        s.target == crate::script::ScriptTarget::Image && reg.applies_to(s, item)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !image_scripts.is_empty() {
+            rendered_any = true;
+            ui.menu_button("Image Scripts", |ui| {
+                for script in image_scripts {
+                    let resp = ui.button(format!("{} {}", icons::CODE, script.name));
+                    let clicked = resp.clicked();
+                    resp.on_hover_ui(|ui| {
+                        ui.set_max_width(320.0);
+                        ui.label(&script.tooltip);
+                        ui.label(
+                            egui::RichText::new(format!("Rhai image script · {}", script.filename))
+                                .small()
+                                .weak(),
+                        );
+                    });
+                    if clicked {
+                        ui.close();
+                        action = ItemAction::RunImageScript {
+                            item_id: item.id,
+                            script_filename: script.filename.clone(),
+                        };
+                    }
+                }
+            });
+        }
+
+        if rendered_any {
+            ui.separator();
+        }
+        action
+    }
+
+    fn render_transform_menu_text_sections(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_revealed: bool,
+        scripts: Option<&crate::script::ScriptRegistry>,
+    ) -> ItemAction {
+        if matches!(item.kind, ItemKind::Image | ItemKind::Files) {
+            return ItemAction::None;
+        }
+
+        let mut action = ItemAction::None;
+        let applicable: Vec<crate::transform::TextTransform> = crate::transform::TextTransform::ALL
+            .iter()
+            .copied()
+            .filter(|t| t.applies_to(item))
+            .collect();
+
+        let categories = [
+            crate::transform::TransformCategory::AiPrompt,
+            crate::transform::TransformCategory::Excel,
+            crate::transform::TransformCategory::Cleanup,
+            crate::transform::TransformCategory::Case,
+            crate::transform::TransformCategory::Lines,
+            crate::transform::TransformCategory::Developer,
+            crate::transform::TransformCategory::Url,
+            crate::transform::TransformCategory::Custom,
+        ];
+
+        for cat in categories {
+            let cat_action = Self::render_transform_menu_category(
+                ui,
+                item,
+                &applicable,
+                scripts,
+                cat,
+                is_revealed,
+            );
+            if !matches!(cat_action, ItemAction::None) {
+                action = cat_action;
+            }
+        }
+
+        ui.separator();
+        action
+    }
+
+    fn render_transform_menu_category(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        applicable: &[crate::transform::TextTransform],
+        scripts: Option<&crate::script::ScriptRegistry>,
+        cat: crate::transform::TransformCategory,
+        is_revealed: bool,
+    ) -> ItemAction {
+        let cat_transforms: Vec<crate::transform::TextTransform> = applicable
+            .iter()
+            .copied()
+            .filter(|t| t.category() == cat)
+            .collect();
+
+        let cat_scripts: Vec<&crate::script::CustomScript> = scripts
+            .map(|reg| {
+                reg.scripts()
+                    .iter()
+                    .filter(|s| s.category == cat && reg.applies_to(s, item))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if cat_transforms.is_empty() && cat_scripts.is_empty() {
+            return ItemAction::None;
+        }
+
+        let mut action = ItemAction::None;
+        let menu_resp = ui.menu_button(cat.label(), |ui| {
+            for t in &cat_transforms {
+                let transform_action = Self::render_transform_menu_item(ui, item, *t, is_revealed);
+                if !matches!(transform_action, ItemAction::None) {
+                    action = transform_action;
+                }
+            }
+            if !cat_transforms.is_empty() && !cat_scripts.is_empty() {
+                ui.separator();
+            }
+            if let Some(reg) = scripts {
+                for script in cat_scripts {
+                    let script_action =
+                        Self::render_custom_script_menu_item(ui, item, reg, script, is_revealed);
+                    if !matches!(script_action, ItemAction::None) {
+                        action = script_action;
+                    }
+                }
+            }
+        });
+        menu_resp.response.on_hover_text(cat.tooltip());
+        action
+    }
+
+    fn render_custom_script_menu_item(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        registry: &crate::script::ScriptRegistry,
+        script: &crate::script::CustomScript,
+        is_revealed: bool,
+    ) -> ItemAction {
+        const MAX_HOVER_PREVIEW_BYTES: usize = 32_768;
+
+        let resp = ui.button(format!("{} {}", icons::CODE, script.name));
+        let clicked = resp.clicked();
+
+        resp.on_hover_ui(|ui| {
+            ui.set_max_width(360.0);
+            ui.label(&script.tooltip);
+            ui.label(
+                egui::RichText::new(format!("Rhai script · {}", script.filename))
+                    .small()
+                    .weak(),
+            );
+
+            if item.kind == ItemKind::Secret && !is_revealed {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Preview hidden while secret is masked.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+                return;
+            }
+
+            if item.content.len() > MAX_HOVER_PREVIEW_BYTES {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Preview omitted for large clipboard entries.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+                return;
+            }
+
+            match registry.execute(script, &item.content) {
+                Ok(output) => {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    let preview = crate::transform::format_preview_snippet(&output, 6, 72);
+                    ui.label(egui::RichText::new(preview).monospace().small());
+                }
+                Err(err) => {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!("Script error: {err}"))
+                            .small()
+                            .italics(),
+                    );
+                }
+            }
+        });
+
+        if !clicked {
+            return ItemAction::None;
+        }
+
+        ui.close();
+        match registry.execute(script, &item.content) {
+            Ok(content) => ItemAction::CopyTransformed {
+                toast: script.toast_success(),
+                content,
+                is_secret: item.kind == ItemKind::Secret,
+            },
+            Err(err) => ItemAction::ShowWarning(format!("Script '{}' failed: {err}", script.name)),
+        }
+    }
+
+    fn render_transform_menu_item(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        t: crate::transform::TextTransform,
+        is_revealed: bool,
+    ) -> ItemAction {
+        const MAX_HOVER_PREVIEW_BYTES: usize = 32_768;
+
+        let resp = ui.button(t.label());
+        let clicked = resp.clicked();
+
+        resp.on_hover_ui(|ui| {
+            ui.set_max_width(360.0);
+            ui.label(t.tooltip());
+
+            if item.kind == ItemKind::Secret && !is_revealed {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Preview hidden while secret is masked.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+                return;
+            }
+
+            if item.content.len() > MAX_HOVER_PREVIEW_BYTES {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Preview omitted for large clipboard entries.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+                return;
+            }
+
+            if let Ok(output) = t.apply_with_summary(&item.content) {
+                if let Some(summary) = output.summary {
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(summary).small().strong());
+                }
+                ui.add_space(4.0);
+                ui.separator();
+                let preview = crate::transform::format_preview_snippet(&output.text, 6, 72);
+                ui.label(egui::RichText::new(preview).monospace().small());
+            }
+        });
+
+        if !clicked {
+            return ItemAction::None;
+        }
+
+        ui.close();
+        match t.apply_with_summary(&item.content) {
+            Ok(output) => ItemAction::CopyTransformed {
+                toast: t.toast_for_output(output.summary.as_deref()),
+                content: output.text,
+                is_secret: item.kind == ItemKind::Secret,
+            },
+            Err(e) => ItemAction::ShowWarning(format!("Transformation failed: {e}")),
+        }
+    }
+
+    fn render_transform_menu_security_section(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_revealed: bool,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
+
+        if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
+            let is_secret = item.kind == ItemKind::Secret;
+            let secret_label = if is_secret {
+                format!(
+                    "{} Unmark as Secret ({}+L)",
+                    icons::LOCK_OPEN,
+                    crate::platform::PRIMARY_MODIFIER_NAME
+                )
+            } else {
+                format!(
+                    "{} Mask as Secret ({}+L)",
+                    icons::LOCK,
+                    crate::platform::PRIMARY_MODIFIER_NAME
+                )
+            };
+            if ui.button(secret_label).clicked() {
+                ui.close();
+                action = ItemAction::ToggleSecret(item.id, !is_secret);
+            }
+
+            if is_secret {
+                let reveal_label = if is_revealed {
+                    format!("{} Mask Secret Content", icons::EYE_SLASH)
+                } else {
+                    format!("{} Reveal Secret Content", icons::EYE)
+                };
+                if ui.button(reveal_label).clicked() {
+                    ui.close();
+                    action = ItemAction::ToggleRevealSecret(item.id);
+                }
+            }
+        }
+
+        let pin_label = if item.is_pinned {
+            format!("{} Unpin Item", icons::PUSH_PIN)
+        } else {
+            format!("{} Pin Item", icons::PUSH_PIN)
+        };
+        if ui.button(pin_label).clicked() {
+            ui.close();
+            action = ItemAction::TogglePin(item.id);
+        }
+
+        if ui
+            .button(format!("{} Edit Annotation (F2)", icons::PENCIL))
+            .clicked()
+        {
+            ui.close();
+            action = ItemAction::EditAnnotation(item.id);
+        }
+
+        ui.separator();
+        action
+    }
+
+    fn render_transform_menu_footer_actions(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
+        let copy_action = if ui.button(format!("{} Copy (Enter)", icons::COPY)).clicked() {
+            ui.close();
+            Self::item_copy_action(item)
+        } else {
+            ItemAction::None
+        };
+
+        if ui
+            .button(format!("{} Delete Entry (Delete)", icons::TRASH))
+            .clicked()
+        {
+            ui.close();
+            ItemAction::Delete(item.id)
+        } else {
+            copy_action
+        }
+    }
+}
