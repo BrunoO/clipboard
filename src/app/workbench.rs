@@ -4,9 +4,16 @@
 //! scrubbed on drop, reset, or redo-tail truncation.
 
 use crate::db::{ClipboardItem, ItemKind};
-use crate::script::{CustomScript, ScriptRegistry};
+use crate::script::{CustomScript, ScriptRegistry, ScriptTarget};
 use crate::transform::TextTransform;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(Debug, Clone, Default)]
+struct ApplicabilityCache {
+    rev: u64,
+    builtins: Vec<TextTransform>,
+    script_filenames: Vec<String>,
+}
 
 /// Origin of the content loaded into the Transform Workbench.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -128,6 +135,8 @@ pub(crate) struct WorkbenchState {
     pub(crate) draft_buffer: Option<Zeroizing<String>>,
     pub(crate) status: WorkbenchStatus,
     pub(crate) confirm_reset: bool,
+    buffer_rev: u64,
+    applicability_cache: Option<ApplicabilityCache>,
 }
 
 impl Default for WorkbenchState {
@@ -152,11 +161,22 @@ impl Default for WorkbenchState {
             draft_buffer: None,
             status: WorkbenchStatus::Idle,
             confirm_reset: false,
+            buffer_rev: 1,
+            applicability_cache: None,
         }
     }
 }
 
 impl WorkbenchState {
+    const fn bump_buffer_rev(&mut self) {
+        self.buffer_rev = self.buffer_rev.wrapping_add(1);
+    }
+
+    pub(crate) const fn toggle_reveal_secret(&mut self) {
+        self.reveal_secret = !self.reveal_secret;
+        self.bump_buffer_rev();
+    }
+
     /// Loads a detached snapshot of `item` as step 0 of a new Workbench session.
     pub(crate) fn load_item(&mut self, item: &ClipboardItem, focus_search: bool) {
         self.session_id = self.session_id.wrapping_add(1);
@@ -165,6 +185,7 @@ impl WorkbenchState {
         self.reveal_secret = false;
         self.search_query.clear();
         self.focus_search = focus_search;
+        self.bump_buffer_rev();
 
         if item.kind == ItemKind::Image {
             self.source = WorkbenchSource::ImageOcr {
@@ -213,6 +234,7 @@ impl WorkbenchState {
         self.confirm_reset = false;
         self.search_query.clear();
         self.focus_search = focus_search;
+        self.bump_buffer_rev();
         self.steps = vec![WorkbenchStep {
             label: "Source snapshot".to_string(),
             origin: StepOrigin::Source,
@@ -263,9 +285,12 @@ impl WorkbenchState {
             .get(self.cursor)
             .map_or("", |step| step.output.as_str());
         if text == committed {
-            self.draft_buffer = None;
+            if self.draft_buffer.take().is_some() {
+                self.bump_buffer_rev();
+            }
         } else {
             self.draft_buffer = Some(Zeroizing::new(text));
+            self.bump_buffer_rev();
         }
     }
 
@@ -290,6 +315,7 @@ impl WorkbenchState {
         });
         self.cursor = self.steps.len() - 1;
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         true
     }
 
@@ -316,6 +342,7 @@ impl WorkbenchState {
         });
         self.cursor = self.steps.len() - 1;
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         true
     }
 
@@ -330,8 +357,8 @@ impl WorkbenchState {
             return Err(msg);
         }
         self.commit_draft();
-        let input = self.current_text().to_string();
-        match transform.apply_with_summary(&input) {
+        let input = Zeroizing::new(self.current_text().to_string());
+        match transform.apply_with_summary(input.as_str()) {
             Ok(out) => {
                 let summary = out.summary.clone();
                 let changed = self.push_step(
@@ -374,8 +401,8 @@ impl WorkbenchState {
             return Err(msg);
         }
         self.commit_draft();
-        let input = self.current_text().to_string();
-        match registry.execute(script, &input) {
+        let input = Zeroizing::new(self.current_text().to_string());
+        match registry.execute(script, input.as_str()) {
             Ok(out) => {
                 let changed = self.push_step(
                     script.name.clone(),
@@ -464,6 +491,7 @@ impl WorkbenchState {
         let label = self.steps[self.cursor].label.clone();
         self.status = WorkbenchStatus::Info(format!("Undid to step {}: {label}", self.cursor));
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         true
     }
 
@@ -476,6 +504,7 @@ impl WorkbenchState {
         let label = self.steps[self.cursor].label.clone();
         self.status = WorkbenchStatus::Info(format!("Redid to step {}: {label}", self.cursor));
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         true
     }
 
@@ -491,6 +520,7 @@ impl WorkbenchState {
         let label = self.steps[self.cursor].label.clone();
         self.status = WorkbenchStatus::Info(format!("Jumped to step {index}: {label}"));
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         true
     }
 
@@ -499,7 +529,71 @@ impl WorkbenchState {
         self.steps.truncate(1);
         self.cursor = 0;
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         self.status = WorkbenchStatus::Info("Reset to step 0 (source snapshot)".to_string());
+    }
+
+    /// Recomputes cached transform and Rhai script applicability only when `buffer_rev` changed.
+    ///
+    /// Masked secrets (`is_secret && !reveal_secret`) skip automatic Rhai `applies_to` execution
+    /// so user scripts never silently inspect unrevealed secret plaintext.
+    pub(crate) fn refresh_applicability(&mut self, scripts: &ScriptRegistry) {
+        if self
+            .applicability_cache
+            .as_ref()
+            .is_some_and(|c| c.rev == self.buffer_rev)
+        {
+            return;
+        }
+
+        if self.is_ocr_pending() {
+            self.applicability_cache = Some(ApplicabilityCache {
+                rev: self.buffer_rev,
+                builtins: Vec::new(),
+                script_filenames: Vec::new(),
+            });
+            return;
+        }
+
+        let mut synthetic = self.synthetic_item_for_applicability();
+        let builtins: Vec<TextTransform> = TextTransform::ALL
+            .iter()
+            .copied()
+            .filter(|t| t.applies_to(&synthetic))
+            .collect();
+
+        let allow_script_probe = !self.is_secret || self.reveal_secret;
+        let script_filenames: Vec<String> = if allow_script_probe {
+            scripts
+                .scripts()
+                .iter()
+                .filter(|s| s.target == ScriptTarget::Text && scripts.applies_to(s, &synthetic))
+                .map(|s| s.filename.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        synthetic.content.zeroize();
+        self.applicability_cache = Some(ApplicabilityCache {
+            rev: self.buffer_rev,
+            builtins,
+            script_filenames,
+        });
+    }
+
+    #[must_use]
+    pub(crate) fn is_builtin_applicable(&self, transform: TextTransform) -> bool {
+        self.applicability_cache
+            .as_ref()
+            .is_some_and(|c| c.builtins.contains(&transform))
+    }
+
+    #[must_use]
+    pub(crate) fn is_script_applicable(&self, filename: &str) -> bool {
+        self.applicability_cache
+            .as_ref()
+            .is_some_and(|c| c.script_filenames.iter().any(|f| f == filename))
     }
 
     /// Synthesizes a fresh [`ClipboardItem`] from the *current* working buffer so
@@ -645,5 +739,31 @@ mod tests {
         assert!(wb.apply_builtin(TextTransform::JsonMinify).is_err());
         assert_eq!(wb.steps.len(), 1);
         assert!(matches!(wb.status, WorkbenchStatus::Error(_)));
+    }
+
+    #[test]
+    fn test_applicability_cache_and_masked_secret_script_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = ScriptRegistry::load_from_data_dir(dir.path());
+        assert!(
+            scripts
+                .scripts()
+                .iter()
+                .any(|s| s.filename == crate::script::DEMO_SCRIPT_FILENAME),
+            "demo text script should be seeded"
+        );
+
+        let mut wb = WorkbenchState::default();
+        let secret_log = sample_item(11, ItemKind::Secret, "line 1\nERROR: failed auth\nline 3");
+        wb.load_item(&secret_log, false);
+
+        // Masked secret must NOT probe Rhai scripts via applies_to.
+        wb.refresh_applicability(&scripts);
+        assert!(!wb.is_script_applicable(crate::script::DEMO_SCRIPT_FILENAME));
+
+        // Once revealed, toggling bumps buffer_rev and enables script applicability probing.
+        wb.toggle_reveal_secret();
+        wb.refresh_applicability(&scripts);
+        assert!(wb.is_script_applicable(crate::script::DEMO_SCRIPT_FILENAME));
     }
 }

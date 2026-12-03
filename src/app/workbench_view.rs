@@ -22,10 +22,12 @@ impl ClipboardApp {
         let ctx = ui.ctx().clone();
         self.handle_workbench_shortcuts(&ctx);
 
+        let panel_bg = crate::theme::panel_background(is_dark);
+
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(crate::theme::panel_background(is_dark))
+                    .fill(panel_bg)
                     .inner_margin(egui::Margin::symmetric(12, 8)),
             )
             .show(ui, |ui| {
@@ -34,25 +36,43 @@ impl ClipboardApp {
                 self.render_workbench_source_bar(ui, is_dark);
                 ui.add_space(8.0);
 
-                // Split workspace: transform catalog (left) + output buffer (right)
-                let avail_w = ui.available_width();
-                let split_horizontal = avail_w >= 540.0;
-                let catalog_w = (avail_w * 0.36).clamp(190.0, 260.0);
-
-                if split_horizontal {
-                    ui.columns_const(|[left, right]| {
-                        left.set_max_width(catalog_w);
-                        self.render_workbench_catalog(left, is_dark);
-                        self.render_workbench_output(right, &ctx, is_dark);
+                egui::Panel::bottom("workbench_steps_panel")
+                    .frame(egui::Frame::new().fill(panel_bg))
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        ui.add_space(6.0);
+                        self.render_workbench_steps(ui, is_dark);
                     });
+
+                let avail_w = ui.available_width();
+                if avail_w >= 460.0 {
+                    let default_catalog_w = (avail_w * 0.34).clamp(175.0, 260.0);
+                    egui::Panel::left("workbench_catalog_panel")
+                        .frame(egui::Frame::new().fill(panel_bg))
+                        .resizable(true)
+                        .default_size(default_catalog_w)
+                        .size_range(160.0..=300.0)
+                        .show(ui, |ui| {
+                            self.render_workbench_catalog(ui, is_dark);
+                        });
+
+                    egui::CentralPanel::default()
+                        .frame(
+                            egui::Frame::new()
+                                .fill(panel_bg)
+                                .inner_margin(egui::Margin {
+                                    left: 8,
+                                    ..egui::Margin::ZERO
+                                }),
+                        )
+                        .show(ui, |ui| {
+                            self.render_workbench_output(ui, &ctx, is_dark);
+                        });
                 } else {
                     self.render_workbench_catalog(ui, is_dark);
                     ui.add_space(8.0);
                     self.render_workbench_output(ui, &ctx, is_dark);
                 }
-
-                ui.add_space(8.0);
-                self.render_workbench_steps(ui, is_dark);
             });
     }
 
@@ -207,6 +227,18 @@ impl ClipboardApp {
                         .color(crate::theme::text_primary(is_dark)),
                 );
 
+                if let WorkbenchSource::HistoryItem {
+                    label: Some(label), ..
+                } = &self.workbench.source
+                {
+                    ui.label(
+                        egui::RichText::new(format!("· {label}"))
+                            .strong()
+                            .size(11.0)
+                            .color(crate::theme::text_primary(is_dark)),
+                    );
+                }
+
                 if self.workbench.is_secret {
                     ui.label(
                         egui::RichText::new(format!("{} Secret · Concealed copy", icons::LOCK))
@@ -234,7 +266,7 @@ impl ClipboardApp {
                             (icons::EYE, "Reveal")
                         };
                         if ui.small_button(format!("{icon} {label}")).clicked() {
-                            self.workbench.reveal_secret = !self.workbench.reveal_secret;
+                            self.workbench.toggle_reveal_secret();
                         }
                     }
 
@@ -272,6 +304,8 @@ impl ClipboardApp {
     }
 
     fn render_workbench_catalog(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        self.workbench.refresh_applicability(&self.script_registry);
+
         let frame = egui::Frame::new()
             .fill(crate::theme::card_fill(is_dark, false))
             .stroke(crate::theme::card_stroke(is_dark, false))
@@ -296,34 +330,28 @@ impl ClipboardApp {
             ui.add_space(4.0);
 
             let query = self.workbench.search_query.trim().to_lowercase();
-            let synthetic = self.workbench.synthetic_item_for_applicability();
             let show_all = self.workbench.show_all_transforms;
-            let ocr_pending = self.workbench.is_ocr_pending();
-
             let mut clicked_builtin: Option<TextTransform> = None;
             let mut clicked_script_idx: Option<usize> = None;
 
+            let scroll_max_h = ui.available_height().max(120.0);
             egui::ScrollArea::vertical()
                 .id_salt("workbench_catalog_scroll")
-                .max_height(260.0)
+                .max_height(scroll_max_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let shown_builtins = Self::render_catalog_builtins(
+                    let shown_builtins = self.render_catalog_builtins(
                         ui,
                         is_dark,
                         &query,
-                        &synthetic,
                         show_all,
-                        ocr_pending,
                         &mut clicked_builtin,
                     );
                     let shown_scripts = self.render_catalog_scripts(
                         ui,
                         is_dark,
                         &query,
-                        &synthetic,
                         show_all,
-                        ocr_pending,
                         &mut clicked_script_idx,
                     );
 
@@ -349,12 +377,11 @@ impl ClipboardApp {
     }
 
     fn render_catalog_builtins(
+        &self,
         ui: &mut egui::Ui,
         is_dark: bool,
         query: &str,
-        synthetic: &crate::db::ClipboardItem,
         show_all: bool,
-        ocr_pending: bool,
         clicked_builtin: &mut Option<TextTransform>,
     ) -> bool {
         let mut shown_any = false;
@@ -364,7 +391,7 @@ impl ClipboardApp {
                 .copied()
                 .filter(|t| t.category() == *category)
                 .filter_map(|t| {
-                    let applies = !ocr_pending && t.applies_to(synthetic);
+                    let applies = self.workbench.is_builtin_applicable(t);
                     if !show_all && !applies {
                         return None;
                     }
@@ -408,15 +435,12 @@ impl ClipboardApp {
         shown_any
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_catalog_scripts(
         &self,
         ui: &mut egui::Ui,
         is_dark: bool,
         query: &str,
-        synthetic: &crate::db::ClipboardItem,
         show_all: bool,
-        ocr_pending: bool,
         clicked_script_idx: &mut Option<usize>,
     ) -> bool {
         let matching_scripts: Vec<(usize, String, String, bool)> = self
@@ -426,7 +450,7 @@ impl ClipboardApp {
             .enumerate()
             .filter(|(_, s)| s.target == ScriptTarget::Text)
             .filter_map(|(idx, s)| {
-                let applies = !ocr_pending && self.script_registry.applies_to(s, synthetic);
+                let applies = self.workbench.is_script_applicable(&s.filename);
                 if !show_all && !applies {
                     return None;
                 }
@@ -515,8 +539,8 @@ impl ClipboardApp {
             } else if self.workbench.is_secret && !self.workbench.reveal_secret {
                 Self::render_workbench_secret_mask(ui, is_dark);
             } else {
-                let mut buffer = self.workbench.current_text().to_string();
-                let base = egui::TextEdit::multiline(&mut buffer)
+                let mut buffer = zeroize::Zeroizing::new(self.workbench.current_text().to_string());
+                let base = egui::TextEdit::multiline(&mut *buffer)
                     .desired_rows(12)
                     .desired_width(f32::INFINITY)
                     .clip_text(!self.workbench.wrap_output);
@@ -526,13 +550,14 @@ impl ClipboardApp {
                     base
                 };
 
+                let scroll_max_h = (ui.available_height() - 28.0).max(120.0);
                 let resp = egui::ScrollArea::both()
                     .id_salt("workbench_output_scroll")
-                    .max_height(235.0)
+                    .max_height(scroll_max_h)
                     .show(ui, |ui| ui.add(edit))
                     .inner;
                 if resp.changed() {
-                    self.workbench.set_draft(buffer);
+                    self.workbench.set_draft(std::mem::take(&mut *buffer));
                 }
                 if resp.lost_focus() {
                     self.workbench.commit_draft();
@@ -767,7 +792,7 @@ impl ClipboardApp {
 
     fn finalize_workbench_copy(&mut self, ctx: &egui::Context, close_after: bool) {
         self.workbench.commit_draft();
-        let text = self.workbench.current_text().to_string();
+        let text = zeroize::Zeroizing::new(self.workbench.current_text().to_string());
         if text.is_empty() {
             return;
         }
@@ -786,7 +811,8 @@ impl ClipboardApp {
             format!("{} Copied Workbench output to clipboard!", icons::CHECK)
         };
 
-        let copied = self.copy_transformed_to_clipboard(&text, &toast, is_secret, close_after, ctx);
+        let copied =
+            self.copy_transformed_to_clipboard(text.as_str(), &toast, is_secret, close_after, ctx);
         if copied && close_after {
             self.active_view = ActiveView::History;
         }
@@ -794,14 +820,14 @@ impl ClipboardApp {
 
     fn save_workbench_as_new_entry(&mut self) {
         self.workbench.commit_draft();
-        let text = self.workbench.current_text().to_string();
+        let text = zeroize::Zeroizing::new(self.workbench.current_text().to_string());
         if text.is_empty() {
             return;
         }
         let res = if self.workbench.is_secret {
-            self.db.insert_secret(&text)
+            self.db.insert_secret(text.as_str())
         } else {
-            self.db.insert_with_excel(&text, false)
+            self.db.insert_with_excel(text.as_str(), false)
         };
         match res {
             Ok(_) => {
