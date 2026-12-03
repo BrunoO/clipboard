@@ -390,7 +390,9 @@ impl Database {
         }
         conn.execute_batch(
             "DROP INDEX IF EXISTS idx_clipboard_history_in_vault;
-             CREATE INDEX IF NOT EXISTS idx_clipboard_history_pinned ON clipboard_history(is_pinned, id DESC);",
+             CREATE INDEX IF NOT EXISTS idx_clipboard_history_pinned ON clipboard_history(is_pinned, id DESC);
+             CREATE INDEX IF NOT EXISTS idx_clipboard_history_content_kind ON clipboard_history(content, kind);
+             CREATE INDEX IF NOT EXISTS idx_clipboard_history_image_dims ON clipboard_history(width, height) WHERE kind = 'image';",
         )?;
 
         Ok(Self(Arc::new(DatabaseInner {

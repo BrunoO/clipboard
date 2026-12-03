@@ -227,6 +227,7 @@ impl ClipboardApp {
         });
 
         if self.content_filter != old_filter {
+            self.rebuild_filtered_indices();
             self.selected_index = 0;
             self.focus_search_input = true;
             self.scroll_to_selected = true;

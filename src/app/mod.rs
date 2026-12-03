@@ -267,6 +267,56 @@ pub(super) fn format_byte_size(bytes: u64) -> String {
     }
 }
 
+struct OcrJob {
+    id: i64,
+    png_bytes: Vec<u8>,
+    ctx: egui::Context,
+}
+
+/// Single bounded background worker for on-device image OCR, lazily started on first use
+/// and deterministically joined on application shutdown.
+struct OcrWorker {
+    job_tx: Option<crossbeam_channel::Sender<OcrJob>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl OcrWorker {
+    const QUEUE_CAPACITY: usize = 4;
+
+    fn spawn(result_tx: Sender<Result<(i64, String), (i64, String)>>) -> std::io::Result<Self> {
+        let (job_tx, job_rx) = crossbeam_channel::bounded::<OcrJob>(Self::QUEUE_CAPACITY);
+        let handle = std::thread::Builder::new()
+            .name("clipboard-ocr-worker".to_string())
+            .spawn(move || {
+                while let Ok(job) = job_rx.recv() {
+                    let res = crate::platform::extract_text_from_png(&job.png_bytes)
+                        .map(|text| (job.id, text))
+                        .map_err(|err| (job.id, err));
+                    let _ = result_tx.send(res);
+                    job.ctx.request_repaint();
+                }
+            })?;
+        Ok(Self {
+            job_tx: Some(job_tx),
+            handle: Some(handle),
+        })
+    }
+
+    fn enqueue(&self, job: OcrJob) -> Result<(), crossbeam_channel::TrySendError<OcrJob>> {
+        match &self.job_tx {
+            Some(tx) => tx.try_send(job),
+            None => Err(crossbeam_channel::TrySendError::Disconnected(job)),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.job_tx.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 pub(crate) struct ClipboardApp {
     db: Database,
     key_storage_mode: crate::crypto::KeyStorageMode,
@@ -274,6 +324,8 @@ pub(crate) struct ClipboardApp {
     content_filter: ContentFilter,
     items: Vec<ClipboardItem>,
     filter_counts: FilterCounts,
+    filtered_indices: std::sync::Arc<[usize]>,
+    ocr_worker: Option<OcrWorker>,
     clipboard_writer: Option<Clipboard>,
     toast: Option<Toast>,
     pending_toast: Option<(String, ToastSeverity)>,
@@ -356,6 +408,7 @@ impl ClipboardApp {
             settings.generator_reveal_value,
         );
         let filter_counts = FilterCounts::from_items(&initial_items);
+        let filtered_indices = compute_filtered_indices(&initial_items, ContentFilter::All);
         let initial_ids: Vec<i64> = initial_items.iter().map(|i| i.id).collect();
         let mut paste_stack = PasteStackState::default();
         paste_stack.reset_to_newest(&initial_ids);
@@ -367,6 +420,8 @@ impl ClipboardApp {
             content_filter: ContentFilter::All,
             items: initial_items,
             filter_counts,
+            filtered_indices,
+            ocr_worker: None,
             clipboard_writer,
             toast: startup_toast,
             pending_toast: None,
@@ -410,6 +465,7 @@ impl ClipboardApp {
             Ok(items) => {
                 self.items = items;
                 self.filter_counts = FilterCounts::from_items(&self.items);
+                self.rebuild_filtered_indices();
                 let active_ids: HashSet<i64> = self.items.iter().map(|it| it.id).collect();
                 self.texture_cache.retain_active(&active_ids);
                 self.dialogs.db_size_bytes = db_disk_size_bytes(&self.data_dir);
@@ -1318,27 +1374,47 @@ impl ClipboardApp {
             }
         };
 
-        self.show_toast(&format!(
-            "{} Extracting text from image...",
-            icons::ARROWS_CLOCKWISE
-        ));
+        if self.ocr_worker.is_none() {
+            match OcrWorker::spawn(self.services.ocr_tx.clone()) {
+                Ok(worker) => self.ocr_worker = Some(worker),
+                Err(e) => {
+                    crate::logging::log_message(
+                        "ERROR",
+                        &format!("Failed to spawn OCR worker: {e}"),
+                    );
+                    self.show_error_toast(&format!("{} Failed to start OCR: {e}", icons::WARNING));
+                    return;
+                }
+            }
+        }
 
-        let ocr_tx = self.services.ocr_tx.clone();
-        let ctx_clone = ctx.clone();
-        let thread_name = format!("image-ocr-worker-{id}");
-        let spawn_res = std::thread::Builder::new()
-            .name(thread_name)
-            .spawn(move || {
-                let res = crate::platform::extract_text_from_png(&png_bytes)
-                    .map(|text| (id, text))
-                    .map_err(|err| (id, err));
-                let _ = ocr_tx.send(res);
-                ctx_clone.request_repaint();
-            });
-
-        if let Err(e) = spawn_res {
-            crate::logging::log_message("ERROR", &format!("Failed to spawn OCR worker: {e}"));
-            self.show_error_toast(&format!("{} Failed to start OCR: {e}", icons::WARNING));
+        let job = OcrJob {
+            id,
+            png_bytes,
+            ctx: ctx.clone(),
+        };
+        if let Some(worker) = &self.ocr_worker {
+            match worker.enqueue(job) {
+                Ok(()) => {
+                    self.show_toast(&format!(
+                        "{} Extracting text from image...",
+                        icons::ARROWS_CLOCKWISE
+                    ));
+                }
+                Err(crossbeam_channel::TrySendError::Full(_)) => {
+                    self.show_warning_toast(&format!(
+                        "{} OCR is busy — please wait for the current extraction to finish.",
+                        icons::WARNING
+                    ));
+                }
+                Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                    self.ocr_worker = None;
+                    self.show_error_toast(&format!(
+                        "{} OCR worker stopped unexpectedly.",
+                        icons::WARNING
+                    ));
+                }
+            }
         }
     }
 
@@ -1908,32 +1984,43 @@ impl ClipboardApp {
             && self.active_view == ActiveView::History
     }
 
-    fn get_filtered_indices(&self) -> Vec<usize> {
-        let filter = self.content_filter;
-        self.items
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, item)| {
-                let matches = match filter {
-                    ContentFilter::All => true,
-                    ContentFilter::Text => item.kind == ItemKind::Text,
-                    ContentFilter::Links => item.kind == ItemKind::Url,
-                    ContentFilter::Code => item.kind == ItemKind::Code,
-                    ContentFilter::Colors => {
-                        item.kind == ItemKind::Color || !item.embedded_colors().is_empty()
-                    }
-                    ContentFilter::Files => item.kind == ItemKind::Files,
-                    ContentFilter::Pinned => item.is_pinned,
-                    ContentFilter::Image => item.kind == ItemKind::Image,
-                };
-                if matches {
-                    Some(idx)
-                } else {
-                    None
-                }
-            })
-            .collect()
+    pub(super) fn rebuild_filtered_indices(&mut self) {
+        self.filtered_indices = compute_filtered_indices(&self.items, self.content_filter);
     }
+
+    fn get_filtered_indices(&self) -> std::sync::Arc<[usize]> {
+        std::sync::Arc::clone(&self.filtered_indices)
+    }
+}
+
+fn compute_filtered_indices(
+    items: &[ClipboardItem],
+    filter: ContentFilter,
+) -> std::sync::Arc<[usize]> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, item)| {
+            let matches = match filter {
+                ContentFilter::All => true,
+                ContentFilter::Text => item.kind == ItemKind::Text,
+                ContentFilter::Links => item.kind == ItemKind::Url,
+                ContentFilter::Code => item.kind == ItemKind::Code,
+                ContentFilter::Colors => {
+                    item.kind == ItemKind::Color || !item.embedded_colors().is_empty()
+                }
+                ContentFilter::Files => item.kind == ItemKind::Files,
+                ContentFilter::Pinned => item.is_pinned,
+                ContentFilter::Image => item.kind == ItemKind::Image,
+            };
+            if matches {
+                Some(idx)
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// Pure dispatch decision for monitor notifications and search-query changes.
@@ -2094,6 +2181,9 @@ impl ClipboardApp {
     /// remove the macOS reopen observer.
     fn shutdown_resources(&mut self) {
         self.clear_pending_secret_from_clipboard();
+        if let Some(worker) = self.ocr_worker.as_mut() {
+            worker.shutdown();
+        }
         self.services.shutdown();
         crate::platform::shutdown_paste_worker();
         crate::platform::teardown_reopen_observer();
@@ -2159,6 +2249,8 @@ mod tests {
             content_filter: super::ContentFilter::All,
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
+            filtered_indices: std::sync::Arc::from([]),
+            ocr_worker: None,
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
@@ -2290,6 +2382,8 @@ mod tests {
             content_filter: super::ContentFilter::All,
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
+            filtered_indices: std::sync::Arc::from([]),
+            ocr_worker: None,
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
@@ -2353,6 +2447,8 @@ mod tests {
             content_filter: super::ContentFilter::All,
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
+            filtered_indices: std::sync::Arc::from([]),
+            ocr_worker: None,
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
@@ -2475,6 +2571,8 @@ mod tests {
             content_filter: super::ContentFilter::All,
             items: Vec::new(),
             filter_counts: super::FilterCounts::default(),
+            filtered_indices: std::sync::Arc::from([]),
+            ocr_worker: None,
             clipboard_writer: None,
             toast: None,
             pending_toast: None,
