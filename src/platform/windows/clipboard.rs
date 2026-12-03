@@ -237,15 +237,9 @@ pub(in crate::platform) fn write_clipboard_image(
     // SAFETY: Each handle is checked and freed on every error path before ownership transfers.
     let (dib_hmem, png_hmem) = unsafe {
         let dib_hmem = alloc_clipboard_global(&dib)?;
-        let png_hmem = if png_fmt != 0 {
-            if let Some(png) = png_slice {
-                alloc_clipboard_global(png).ok()
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let png_hmem = png_slice
+            .filter(|_| png_fmt != 0)
+            .and_then(|png| alloc_clipboard_global(png).ok());
         (dib_hmem, png_hmem)
     };
 
