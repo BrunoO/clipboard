@@ -838,6 +838,7 @@ pub(crate) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> 
 /// Windows uses the application's owning HWND so clipboard redirection
 /// providers such as RDP can observe the update; other platforms retain
 /// `arboard`'s cross-platform writer.
+#[cfg_attr(target_os = "windows", allow(clippy::needless_pass_by_ref_mut))]
 pub(crate) fn write_clipboard_text(
     clipboard: &mut arboard::Clipboard,
     text: &str,
@@ -858,6 +859,7 @@ pub(crate) fn write_clipboard_text(
 }
 
 /// Clears the clipboard using the platform's native writer where needed.
+#[cfg_attr(target_os = "windows", allow(clippy::needless_pass_by_ref_mut))]
 pub(crate) fn clear_clipboard(clipboard: &mut arboard::Clipboard) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let res = {
