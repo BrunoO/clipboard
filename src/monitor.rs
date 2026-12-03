@@ -59,15 +59,29 @@ pub(crate) fn start_clipboard_monitor(
                 }
 
                 // Skip processing if marked as concealed/transient by password managers
-                if db.ignore_concealed() && crate::platform::is_clipboard_concealed() {
-                    crate::logging::log_message(
-                        "INFO",
-                        &format!(
-                            "Monitor skipped clipboard seq={change_token:?}: concealed marker active"
-                        ),
-                    );
-                    state.latch_token(change_token);
-                    continue;
+                // (while optionally allowing Remote Desktop clients that attach OS exclusion markers).
+                if db.ignore_concealed() {
+                    match crate::platform::check_clipboard_concealed(db.allow_rdp_concealed()) {
+                        crate::platform::ConcealedCheck::NotConcealed => {}
+                        crate::platform::ConcealedCheck::Skip { reason } => {
+                            crate::logging::log_message(
+                                "INFO",
+                                &format!(
+                                    "Monitor skipped clipboard seq={change_token:?}: concealed marker active ({reason})"
+                                ),
+                            );
+                            state.latch_token(change_token);
+                            continue;
+                        }
+                        crate::platform::ConcealedCheck::AllowRdp { reason } => {
+                            crate::logging::log_message(
+                                "INFO",
+                                &format!(
+                                    "Monitor allowed concealed clipboard seq={change_token:?} from RDP client ({reason})"
+                                ),
+                            );
+                        }
+                    }
                 }
 
                 match poll_clipboard_files(&db, &notify_tx, &ctx, &mut state) {

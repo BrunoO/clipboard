@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicU32, Ordering};
-use windows_sys::Win32::Foundation::{GetLastError, GlobalFree, HWND};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, GlobalFree, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardData, GetClipboardOwner,
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
@@ -11,6 +11,9 @@ use windows_sys::Win32::System::DataExchange::{
 };
 use windows_sys::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
@@ -40,9 +43,12 @@ fn cached_clipboard_format(cache: &AtomicU32, name: &str) -> u32 {
 }
 
 fn is_clipboard_history_excluded(history_id: u32) -> bool {
+    let owner = super::cached_main_window()
+        .or_else(super::find_main_window)
+        .unwrap_or(std::ptr::null_mut());
     // SAFETY: The clipboard is opened successfully, the data handle is non-null and large enough, the locked pointer is checked before dereference, and both the lock and clipboard are released.
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 {
+        if OpenClipboard(owner) == 0 {
             return false;
         }
         let hmem = GetClipboardData(history_id);
@@ -550,7 +556,42 @@ unsafe fn write_cf_hdrop_while_open(payload: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(in crate::platform) fn is_clipboard_concealed() -> bool {
+/// Returns the executable basename (e.g. `mstsc.exe`) of the current Win32 clipboard owner,
+/// or `None` if there is no owner or the process image name cannot be queried.
+fn clipboard_owner_exe_name() -> Option<String> {
+    // SAFETY: `GetClipboardOwner`, `GetWindowThreadProcessId`, `OpenProcess`,
+    // `QueryFullProcessImageNameW`, and `CloseHandle` are called with valid pointers/handles,
+    // return values are checked, and `CloseHandle` always runs on a non-null handle.
+    unsafe {
+        let owner = GetClipboardOwner();
+        if owner.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(owner, &raw mut pid);
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len: u32 = 1024;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &raw mut len);
+        let _ = CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let count = usize::try_from(len).ok()?.min(buf.len());
+        let full_path = String::from_utf16_lossy(&buf[..count]);
+        crate::platform::extract_exe_basename(&full_path).map(str::to_string)
+    }
+}
+
+pub(in crate::platform) fn check_clipboard_concealed(
+    allow_rdp_concealed: bool,
+) -> crate::platform::ConcealedCheck {
     static EXCLUDE_FMT: AtomicU32 = AtomicU32::new(0);
     static IGNORE_FMT: AtomicU32 = AtomicU32::new(0);
     static HISTORY_FMT: AtomicU32 = AtomicU32::new(0);
@@ -562,9 +603,6 @@ pub(in crate::platform) fn is_clipboard_concealed() -> bool {
     // SAFETY: The format atom was registered earlier in this call (0 is guarded); `IsClipboardFormatAvailable` only reads a global format table.
     let exclude_available =
         exclude_id != 0 && unsafe { IsClipboardFormatAvailable(exclude_id) } != 0;
-    if exclude_available {
-        return true;
-    }
 
     let ignore_id = cached_clipboard_format(
         &IGNORE_FMT,
@@ -572,9 +610,6 @@ pub(in crate::platform) fn is_clipboard_concealed() -> bool {
     );
     // SAFETY: The format atom was registered earlier in this call (0 is guarded); `IsClipboardFormatAvailable` only reads a global format table.
     let ignore_available = ignore_id != 0 && unsafe { IsClipboardFormatAvailable(ignore_id) } != 0;
-    if ignore_available {
-        return true;
-    }
 
     // Windows 10/11 Clipboard History API: apps set CanIncludeInClipboardHistory = DWORD(0)
     // to mark sensitive items as excluded from clipboard history.
@@ -587,11 +622,21 @@ pub(in crate::platform) fn is_clipboard_concealed() -> bool {
         && unsafe { IsClipboardFormatAvailable(history_id) } != 0
         && is_clipboard_history_excluded(history_id);
 
-    crate::platform::windows_concealed_detected(
-        exclude_available,
-        ignore_available,
-        history_excluded,
-    )
+    let markers = crate::platform::WindowsConcealedMarkers {
+        exclude: exclude_available,
+        ignore: ignore_available,
+        history_zero: history_excluded,
+    };
+    if !crate::platform::windows_concealed_detected(
+        markers.exclude,
+        markers.ignore,
+        markers.history_zero,
+    ) {
+        return crate::platform::ConcealedCheck::NotConcealed;
+    }
+
+    let owner_exe = clipboard_owner_exe_name();
+    crate::platform::windows_concealed_decision(markers, owner_exe.as_deref(), allow_rdp_concealed)
 }
 
 pub(in crate::platform) fn is_clipboard_excel() -> bool {

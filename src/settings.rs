@@ -487,6 +487,10 @@ pub(crate) struct AppSettings {
     pub(crate) auto_paste: bool,
     #[serde(default = "default_ignore_concealed")]
     pub(crate) ignore_concealed: bool,
+    /// Allow capturing clipboard items from Remote Desktop / VDI clients even when
+    /// the client attaches Windows exclusion markers (e.g. `ExcludeClipboardContentFromMonitorProcessing`).
+    #[serde(default = "default_allow_rdp_concealed")]
+    pub(crate) allow_rdp_concealed: bool,
     #[serde(default = "default_auto_detect_secrets")]
     pub(crate) auto_detect_secrets: bool,
     #[serde(default = "default_auto_clear_secret_secs")]
@@ -524,6 +528,10 @@ const fn default_auto_paste() -> bool {
 }
 
 const fn default_ignore_concealed() -> bool {
+    true
+}
+
+const fn default_allow_rdp_concealed() -> bool {
     true
 }
 
@@ -566,6 +574,7 @@ impl Default for AppSettings {
             auto_paste: true,
             auto_paste_delay_ms: 120,
             ignore_concealed: true,
+            allow_rdp_concealed: true,
             auto_detect_secrets: true,
             auto_clear_secret_secs: 30,
             password_config: PasswordConfig::default(),
@@ -921,6 +930,7 @@ mod tests {
             serde_json::from_str(legacy_json).expect("Legacy JSON should parse");
         assert_eq!(parsed.theme, AppThemeMode::System);
         assert!(parsed.ignore_concealed);
+        assert!(parsed.allow_rdp_concealed);
 
         // Explicit theme mode JSON
         let light_json = r#"{

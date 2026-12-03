@@ -629,6 +629,7 @@ fn test_database_apply_settings() {
     let settings = crate::settings::AppSettings {
         max_db_size_mb: 250,
         ignore_concealed: false,
+        allow_rdp_concealed: false,
         auto_detect_secrets: false,
         ..Default::default()
     };
@@ -637,6 +638,7 @@ fn test_database_apply_settings() {
 
     assert_eq!(db.max_db_bytes(), 250 * 1024 * 1024);
     assert!(!db.ignore_concealed());
+    assert!(!db.allow_rdp_concealed());
     assert!(!db.auto_detect_secrets());
 }
 

@@ -1356,6 +1356,29 @@ impl ClipboardApp {
                 self.persist_settings();
             }
 
+            if crate::platform::rdp_concealed_exemption_supported()
+                && self.settings.ignore_concealed
+            {
+                ui.add_space(2.0);
+                let mut allow_rdp = self.settings.allow_rdp_concealed;
+                let mut changed_rdp = false;
+                Self::settings_row(
+                    ui,
+                    is_dark,
+                    "Allow Remote Desktop clipboard capture",
+                    Some("Captures copies from Remote Desktop clients (mstsc, Citrix, VMware) even when marked excluded, while still ignoring password managers"),
+                    48.0,
+                    |ui| {
+                        changed_rdp = Self::toggle_switch(ui, &mut allow_rdp, is_dark).changed();
+                    },
+                );
+                if changed_rdp {
+                    self.settings.allow_rdp_concealed = allow_rdp;
+                    self.db.set_allow_rdp_concealed(allow_rdp);
+                    self.persist_settings();
+                }
+            }
+
             if let Some(limitation) = crate::platform::concealed_marker_limitation() {
                 ui.add_space(2.0);
                 ui.label(

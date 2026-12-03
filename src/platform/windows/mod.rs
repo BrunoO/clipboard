@@ -7,7 +7,7 @@ mod ocr;
 mod tray;
 
 pub(super) use clipboard::{
-    clear_clipboard, clipboard_change_token, is_clipboard_concealed, is_clipboard_excel,
+    check_clipboard_concealed, clear_clipboard, clipboard_change_token, is_clipboard_excel,
     log_clipboard_unhandled_diagnostics, mark_clipboard_concealed, read_clipboard_files,
     read_clipboard_text, write_clipboard_files, write_clipboard_image, write_clipboard_text,
 };

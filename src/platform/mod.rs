@@ -965,18 +965,60 @@ pub(crate) fn write_clipboard_image(
     res
 }
 
+/// Outcome of inspecting OS concealed/privacy clipboard markers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConcealedCheck {
+    /// No concealed marker is active on the current clipboard.
+    NotConcealed,
+    /// A concealed marker is active and the clipboard item should be skipped.
+    Skip { reason: String },
+    /// A concealed marker is active, but the clipboard owner is a known Remote Desktop
+    /// client and `allow_rdp_concealed` is enabled.
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+    AllowRdp { reason: String },
+}
+
 /// Checks if the current clipboard content is marked as concealed or transient
 /// by password managers (e.g. 1Password, Bitwarden, `KeePass`, `KeePassXC`, macOS Keychain).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn is_clipboard_concealed() -> bool {
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    matches!(
+        check_clipboard_concealed(false),
+        ConcealedCheck::Skip { .. }
+    )
+}
+
+/// Inspects OS concealed/privacy clipboard markers, optionally exempting known Remote
+/// Desktop clients on Windows when `allow_rdp_concealed` is enabled.
+#[must_use]
+pub(crate) fn check_clipboard_concealed(allow_rdp_concealed: bool) -> ConcealedCheck {
+    #[cfg(target_os = "windows")]
     {
-        backend::is_clipboard_concealed()
+        windows::check_clipboard_concealed(allow_rdp_concealed)
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let _ = allow_rdp_concealed;
+        if backend::is_clipboard_concealed() {
+            ConcealedCheck::Skip {
+                reason: "os concealed marker".to_string(),
+            }
+        } else {
+            ConcealedCheck::NotConcealed
+        }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        false
+        let _ = allow_rdp_concealed;
+        ConcealedCheck::NotConcealed
     }
+}
+
+/// Whether this platform exposes the Remote Desktop concealed-marker exemption setting.
+#[must_use]
+pub(crate) const fn rdp_concealed_exemption_supported() -> bool {
+    cfg!(target_os = "windows")
 }
 
 /// Checks if the current OS clipboard advertises native Microsoft Excel formats
@@ -1047,6 +1089,46 @@ pub(crate) const WINDOWS_CONCEALED_EMIT_FORMATS: [&str; 3] = [
     "CanUploadClipboardContentToCloud",
 ];
 
+/// Known Windows Remote Desktop / VDI client executable names (lowercase) whose redirected
+/// clipboard items routinely carry Windows exclusion markers to suppress Cloud Clipboard
+/// and `Win+V` history sync loops.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) const WINDOWS_RDP_CLIENT_EXES: &[&str] = &[
+    "mstsc.exe",
+    "msrdc.exe",
+    "windowsapp.exe",
+    "rdpclip.exe",
+    "wfica32.exe",
+    "cdviewer.exe",
+    "vmware-view.exe",
+    "vmware-remotemks.exe",
+    "remotedesktopmanager.exe",
+    "remotedesktopmanager64.exe",
+    "mremoteng.exe",
+    "royalts.exe",
+    "rustdesk.exe",
+    "anydesk.exe",
+    "teamviewer.exe",
+    "parsec.exe",
+];
+
+/// Extracts the executable filename (basename) from a Windows or POSIX image path.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn extract_exe_basename(image_path: &str) -> Option<&str> {
+    image_path
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+/// Returns `true` if `exe_name` matches a known Windows Remote Desktop / VDI client.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn is_windows_rdp_client_exe(exe_name: &str) -> bool {
+    WINDOWS_RDP_CLIENT_EXES
+        .iter()
+        .any(|candidate| exe_name.eq_ignore_ascii_case(candidate))
+}
+
 /// Pure incoming-marker decision shared by Windows FFI and host-agnostic tests.
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const fn windows_concealed_detected(
@@ -1055,6 +1137,38 @@ pub(crate) const fn windows_concealed_detected(
     history_excluded: bool,
 ) -> bool {
     exclude_available || ignore_available || history_excluded
+}
+
+/// Active Windows concealed/exclusion clipboard marker flags.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowsConcealedMarkers {
+    pub(crate) exclude: bool,
+    pub(crate) ignore: bool,
+    pub(crate) history_zero: bool,
+}
+
+/// Pure concealed-marker + RDP exemption decision shared by Windows FFI and host-agnostic tests.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_concealed_decision(
+    markers: WindowsConcealedMarkers,
+    owner_exe: Option<&str>,
+    allow_rdp_concealed: bool,
+) -> ConcealedCheck {
+    if !windows_concealed_detected(markers.exclude, markers.ignore, markers.history_zero) {
+        return ConcealedCheck::NotConcealed;
+    }
+
+    let owner_label = owner_exe.unwrap_or("unknown");
+    let reason = format!(
+        "exclude={}, ignore={}, history_zero={}, owner={owner_label}",
+        markers.exclude, markers.ignore, markers.history_zero
+    );
+    if allow_rdp_concealed && owner_exe.is_some_and(is_windows_rdp_client_exe) {
+        ConcealedCheck::AllowRdp { reason }
+    } else {
+        ConcealedCheck::Skip { reason }
+    }
 }
 
 /// Pure UIPI decision: an unqueryable or higher-integrity target must skip auto-paste.
@@ -2163,6 +2277,78 @@ mod tests {
                 "CanUploadClipboardContentToCloud",
             ]
         );
+    }
+
+    #[test]
+    fn test_windows_rdp_client_exe_matching() {
+        assert_eq!(
+            extract_exe_basename(r"C:\Windows\System32\mstsc.exe"),
+            Some("mstsc.exe")
+        );
+        assert_eq!(extract_exe_basename("msrdc.exe"), Some("msrdc.exe"));
+        assert_eq!(extract_exe_basename(""), None);
+
+        assert!(is_windows_rdp_client_exe("mstsc.exe"));
+        assert!(is_windows_rdp_client_exe("MSTSC.EXE"));
+        assert!(is_windows_rdp_client_exe("msrdc.exe"));
+        assert!(is_windows_rdp_client_exe("wfica32.exe"));
+        assert!(is_windows_rdp_client_exe("vmware-view.exe"));
+        assert!(!is_windows_rdp_client_exe("1Password.exe"));
+        assert!(!is_windows_rdp_client_exe("KeePassXC.exe"));
+        assert!(!is_windows_rdp_client_exe("Bitwarden.exe"));
+    }
+
+    #[test]
+    fn test_windows_concealed_decision_with_rdp_exemption() {
+        let none = WindowsConcealedMarkers {
+            exclude: false,
+            ignore: false,
+            history_zero: false,
+        };
+        let exclude_only = WindowsConcealedMarkers {
+            exclude: true,
+            ignore: false,
+            history_zero: false,
+        };
+        let exclude_and_history = WindowsConcealedMarkers {
+            exclude: true,
+            ignore: false,
+            history_zero: true,
+        };
+
+        // No concealed markers -> always NotConcealed
+        assert_eq!(
+            windows_concealed_decision(none, Some("1Password.exe"), true),
+            ConcealedCheck::NotConcealed
+        );
+
+        // Password manager with concealed marker -> always Skip even when allow_rdp_concealed is true
+        assert!(matches!(
+            windows_concealed_decision(exclude_only, Some("KeePassXC.exe"), true),
+            ConcealedCheck::Skip { ref reason }
+                if reason.contains("exclude=true") && reason.contains("owner=KeePassXC.exe")
+        ));
+
+        // Unknown owner with concealed marker -> Skip (fail closed)
+        assert!(matches!(
+            windows_concealed_decision(exclude_only, None, true),
+            ConcealedCheck::Skip { ref reason } if reason.contains("owner=unknown")
+        ));
+
+        // RDP client with allow_rdp_concealed = true -> AllowRdp
+        assert!(matches!(
+            windows_concealed_decision(exclude_and_history, Some("mstsc.exe"), true),
+            ConcealedCheck::AllowRdp { ref reason }
+                if reason.contains("exclude=true")
+                    && reason.contains("history_zero=true")
+                    && reason.contains("owner=mstsc.exe")
+        ));
+
+        // RDP client with allow_rdp_concealed = false -> Skip
+        assert!(matches!(
+            windows_concealed_decision(exclude_only, Some("mstsc.exe"), false),
+            ConcealedCheck::Skip { ref reason } if reason.contains("owner=mstsc.exe")
+        ));
     }
 
     #[test]

@@ -232,6 +232,7 @@ struct DatabaseInner {
     conn: Mutex<Connection>,
     max_db_bytes: AtomicU64,
     ignore_concealed: AtomicBool,
+    allow_rdp_concealed: AtomicBool,
     auto_detect_secrets: AtomicBool,
     skip_capture: Mutex<Option<SkipCaptureTarget>>,
 }
@@ -399,6 +400,7 @@ impl Database {
             conn: Mutex::new(conn),
             max_db_bytes: AtomicU64::new(100 * 1024 * 1024),
             ignore_concealed: AtomicBool::new(true),
+            allow_rdp_concealed: AtomicBool::new(true),
             auto_detect_secrets: AtomicBool::new(true),
             skip_capture: Mutex::new(None),
         })))
@@ -443,6 +445,17 @@ impl Database {
         self.0.ignore_concealed.load(Ordering::Relaxed)
     }
 
+    /// Sets whether Remote Desktop clients are exempted from concealed-marker skipping.
+    pub(crate) fn set_allow_rdp_concealed(&self, allow: bool) {
+        self.0.allow_rdp_concealed.store(allow, Ordering::Relaxed);
+    }
+
+    /// Checks whether Remote Desktop clients are exempted from concealed-marker skipping.
+    #[must_use]
+    pub(crate) fn allow_rdp_concealed(&self) -> bool {
+        self.0.allow_rdp_concealed.load(Ordering::Relaxed)
+    }
+
     /// Sets whether to automatically classify likely secrets/API keys as `secret`.
     pub(crate) fn set_auto_detect_secrets(&self, enabled: bool) {
         self.0.auto_detect_secrets.store(enabled, Ordering::Relaxed);
@@ -459,6 +472,7 @@ impl Database {
     pub(crate) fn apply_settings(&self, settings: &crate::settings::AppSettings) {
         self.set_max_db_bytes(settings.max_db_bytes());
         self.set_ignore_concealed(settings.ignore_concealed);
+        self.set_allow_rdp_concealed(settings.allow_rdp_concealed);
         self.set_auto_detect_secrets(settings.auto_detect_secrets);
     }
 
