@@ -32,6 +32,7 @@ pub(super) struct CardRenderCtx<'a> {
     pub(super) db: &'a Database,
     pub(super) texture_cache: &'a mut ImageTextureCache,
     pub(super) code_meta_cache: &'a mut std::collections::HashMap<i64, super::CodeCardMeta>,
+    pub(super) qr_scan_results: &'a std::collections::HashMap<i64, super::QrScanStatus>,
     pub(super) image_decode_budget: &'a mut usize,
     pub(super) ctx: &'a egui::Context,
     pub(super) paste_next_badge: &'a str,
@@ -78,18 +79,7 @@ impl ClipboardApp {
                 Self::render_secret_content(ui, &item.content, state.is_revealed, state.is_dark);
                 ItemAction::None
             }
-            ItemKind::Image => {
-                Self::render_image_content(
-                    ui,
-                    item,
-                    render_ctx.db,
-                    render_ctx.texture_cache,
-                    render_ctx.image_decode_budget,
-                    render_ctx.ctx,
-                    state.is_dark,
-                );
-                ItemAction::None
-            }
+            ItemKind::Image => Self::render_image_content(ui, item, render_ctx, state),
             ItemKind::Files => {
                 Self::render_files_content(ui, item, state.is_dark, state.is_minimal);
                 ItemAction::None
@@ -943,6 +933,15 @@ impl ClipboardApp {
             action = ItemAction::ExtractTextFromImage(item.id);
         }
 
+        if item.kind == ItemKind::Image
+            && ui
+                .small_button(format!("{} Scan QR", icons::MAGNIFYING_GLASS))
+                .on_hover_text("Find QR codes and show their contents")
+                .clicked()
+        {
+            action = ItemAction::ScanQr(item.id);
+        }
+
         action
     }
 
@@ -1640,17 +1639,15 @@ impl ClipboardApp {
     fn render_image_content(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
-        db: &Database,
-        texture_cache: &mut ImageTextureCache,
-        image_decode_budget: &mut usize,
-        ctx: &egui::Context,
-        is_dark: bool,
-    ) {
+        render_ctx: &mut CardRenderCtx<'_>,
+        state: ItemRenderState,
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
         let preview_size = Self::image_preview_size(item.width, item.height);
         let preview_rect = egui::Rect::from_min_size(ui.cursor().min, preview_size);
         let is_visible = ui.is_rect_visible(preview_rect);
 
-        if !texture_cache.is_cached(item.id) {
+        if !render_ctx.texture_cache.is_cached(item.id) {
             if !is_visible {
                 // Offscreen image: reserve exact layout space without fetching or decoding PNG.
                 ui.allocate_exact_size(preview_size, egui::Sense::hover());
@@ -1658,28 +1655,30 @@ impl ClipboardApp {
                     ui.label(
                         egui::RichText::new(format!("{w} × {h} px"))
                             .size(10.0)
-                            .color(crate::theme::text_secondary(is_dark)),
+                            .color(crate::theme::text_secondary(state.is_dark)),
                     );
                 }
-                return;
+                return action;
             }
-            if *image_decode_budget == 0 {
+            if *render_ctx.image_decode_budget == 0 {
                 // Defer remaining visible image decodes to the next frame for instant first paint.
                 ui.allocate_exact_size(preview_size, egui::Sense::hover());
                 if let (Some(w), Some(h)) = (item.width, item.height) {
                     ui.label(
                         egui::RichText::new(format!("{w} × {h} px"))
                             .size(10.0)
-                            .color(crate::theme::text_secondary(is_dark)),
+                            .color(crate::theme::text_secondary(state.is_dark)),
                     );
                 }
-                ctx.request_repaint();
-                return;
+                render_ctx.ctx.request_repaint();
+                return action;
             }
-            *image_decode_budget -= 1;
+            *render_ctx.image_decode_budget -= 1;
         }
 
-        let texture = texture_cache.get_or_load(item.id, db, ctx);
+        let texture = render_ctx
+            .texture_cache
+            .get_or_load(item.id, render_ctx.db, render_ctx.ctx);
 
         if let Some(texture) = texture {
             ui.add(egui::Image::new(texture).max_size(egui::vec2(340.0, 160.0)));
@@ -1688,15 +1687,45 @@ impl ClipboardApp {
                 ui.label(
                     egui::RichText::new(format!("{w} × {h} px"))
                         .size(10.0)
-                        .color(crate::theme::text_secondary(is_dark)),
+                        .color(crate::theme::text_secondary(state.is_dark)),
                 );
             }
         } else {
             ui.label(
                 egui::RichText::new("Failed to load image preview")
-                    .color(crate::theme::text_secondary(is_dark)),
+                    .color(crate::theme::text_secondary(state.is_dark)),
             );
         }
+
+        match render_ctx.qr_scan_results.get(&item.id) {
+            Some(super::QrScanStatus::Scanning) => {
+                ui.label("Scanning QR codes…");
+            }
+            Some(super::QrScanStatus::Complete(payloads)) if payloads.is_empty() => {
+                ui.label("No QR code found.");
+            }
+            Some(super::QrScanStatus::Complete(payloads)) => {
+                for payload in payloads {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(payload).small());
+                        if super::history_view::sanitize_browser_url(payload).is_some()
+                            && ui.small_button("Open").clicked()
+                        {
+                            action = ItemAction::OpenBrowser(payload.clone());
+                        }
+                        if ui.small_button("Copy").clicked() {
+                            action = ItemAction::CopyText(payload.clone());
+                        }
+                    });
+                }
+            }
+            Some(super::QrScanStatus::Failed) => {
+                ui.label("QR scan failed. Select Scan QR to try again.");
+            }
+            None => {}
+        }
+
+        action
     }
 
     fn render_files_content(

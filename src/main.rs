@@ -158,6 +158,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 monitor::start_clipboard_monitor(monitor_db, monitor_ctx, notify_tx);
 
             let (ocr_tx, ocr_rx) = std::sync::mpsc::channel();
+            let (qr_tx, qr_rx) = std::sync::mpsc::channel();
 
             let services = AppServices {
                 notify_rx,
@@ -170,6 +171,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 monitor_handle,
                 ocr_rx,
                 ocr_tx,
+                qr_rx,
+                qr_tx,
             };
 
             Ok(Box::new(ClipboardApp::new(

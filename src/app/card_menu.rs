@@ -64,20 +64,30 @@ impl ClipboardApp {
             return ItemAction::None;
         }
 
-        let mut action = ItemAction::None;
-        let mut rendered_any = false;
-
-        if crate::platform::supports_image_ocr() {
-            rendered_any = true;
-            if ui
+        let ocr_clicked = crate::platform::supports_image_ocr()
+            && ui
                 .button(format!("{} Extract Text", icons::FILE_TEXT))
                 .on_hover_text("Extract text from image using on-device OCR")
-                .clicked()
-            {
-                ui.close();
-                action = ItemAction::ExtractTextFromImage(item.id);
-            }
+                .clicked();
+        let qr_clicked = ui
+            .button(format!("{} Scan QR", icons::MAGNIFYING_GLASS))
+            .on_hover_text("Find QR codes and show their contents")
+            .clicked();
+
+        if ocr_clicked {
+            ui.close();
         }
+        if qr_clicked {
+            ui.close();
+        }
+
+        let mut action = if ocr_clicked {
+            ItemAction::ExtractTextFromImage(item.id)
+        } else if qr_clicked {
+            ItemAction::ScanQr(item.id)
+        } else {
+            ItemAction::None
+        };
 
         let image_scripts: Vec<&crate::script::CustomScript> = scripts
             .map(|reg| {
@@ -91,7 +101,6 @@ impl ClipboardApp {
             .unwrap_or_default();
 
         if !image_scripts.is_empty() {
-            rendered_any = true;
             ui.menu_button("Image Scripts", |ui| {
                 for script in image_scripts {
                     let resp = ui.button(format!("{} {}", icons::CODE, script.name));
@@ -116,9 +125,7 @@ impl ClipboardApp {
             });
         }
 
-        if rendered_any {
-            ui.separator();
-        }
+        ui.separator();
         action
     }
 

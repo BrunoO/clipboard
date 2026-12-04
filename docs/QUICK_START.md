@@ -33,6 +33,8 @@ when you no longer need it; it will not be added again.
 ## 3. Use the handy tools
 
 - **Links:** Copy a web address to save it, then use its open button to visit it.
+- **Images:** Open an image card’s `⋯` menu and choose **Scan QR** to display
+  detected contents. Web links include explicit **Open** and **Copy** buttons.
 - **Code and text:** Open the `⋯` menu for tools such as formatting cleanup,
   case changes, line operations, JSON formatting, Base64, URL cleanup, or
   **Prepare for AI**. These make a copy of the transformed text; the saved

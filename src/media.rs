@@ -1,9 +1,10 @@
-use image::{ImageBuffer, RgbaImage};
+use image::{DynamicImage, ImageBuffer, RgbaImage};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::io::Cursor;
 
 pub(crate) const MAX_IMAGE_PIXELS: usize = 40_000_000; // Guard against decompression bombs (~40 MP)
+const MAX_QR_CODES_PER_IMAGE: usize = 8;
 
 /// Computes a fast, deterministic fingerprint for an RGBA image buffer.
 /// Shared by the clipboard monitor and Paste Next writer for feedback-loop suppression.
@@ -121,6 +122,33 @@ pub(crate) fn png_header_within_bounds(png_bytes: &[u8]) -> bool {
 /// Returns [`MediaError`] if the PNG header is invalid, the image exceeds the allocation
 /// guard, or decoding to RGBA fails.
 pub(crate) fn png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), MediaError> {
+    let (width, height, img) = decode_png(png_bytes)?;
+    let rgba = img.to_rgba8();
+    Ok((width, height, rgba.into_raw()))
+}
+
+/// Decodes QR payloads from a bounded PNG image.
+///
+/// QR detection runs on a grayscale image and is intentionally limited to the first
+/// [`MAX_QR_CODES_PER_IMAGE`] detected grids to keep work bounded for noisy images.
+///
+/// # Errors
+/// Returns [`MediaError`] if the PNG is invalid, exceeds the allocation guard, or cannot
+/// be decoded.
+pub(crate) fn decode_qr_codes_from_png(png_bytes: &[u8]) -> Result<Vec<String>, MediaError> {
+    let (_, _, image) = decode_png(png_bytes)?;
+    let grayscale = image.to_luma8();
+    let mut prepared = rqrr::PreparedImage::prepare(grayscale);
+    let grids = prepared.detect_grids();
+
+    Ok(grids
+        .iter()
+        .take(MAX_QR_CODES_PER_IMAGE)
+        .filter_map(|grid| grid.decode().ok().map(|(_, payload)| payload))
+        .collect())
+}
+
+fn decode_png(png_bytes: &[u8]) -> Result<(usize, usize, DynamicImage), MediaError> {
     let (header_w, header_h) =
         image::ImageReader::with_format(Cursor::new(png_bytes), image::ImageFormat::Png)
             .into_dimensions()?;
@@ -140,9 +168,7 @@ pub(crate) fn png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), M
     );
     reader.limits(limits);
 
-    let img = reader.decode()?;
-    let rgba = img.to_rgba8();
-    Ok((width, height, rgba.into_raw()))
+    Ok((width, height, reader.decode()?))
 }
 
 #[cfg(test)]
@@ -168,6 +194,26 @@ mod tests {
         assert_eq!(decoded_w, width);
         assert_eq!(decoded_h, height);
         assert_eq!(decoded_rgba, raw_rgba);
+    }
+
+    #[test]
+    fn test_decode_qr_codes_from_png_finds_payload() {
+        let payloads =
+            decode_qr_codes_from_png(include_bytes!("../tests/fixtures/qr_hello_world.png"))
+                .unwrap();
+        assert_eq!(payloads.len(), 2, "unexpected QR payloads: {payloads:?}");
+        assert!(payloads.iter().any(|payload| payload == "Hello"));
+        assert!(payloads.iter().any(|payload| payload == "World"));
+    }
+
+    #[test]
+    fn test_decode_qr_codes_from_png_returns_empty_when_no_qr_is_present() {
+        let rgba = vec![255; 32 * 32 * 4];
+        let png = rgba_to_png(32, 32, &rgba).unwrap();
+        assert_eq!(
+            decode_qr_codes_from_png(&png).unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

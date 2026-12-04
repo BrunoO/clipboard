@@ -23,6 +23,7 @@ CipherClipboard runs quietly in the background, instantly captures copied text, 
 * **File Clipboard History (macOS & Windows):** Captures copied file and folder references from Finder (`NSPasteboard` file URLs) and Windows File Explorer (`CF_HDROP`) as encrypted canonical `file://` URL lists (up to 1,024 references / 1 MiB, zero filesystem probing, filenames-only preview, copy-only replay with no cut/move semantics). *(Linux support is deferred for a later version.)*
 * **Outbound Drag-and-Drop (macOS & Windows):** Drag eligible text, code, links, colors, or images into another app, or drop them onto the Desktop/a folder to create a file. Secrets cannot be dragged; Linux currently has no outbound drag support.
 * **Lossless PNG Image Storage:** Efficient PNG encoding for clipboard images via [`image`](https://crates.io/crates/image).
+* **QR Link Extraction:** Scan image cards on demand with the pure-Rust [`rqrr`](https://crates.io/crates/rqrr) decoder; detected links are shown with explicit Open and Copy actions.
 
 ---
 

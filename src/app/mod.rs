@@ -216,6 +216,14 @@ struct Toast {
 }
 
 pub(crate) type OcrResultMsg = (OcrDestination, Result<(i64, String), (i64, String)>);
+pub(crate) type QrResultMsg = (i64, Result<Vec<String>, String>);
+
+#[derive(Debug, Clone)]
+pub(super) enum QrScanStatus {
+    Scanning,
+    Complete(Vec<String>),
+    Failed,
+}
 
 /// Holds inter-thread communication channels and background services.
 pub(crate) struct AppServices {
@@ -230,6 +238,8 @@ pub(crate) struct AppServices {
     pub(crate) monitor_handle: Option<std::thread::JoinHandle<()>>,
     pub(crate) ocr_rx: Receiver<OcrResultMsg>,
     pub(crate) ocr_tx: Sender<OcrResultMsg>,
+    pub(crate) qr_rx: Receiver<QrResultMsg>,
+    pub(crate) qr_tx: Sender<QrResultMsg>,
 }
 
 impl AppServices {
@@ -249,6 +259,7 @@ impl AppServices {
 pub(super) const HISTORY_VISIBLE_BATCH_STEP: usize = 50;
 /// Internal upper bound on rows loaded into RAM for UI search/browse (pruning is governed by `max_db_size_mb`).
 const MAX_LOADED_HISTORY_ROWS: usize = 25_000;
+const MAX_QR_SCAN_RESULTS: usize = 64;
 
 /// Computes the total on-disk footprint of the `SQLCipher` database and its WAL/SHM sidecars.
 pub(super) fn db_disk_size_bytes(data_dir: &std::path::Path) -> u64 {
@@ -297,6 +308,54 @@ struct OcrJob {
 struct OcrWorker {
     job_tx: Option<crossbeam_channel::Sender<OcrJob>>,
     handle: Option<std::thread::JoinHandle<()>>,
+}
+
+struct QrJob {
+    id: i64,
+    png_bytes: Vec<u8>,
+    ctx: egui::Context,
+}
+
+/// Bounded, lazily started background worker for explicit QR scans.
+struct QrWorker {
+    job_tx: Option<crossbeam_channel::Sender<QrJob>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl QrWorker {
+    const QUEUE_CAPACITY: usize = 2;
+
+    fn spawn(result_tx: Sender<QrResultMsg>) -> std::io::Result<Self> {
+        let (job_tx, job_rx) = crossbeam_channel::bounded::<QrJob>(Self::QUEUE_CAPACITY);
+        let handle = std::thread::Builder::new()
+            .name("clipboard-qr-worker".to_string())
+            .spawn(move || {
+                while let Ok(job) = job_rx.recv() {
+                    let result = media::decode_qr_codes_from_png(&job.png_bytes)
+                        .map_err(|error| error.to_string());
+                    let _ = result_tx.send((job.id, result));
+                    job.ctx.request_repaint();
+                }
+            })?;
+        Ok(Self {
+            job_tx: Some(job_tx),
+            handle: Some(handle),
+        })
+    }
+
+    fn enqueue(&self, job: QrJob) -> Result<(), crossbeam_channel::TrySendError<QrJob>> {
+        match &self.job_tx {
+            Some(tx) => tx.try_send(job),
+            None => Err(crossbeam_channel::TrySendError::Disconnected(job)),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.job_tx.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 impl OcrWorker {
@@ -355,6 +414,8 @@ pub(crate) struct ClipboardApp {
     newest_stackable_item_id: Option<i64>,
     code_meta_cache: HashMap<i64, CodeCardMeta>,
     ocr_worker: Option<OcrWorker>,
+    qr_worker: Option<QrWorker>,
+    qr_scan_results: HashMap<i64, QrScanStatus>,
     workbench: WorkbenchState,
     clipboard_writer: Option<Clipboard>,
     toast: Option<Toast>,
@@ -531,6 +592,8 @@ impl ClipboardApp {
             newest_stackable_item_id,
             code_meta_cache: HashMap::new(),
             ocr_worker: None,
+            qr_worker: None,
+            qr_scan_results: HashMap::new(),
             workbench: WorkbenchState::default(),
             clipboard_writer,
             toast: startup_toast,
@@ -580,6 +643,7 @@ impl ClipboardApp {
                 let active_ids: HashSet<i64> = self.items.iter().map(|it| it.id).collect();
                 self.texture_cache.retain_active(&active_ids);
                 self.code_meta_cache.retain(|id, _| active_ids.contains(id));
+                self.qr_scan_results.retain(|id, _| active_ids.contains(id));
                 self.dialogs.db_size_bytes = db_disk_size_bytes(&self.data_dir);
             }
             Err(error) => {
@@ -1670,6 +1734,116 @@ impl ClipboardApp {
         }
     }
 
+    fn start_qr_scan(&mut self, id: i64, ctx: &egui::Context) {
+        if matches!(self.qr_scan_results.get(&id), Some(QrScanStatus::Scanning)) {
+            return;
+        }
+
+        let png_bytes = match self.db.get_image_data(id) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                self.show_warning_toast(&format!(
+                    "{} Image data is no longer available.",
+                    icons::WARNING
+                ));
+                return;
+            }
+            Err(error) => {
+                self.show_error_toast(&format!("{} Failed to load image: {error}", icons::WARNING));
+                return;
+            }
+        };
+
+        if self.qr_worker.is_none() {
+            match QrWorker::spawn(self.services.qr_tx.clone()) {
+                Ok(worker) => self.qr_worker = Some(worker),
+                Err(error) => {
+                    crate::logging::log_message(
+                        "ERROR",
+                        &format!("Failed to spawn QR scan worker: {error}"),
+                    );
+                    self.show_error_toast(&format!("{} Failed to start QR scan.", icons::WARNING));
+                    return;
+                }
+            }
+        }
+
+        if self.qr_scan_results.len() >= MAX_QR_SCAN_RESULTS {
+            if let Some(oldest_completed_id) =
+                self.qr_scan_results.iter().find_map(|(&item_id, state)| {
+                    (!matches!(state, QrScanStatus::Scanning)).then_some(item_id)
+                })
+            {
+                self.qr_scan_results.remove(&oldest_completed_id);
+            }
+        }
+        self.qr_scan_results.insert(id, QrScanStatus::Scanning);
+
+        let job = QrJob {
+            id,
+            png_bytes,
+            ctx: ctx.clone(),
+        };
+        if let Some(worker) = &self.qr_worker {
+            match worker.enqueue(job) {
+                Ok(()) => self.show_toast(&format!(
+                    "{} Scanning image for QR codes...",
+                    icons::ARROWS_CLOCKWISE
+                )),
+                Err(crossbeam_channel::TrySendError::Full(_)) => {
+                    self.qr_scan_results.insert(id, QrScanStatus::Failed);
+                    self.show_warning_toast(&format!(
+                        "{} QR scanner is busy — please wait for the current scan.",
+                        icons::WARNING
+                    ));
+                }
+                Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                    self.qr_worker = None;
+                    self.qr_scan_results.insert(id, QrScanStatus::Failed);
+                    self.show_error_toast(&format!(
+                        "{} QR scanner stopped unexpectedly.",
+                        icons::WARNING
+                    ));
+                }
+            }
+        }
+    }
+
+    fn handle_qr_results(&mut self) {
+        while let Ok((id, result)) = self.services.qr_rx.try_recv() {
+            if !self.qr_scan_results.contains_key(&id) {
+                continue;
+            }
+            match result {
+                Ok(payloads) => {
+                    let count = payloads.len();
+                    self.qr_scan_results
+                        .insert(id, QrScanStatus::Complete(payloads));
+                    if count == 0 {
+                        self.show_toast(&format!("{} No QR code found.", icons::INFO));
+                    } else {
+                        self.show_toast(&format!(
+                            "{} Found {count} QR code{}.",
+                            icons::CHECK,
+                            if count == 1 { "" } else { "s" }
+                        ));
+                    }
+                }
+                Err(error) => {
+                    crate::logging::log_message(
+                        "WARN",
+                        &format!("QR scan failed for image {id}: {error}"),
+                    );
+                    self.qr_scan_results.insert(id, QrScanStatus::Failed);
+                    self.show_warning_toast(&format!(
+                        "{} QR scan failed to decode this image.",
+                        icons::WARNING
+                    ));
+                }
+            }
+        }
+    }
+
     fn handle_ocr_results(&mut self, ctx: &egui::Context) {
         while let Ok((destination, res)) = self.services.ocr_rx.try_recv() {
             match destination {
@@ -2425,6 +2599,7 @@ impl eframe::App for ClipboardApp {
         self.handle_paste_next_events(ctx);
         self.handle_clipboard_auto_clear();
         self.handle_ocr_results(ctx);
+        self.handle_qr_results();
         log_viewport_state_transitions(&self.window_state, ctx);
 
         if let Some((_, deadline)) = &self.pending_clipboard_clear {
@@ -2504,6 +2679,9 @@ impl ClipboardApp {
         if let Some(worker) = self.ocr_worker.as_mut() {
             worker.shutdown();
         }
+        if let Some(worker) = self.qr_worker.as_mut() {
+            worker.shutdown();
+        }
         self.services.shutdown();
         crate::platform::shutdown_paste_worker();
         crate::platform::teardown_reopen_observer();
@@ -2551,6 +2729,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This test verifies quit handling and tray restoration in a fully initialized app"
+    )]
     fn test_quit_sets_is_quitting_flag() {
         let ctx = egui::Context::default();
         let (shutdown_tx, _shutdown_rx) = std::sync::mpsc::channel();
@@ -2558,6 +2740,7 @@ mod tests {
         let (_hotkey_tx, hotkey_rx) = std::sync::mpsc::channel();
         let (tray_tx, tray_rx) = std::sync::mpsc::channel();
         let (ocr_tx, ocr_rx) = std::sync::mpsc::channel();
+        let (qr_tx, qr_rx) = std::sync::mpsc::channel();
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("quit_test.db");
         let key = format!("{:016x}", 1_u64).repeat(4);
@@ -2573,6 +2756,8 @@ mod tests {
             newest_stackable_item_id: None,
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
+            qr_worker: None,
+            qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
@@ -2589,6 +2774,8 @@ mod tests {
                 monitor_handle: None,
                 ocr_rx,
                 ocr_tx,
+                qr_rx,
+                qr_tx,
             },
             texture_cache: super::ImageTextureCache::new(),
             window_state: WindowFocusState {
@@ -2694,6 +2881,7 @@ mod tests {
         let (_hotkey_tx, hotkey_rx) = std::sync::mpsc::channel();
         let (_tray_tx, tray_rx) = std::sync::mpsc::channel();
         let (ocr_tx, ocr_rx) = std::sync::mpsc::channel();
+        let (qr_tx, qr_rx) = std::sync::mpsc::channel();
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("copy_test.db");
         let key = format!("{:016x}", 1_u64).repeat(4);
@@ -2709,6 +2897,8 @@ mod tests {
             newest_stackable_item_id: None,
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
+            qr_worker: None,
+            qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
@@ -2725,6 +2915,8 @@ mod tests {
                 monitor_handle: None,
                 ocr_rx,
                 ocr_tx,
+                qr_rx,
+                qr_tx,
             },
             texture_cache: super::ImageTextureCache::new(),
             window_state: WindowFocusState {
@@ -2760,6 +2952,7 @@ mod tests {
         let (_hotkey_tx, hotkey_rx) = std::sync::mpsc::channel();
         let (_tray_tx, tray_rx) = std::sync::mpsc::channel();
         let (ocr_tx, ocr_rx) = std::sync::mpsc::channel();
+        let (qr_tx, qr_rx) = std::sync::mpsc::channel();
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("contract_test.db");
         let key = format!("{:016x}", 3_u64).repeat(4);
@@ -2776,6 +2969,8 @@ mod tests {
             newest_stackable_item_id: None,
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
+            qr_worker: None,
+            qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
@@ -2792,6 +2987,8 @@ mod tests {
                 monitor_handle: None,
                 ocr_rx,
                 ocr_tx,
+                qr_rx,
+                qr_tx,
             },
             texture_cache: super::ImageTextureCache::new(),
             window_state: WindowFocusState {
@@ -2888,6 +3085,7 @@ mod tests {
         let (_hotkey_tx, hotkey_rx) = std::sync::mpsc::channel();
         let (tray_tx, tray_rx) = std::sync::mpsc::channel();
         let (ocr_tx, ocr_rx) = std::sync::mpsc::channel();
+        let (qr_tx, qr_rx) = std::sync::mpsc::channel();
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("tray_seq_test.db");
         let key = format!("{:016x}", 1_u64).repeat(4);
@@ -2903,6 +3101,8 @@ mod tests {
             newest_stackable_item_id: None,
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
+            qr_worker: None,
+            qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
             toast: None,
@@ -2919,6 +3119,8 @@ mod tests {
                 monitor_handle: None,
                 ocr_rx,
                 ocr_tx,
+                qr_rx,
+                qr_tx,
             },
             texture_cache: super::ImageTextureCache::new(),
             window_state: WindowFocusState {

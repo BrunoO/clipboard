@@ -17,6 +17,7 @@ pub(super) enum ItemAction {
     CopyImage(i64),
     CopyFiles(String),
     ExtractTextFromImage(i64),
+    ScanQr(i64),
     RunImageScript {
         item_id: i64,
         script_filename: String,
@@ -485,6 +486,7 @@ impl ClipboardApp {
                         db: &self.db,
                         texture_cache: &mut self.texture_cache,
                         code_meta_cache: &mut self.code_meta_cache,
+                        qr_scan_results: &self.qr_scan_results,
                         image_decode_budget: &mut image_decode_budget,
                         ctx,
                         paste_next_badge: &paste_next_badge,
@@ -544,29 +546,14 @@ impl ClipboardApp {
                 pointer_pos,
             } => self.start_item_drag(item_id, pointer_pos, ctx),
             ItemAction::ExtractTextFromImage(id) => self.start_image_ocr(id, ctx),
+            ItemAction::ScanQr(id) => self.start_qr_scan(id, ctx),
             ItemAction::RunImageScript {
                 item_id,
                 script_filename,
             } => self.run_image_script(item_id, &script_filename, ctx),
             ItemAction::OpenBrowser(url) => self.open_url_in_browser(&url),
             ItemAction::ToggleSecret(id, make_secret) => {
-                let operation = if make_secret {
-                    "mark entry as secret"
-                } else {
-                    "unmark entry as secret"
-                };
-                if let Err(error) = self.db.set_item_secret(id, make_secret) {
-                    self.report_db_write_failure(operation, &error);
-                    return;
-                }
-                self.revealed_secrets.remove(&id);
-                self.refresh_items();
-                let msg = if make_secret {
-                    format!("{} Marked entry as Secret (masked).", icons::LOCK)
-                } else {
-                    format!("{} Unmarked entry as Secret.", icons::LOCK_OPEN)
-                };
-                self.show_toast(&msg);
+                self.set_item_secret_state(id, make_secret);
             }
             ItemAction::ToggleRevealSecret(id) => {
                 if !self.revealed_secrets.remove(&id) {
@@ -624,6 +611,26 @@ impl ClipboardApp {
         }
     }
 
+    fn set_item_secret_state(&mut self, id: i64, make_secret: bool) {
+        let operation = if make_secret {
+            "mark entry as secret"
+        } else {
+            "unmark entry as secret"
+        };
+        if let Err(error) = self.db.set_item_secret(id, make_secret) {
+            self.report_db_write_failure(operation, &error);
+            return;
+        }
+        self.revealed_secrets.remove(&id);
+        self.refresh_items();
+        let msg = if make_secret {
+            format!("{} Marked entry as Secret (masked).", icons::LOCK)
+        } else {
+            format!("{} Unmarked entry as Secret.", icons::LOCK_OPEN)
+        };
+        self.show_toast(&msg);
+    }
+
     fn open_url_in_browser(&mut self, raw_url: &str) {
         let Some(safe_url) = sanitize_browser_url(raw_url) else {
             self.show_warning_toast(&format!(
@@ -646,7 +653,7 @@ impl ClipboardApp {
 
 /// Validates and normalizes a URL before passing it to the OS browser launcher.
 /// Only `http` and `https` URLs with a non-empty host are permitted.
-fn sanitize_browser_url(raw: &str) -> Option<String> {
+pub(super) fn sanitize_browser_url(raw: &str) -> Option<String> {
     let parsed = url::Url::parse(raw.trim()).ok()?;
     if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() {
         Some(parsed.into())
@@ -749,6 +756,14 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         // Dispatching ExtractTextFromImage for an image that does not exist surfaces warning
         app.dispatch_item_action(super::ItemAction::ExtractTextFromImage(999), &ctx);
+        assert!(app.toast.is_some());
+    }
+
+    #[test]
+    fn test_scan_qr_action_for_missing_image_surfaces_warning() {
+        let (mut app, _notify_tx, _dir) = crate::app::tests::test_app_with_channels();
+        let ctx = eframe::egui::Context::default();
+        app.dispatch_item_action(super::ItemAction::ScanQr(999), &ctx);
         assert!(app.toast.is_some());
     }
 
