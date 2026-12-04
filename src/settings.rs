@@ -511,6 +511,9 @@ pub(crate) struct AppSettings {
     /// Prevents the Rhai prompt from being recreated after the user removes it.
     #[serde(default)]
     pub(crate) rhai_script_prompt_initialized: bool,
+    /// Prevents the shortcut reference from being recreated after the user removes it.
+    #[serde(default)]
+    pub(crate) keyboard_shortcuts_initialized: bool,
 }
 
 const fn default_max_db_size_mb() -> u64 {
@@ -589,6 +592,7 @@ impl Default for AppSettings {
             keyring_explanation_shown: false,
             quick_start_guide_initialized: false,
             rhai_script_prompt_initialized: false,
+            keyboard_shortcuts_initialized: false,
         }
     }
 }
@@ -769,6 +773,7 @@ mod tests {
         modified.generator_reveal_value = false;
         modified.quick_start_guide_initialized = true;
         modified.rhai_script_prompt_initialized = true;
+        modified.keyboard_shortcuts_initialized = true;
         modified.password_config.length = 32;
         modified.password_config.exclude_ambiguous = true;
         modified.password_config.mode = crate::password::GeneratorMode::Passphrase;
@@ -790,6 +795,7 @@ mod tests {
         assert!(!reloaded.generator_reveal_value);
         assert!(reloaded.quick_start_guide_initialized);
         assert!(reloaded.rhai_script_prompt_initialized);
+        assert!(reloaded.keyboard_shortcuts_initialized);
         assert_eq!(reloaded.password_config.length, 32);
         assert!(reloaded.password_config.exclude_ambiguous);
         assert_eq!(
@@ -808,6 +814,7 @@ mod tests {
         assert_eq!(legacy.toggle_hotkey, default_toggle_hotkey());
         assert!(!legacy.quick_start_guide_initialized);
         assert!(!legacy.rhai_script_prompt_initialized);
+        assert!(!legacy.keyboard_shortcuts_initialized);
     }
 
     #[test]

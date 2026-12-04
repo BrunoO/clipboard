@@ -43,6 +43,8 @@ const QUICK_START_GUIDE: &str = include_str!("../../docs/QUICK_START.md");
 const QUICK_START_GUIDE_LABEL: &str = "Quick Start Guide";
 const RHAI_SCRIPT_PROMPT: &str = include_str!("../../docs/RHAI_SCRIPT_PROMPT.md");
 const RHAI_SCRIPT_PROMPT_LABEL: &str = "Rhai Script Generation Prompt";
+const KEYBOARD_SHORTCUTS: &str = include_str!("../../docs/KEYBOARD_SHORTCUTS.md");
+const KEYBOARD_SHORTCUTS_LABEL: &str = "Keyboard Shortcuts";
 
 /// Bound-capped LRU texture cache for clipboard image previews.
 /// Drops `egui::TextureHandle` references when capacity is exceeded or items are purged,
@@ -383,6 +385,7 @@ fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
     let mut settings_changed = false;
     if !settings.quick_start_guide_initialized {
         match db.seed_pinned_texts_if_empty(&[
+            (KEYBOARD_SHORTCUTS, KEYBOARD_SHORTCUTS_LABEL),
             (RHAI_SCRIPT_PROMPT, RHAI_SCRIPT_PROMPT_LABEL),
             (QUICK_START_GUIDE, QUICK_START_GUIDE_LABEL),
         ]) {
@@ -414,6 +417,26 @@ fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
                 crate::logging::log_message(
                     "WARN",
                     &format!("Failed to initialize the Rhai script prompt: {error}"),
+                );
+                return;
+            }
+        }
+    }
+
+    if !settings.keyboard_shortcuts_initialized {
+        match db.seed_pinned_text_if_parent_exists(
+            KEYBOARD_SHORTCUTS,
+            KEYBOARD_SHORTCUTS_LABEL,
+            QUICK_START_GUIDE_LABEL,
+        ) {
+            Ok(_) => {
+                settings.keyboard_shortcuts_initialized = true;
+                settings_changed = true;
+            }
+            Err(error) => {
+                crate::logging::log_message(
+                    "WARN",
+                    &format!("Failed to initialize the keyboard shortcuts card: {error}"),
                 );
                 return;
             }

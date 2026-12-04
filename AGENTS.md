@@ -42,6 +42,14 @@ Before adding a new crate to `Cargo.toml` (or replacing an existing one with in-
   5. Verify license and source compliance against `deny.toml`.
 - **Justify new dependencies in the PR/commit description:** state *why* in-tree code isn't appropriate, the unique crate count added, and any binary-size impact.
 
+## Beginner Starter Cards
+
+The app seeds pinned reference cards from `docs/QUICK_START.md`, `docs/KEYBOARD_SHORTCUTS.md`, and `docs/RHAI_SCRIPT_PROMPT.md` when appropriate. When adding or changing a significant user-facing feature or keyboard shortcut:
+
+- Review these starter cards and update the relevant document so the in-app reference stays accurate. Significant everyday features belong in the Quick Start; shortcut changes belong in the Keyboard Shortcuts card; Rhai API or sandbox changes may require updating the Rhai prompt.
+- Keep any related README feature descriptions in sync.
+- If adding or removing a starter card, update `initialize_starter_items` in `src/app/mod.rs`, the persisted one-time initialization state, and the seeding/settings tests. Preserve the rule that users can delete a starter card without it reappearing.
+
 ## Verification
 
 Before committing or opening a PR, run:

@@ -28,24 +28,26 @@ fn test_seed_pinned_texts_only_when_history_is_empty() {
 
     assert!(db
         .seed_pinned_texts_if_empty(&[
+            ("Keyboard shortcuts", "Keyboard Shortcuts"),
             ("Rhai prompt", "Rhai Script Generation Prompt"),
             ("# Quick Start", "Quick Start Guide"),
         ])
         .unwrap());
     let items = db.get_recent(10, None).unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     assert!(items[0].is_pinned);
     assert_eq!(items[0].label.as_deref(), Some("Quick Start Guide"));
     assert_eq!(
         items[1].label.as_deref(),
         Some("Rhai Script Generation Prompt")
     );
+    assert_eq!(items[2].label.as_deref(), Some("Keyboard Shortcuts"));
 
     assert!(!db
         .seed_pinned_texts_if_empty(&[("# Another Guide", "Quick Start Guide")])
         .unwrap());
     let items_after_second_seed = db.get_recent(10, None).unwrap();
-    assert_eq!(items_after_second_seed.len(), 2);
+    assert_eq!(items_after_second_seed.len(), 3);
     assert_eq!(items_after_second_seed[0].content, "# Quick Start");
 
     let populated_db_path = dir.path().join("quick_start_populated.db");
