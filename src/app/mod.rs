@@ -1290,12 +1290,7 @@ impl ClipboardApp {
     }
 
     fn handle_keyboard_navigation(&mut self, ctx: &egui::Context) {
-        if self.dialogs.recording_toggle_hotkey {
-            self.handle_hotkey_recording(ctx, false);
-            return;
-        }
-        if self.dialogs.recording_paste_next_hotkey {
-            self.handle_hotkey_recording(ctx, true);
+        if self.handle_shortcut_recording_input(ctx) {
             return;
         }
 
@@ -1318,6 +1313,10 @@ impl ClipboardApp {
             return;
         }
 
+        self.handle_history_navigation(ctx);
+    }
+
+    fn handle_history_navigation(&mut self, ctx: &egui::Context) {
         let filtered_indices = self.get_filtered_indices();
         if filtered_indices.is_empty() {
             self.selected_index = 0;
@@ -1384,6 +1383,18 @@ impl ClipboardApp {
             }
             Some(HistoryNavAction::CopyShortcutSlot(_)) | None => {}
         }
+    }
+
+    fn handle_shortcut_recording_input(&mut self, ctx: &egui::Context) -> bool {
+        if self.dialogs.recording_toggle_hotkey {
+            self.handle_hotkey_recording(ctx, false);
+            return true;
+        }
+        if self.dialogs.recording_paste_next_hotkey {
+            self.handle_hotkey_recording(ctx, true);
+            return true;
+        }
+        false
     }
 
     fn apply_history_nav_step(&mut self, nav: HistoryNavInput, len: usize, ctx: &egui::Context) {

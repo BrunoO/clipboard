@@ -1,6 +1,6 @@
 //! Transform Workbench UI panel renderer (`ActiveView::Workbench`).
 
-use super::workbench::{OcrDestination, WorkbenchSource, WorkbenchStatus};
+use super::workbench::{OcrDestination, WorkbenchSource, WorkbenchState, WorkbenchStatus};
 use super::{ActiveView, ClipboardApp};
 use crate::icons;
 use crate::script::ScriptTarget;
@@ -98,112 +98,132 @@ impl ClipboardApp {
 
     fn render_workbench_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .small_button(format!("{} Back", icons::ARROW_LEFT))
-                .on_hover_text("Return to History (Esc)")
-                .clicked()
-            {
-                self.active_view = ActiveView::History;
-            }
-
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new("Transform Workbench")
-                    .strong()
-                    .size(14.0)
-                    .color(crate::theme::text_primary(is_dark)),
-            );
+            Self::render_workbench_back_and_title(ui, is_dark, &mut self.active_view);
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Split finalize actions: dropdown menu + primary Copy button
                 let can_finalize =
                     !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
-
-                ui.add_enabled_ui(can_finalize, |ui| {
-                    ui.menu_button("▾", |ui| {
-                        if ui
-                            .button(format!("{} Copy (stay open)", icons::COPY))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.finalize_workbench_copy(ctx, false);
-                        }
-                        if ui
-                            .button(format!("{} Copy & Close", icons::CHECK))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.finalize_workbench_copy(ctx, true);
-                        }
-                        ui.separator();
-                        if ui
-                            .button(format!("{} Save as new entry", icons::DATABASE))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.save_workbench_as_new_entry();
-                        }
-                    });
-
-                    let accent = crate::theme::accent_color(is_dark);
-                    let copy_btn = egui::Button::new(
-                        egui::RichText::new(format!("{} Copy", icons::COPY))
-                            .size(11.5)
-                            .color(egui::Color32::WHITE),
-                    )
-                    .fill(accent);
-                    if ui
-                        .add(copy_btn)
-                        .on_hover_text("Copy current buffer and keep Workbench open")
-                        .clicked()
-                    {
-                        self.finalize_workbench_copy(ctx, false);
-                    }
-                });
-
+                self.render_workbench_finalize_controls(ui, ctx, is_dark, can_finalize);
                 ui.add_space(4.0);
-
-                if self.workbench.confirm_reset {
-                    if ui
-                        .small_button(
-                            egui::RichText::new("Confirm Reset")
-                                .color(crate::theme::error_color(is_dark)),
-                        )
-                        .clicked()
-                    {
-                        self.workbench.reset_to_source();
-                    }
-                    if ui.small_button("Cancel").clicked() {
-                        self.workbench.confirm_reset = false;
-                    }
-                } else if ui
-                    .add_enabled(
-                        self.workbench.can_reset(),
-                        egui::Button::new("Reset").small(),
-                    )
-                    .on_hover_text("Discard all steps and return to step 0")
-                    .clicked()
-                {
-                    self.workbench.confirm_reset = true;
-                }
-
-                if ui
-                    .add_enabled(self.workbench.can_redo(), egui::Button::new("Redo").small())
-                    .on_hover_text("Redo step (Cmd/Ctrl+Shift+Z)")
-                    .clicked()
-                {
-                    self.workbench.redo();
-                }
-
-                if ui
-                    .add_enabled(self.workbench.can_undo(), egui::Button::new("Undo").small())
-                    .on_hover_text("Undo step (Cmd/Ctrl+Z)")
-                    .clicked()
-                {
-                    self.workbench.undo();
-                }
+                self.render_workbench_reset_controls(ui, is_dark);
+                self.render_workbench_undo_redo_controls(ui);
             });
         });
+    }
+
+    fn render_workbench_back_and_title(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        active_view: &mut ActiveView,
+    ) {
+        if ui
+            .small_button(format!("{} Back", icons::ARROW_LEFT))
+            .on_hover_text("Return to History (Esc)")
+            .clicked()
+        {
+            *active_view = ActiveView::History;
+        }
+
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Transform Workbench")
+                .strong()
+                .size(14.0)
+                .color(crate::theme::text_primary(is_dark)),
+        );
+    }
+
+    fn render_workbench_finalize_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        is_dark: bool,
+        can_finalize: bool,
+    ) {
+        ui.add_enabled_ui(can_finalize, |ui| {
+            ui.menu_button("▾", |ui| {
+                if ui
+                    .button(format!("{} Copy (stay open)", icons::COPY))
+                    .clicked()
+                {
+                    ui.close();
+                    self.finalize_workbench_copy(ctx, false);
+                }
+                if ui
+                    .button(format!("{} Copy & Close", icons::CHECK))
+                    .clicked()
+                {
+                    ui.close();
+                    self.finalize_workbench_copy(ctx, true);
+                }
+                ui.separator();
+                if ui
+                    .button(format!("{} Save as new entry", icons::DATABASE))
+                    .clicked()
+                {
+                    ui.close();
+                    self.save_workbench_as_new_entry();
+                }
+            });
+
+            let accent = crate::theme::accent_color(is_dark);
+            let copy_btn = egui::Button::new(
+                egui::RichText::new(format!("{} Copy", icons::COPY))
+                    .size(11.5)
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(accent);
+            if ui
+                .add(copy_btn)
+                .on_hover_text("Copy current buffer and keep Workbench open")
+                .clicked()
+            {
+                self.finalize_workbench_copy(ctx, false);
+            }
+        });
+    }
+
+    fn render_workbench_reset_controls(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        if self.workbench.confirm_reset {
+            if ui
+                .small_button(
+                    egui::RichText::new("Confirm Reset").color(crate::theme::error_color(is_dark)),
+                )
+                .clicked()
+            {
+                self.workbench.reset_to_source();
+            }
+            if ui.small_button("Cancel").clicked() {
+                self.workbench.confirm_reset = false;
+            }
+        } else if ui
+            .add_enabled(
+                self.workbench.can_reset(),
+                egui::Button::new("Reset").small(),
+            )
+            .on_hover_text("Discard all steps and return to step 0")
+            .clicked()
+        {
+            self.workbench.confirm_reset = true;
+        }
+    }
+
+    fn render_workbench_undo_redo_controls(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add_enabled(self.workbench.can_redo(), egui::Button::new("Redo").small())
+            .on_hover_text("Redo step (Cmd/Ctrl+Shift+Z)")
+            .clicked()
+        {
+            self.workbench.redo();
+        }
+
+        if ui
+            .add_enabled(self.workbench.can_undo(), egui::Button::new("Undo").small())
+            .on_hover_text("Undo step (Cmd/Ctrl+Z)")
+            .clicked()
+        {
+            self.workbench.undo();
+        }
     }
 
     fn render_workbench_source_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -215,92 +235,106 @@ impl ClipboardApp {
 
         frame.show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("Source:")
-                        .size(11.0)
-                        .color(crate::theme::text_secondary(is_dark)),
-                );
-                ui.label(
-                    egui::RichText::new(self.workbench.source.badge_label())
-                        .monospace()
-                        .size(11.0)
-                        .color(crate::theme::text_primary(is_dark)),
-                );
-
-                if let WorkbenchSource::HistoryItem {
-                    label: Some(label), ..
-                } = &self.workbench.source
-                {
-                    ui.label(
-                        egui::RichText::new(format!("· {label}"))
-                            .strong()
-                            .size(11.0)
-                            .color(crate::theme::text_primary(is_dark)),
-                    );
-                }
-
-                if self.workbench.is_secret {
-                    ui.label(
-                        egui::RichText::new(format!("{} Secret · Concealed copy", icons::LOCK))
-                            .size(11.0)
-                            .color(crate::theme::warning_color(is_dark)),
-                    );
-                } else if let Some(first) = self.workbench.steps.first() {
-                    if !first.output.is_empty() {
-                        let preview = Self::format_display_preview(first.output.as_str(), 44)
-                            .replace('\n', " ↵ ");
-                        ui.label(
-                            egui::RichText::new(format!("\"{preview}\""))
-                                .monospace()
-                                .size(11.0)
-                                .color(crate::theme::text_secondary(is_dark)),
-                        );
-                    }
-                }
+                Self::render_workbench_source_details(ui, &self.workbench, is_dark);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.workbench.is_secret {
-                        let (icon, label) = if self.workbench.reveal_secret {
-                            (icons::EYE_SLASH, "Hide")
-                        } else {
-                            (icons::EYE, "Reveal")
-                        };
-                        if ui.small_button(format!("{icon} {label}")).clicked() {
-                            self.workbench.toggle_reveal_secret();
-                        }
-                    }
-
-                    if let Some(item_id) = self.workbench.source.item_id() {
-                        if ui
-                            .small_button(format!("{} Reload original", icons::ARROWS_CLOCKWISE))
-                            .on_hover_text("Reload the original snapshot from history")
-                            .clicked()
-                        {
-                            if let Some(item) = self.items.iter().find(|i| i.id == item_id).cloned()
-                            {
-                                self.workbench.load_item(&item, false);
-                                self.show_toast(&format!(
-                                    "{} Reloaded original snapshot.",
-                                    icons::CHECK
-                                ));
-                            } else {
-                                self.workbench.status = WorkbenchStatus::Error(
-                                    "Original history entry is no longer available.".to_string(),
-                                );
-                            }
-                        }
-                    }
-
-                    if ui
-                        .small_button("New empty")
-                        .on_hover_text("Start with an empty ad-hoc buffer")
-                        .clicked()
-                    {
-                        self.workbench.load_empty(false);
-                    }
+                    self.render_workbench_source_actions(ui);
                 });
             });
         });
+    }
+
+    fn render_workbench_source_details(
+        ui: &mut egui::Ui,
+        workbench: &WorkbenchState,
+        is_dark: bool,
+    ) {
+        ui.label(
+            egui::RichText::new("Source:")
+                .size(11.0)
+                .color(crate::theme::text_secondary(is_dark)),
+        );
+        ui.label(
+            egui::RichText::new(workbench.source.badge_label())
+                .monospace()
+                .size(11.0)
+                .color(crate::theme::text_primary(is_dark)),
+        );
+
+        if let WorkbenchSource::HistoryItem {
+            label: Some(label), ..
+        } = &workbench.source
+        {
+            ui.label(
+                egui::RichText::new(format!("· {label}"))
+                    .strong()
+                    .size(11.0)
+                    .color(crate::theme::text_primary(is_dark)),
+            );
+        }
+
+        if workbench.is_secret {
+            ui.label(
+                egui::RichText::new(format!("{} Secret · Concealed copy", icons::LOCK))
+                    .size(11.0)
+                    .color(crate::theme::warning_color(is_dark)),
+            );
+        } else if let Some(first) = workbench.steps.first() {
+            if !first.output.is_empty() {
+                let preview =
+                    Self::format_display_preview(first.output.as_str(), 44).replace('\n', " ↵ ");
+                ui.label(
+                    egui::RichText::new(format!("\"{preview}\""))
+                        .monospace()
+                        .size(11.0)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+            }
+        }
+    }
+
+    fn render_workbench_source_actions(&mut self, ui: &mut egui::Ui) {
+        if self.workbench.is_secret {
+            let (icon, label) = if self.workbench.reveal_secret {
+                (icons::EYE_SLASH, "Hide")
+            } else {
+                (icons::EYE, "Reveal")
+            };
+            if ui.small_button(format!("{icon} {label}")).clicked() {
+                self.workbench.toggle_reveal_secret();
+            }
+        }
+
+        if let Some(item_id) = self.workbench.source.item_id() {
+            self.render_workbench_reload_button(ui, item_id);
+        }
+
+        if ui
+            .small_button("New empty")
+            .on_hover_text("Start with an empty ad-hoc buffer")
+            .clicked()
+        {
+            self.workbench.load_empty(false);
+        }
+    }
+
+    fn render_workbench_reload_button(&mut self, ui: &mut egui::Ui, item_id: i64) {
+        if !ui
+            .small_button(format!("{} Reload original", icons::ARROWS_CLOCKWISE))
+            .on_hover_text("Reload the original snapshot from history")
+            .clicked()
+        {
+            return;
+        }
+
+        if let Some(item) = self.items.iter().find(|item| item.id == item_id).cloned() {
+            self.workbench.load_item(&item, false);
+            self.show_toast(&format!("{} Reloaded original snapshot.", icons::CHECK));
+        } else {
+            self.workbench.status = WorkbenchStatus::Error(
+                "Original history entry is no longer available.".to_string(),
+            );
+        }
     }
 
     fn render_workbench_catalog(&mut self, ui: &mut egui::Ui, is_dark: bool) {
