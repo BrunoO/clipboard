@@ -1,11 +1,11 @@
 # File Clipboard History — First-Version Specification
 
 **Status:** Implemented (v1 — macOS & Windows; Linux deferred; zero filesystem probing; filenames-only card preview without full-path reveal UI)
-**Scope:** Capture and replay ordinary copied filesystem references; do not copy or archive file contents.
+**Scope:** Capture and replay ordinary copied filesystem references on macOS and Windows; Linux support is deferred. Do not copy or archive file contents.
 
 ## 1. Problem and Goal
 
-When a user copies one or more files or folders in Finder, File Explorer, or a supported Linux file manager, CipherClipboard should add one **Files** item to history. Choosing that item should put the same references back on the OS clipboard, so the user can paste the files again into a compatible destination.
+When a user copies one or more files or folders in Finder or File Explorer, CipherClipboard adds one **Files** item to history. Choosing that item puts the same references back on the OS clipboard, so the user can paste the files again into a compatible destination.
 
 The history entry preserves references to the original files, not snapshots of their contents. This is the behavior users expect from a clipboard manager such as Ditto for ordinary copied files.
 
@@ -27,7 +27,7 @@ Read and write the native copied-files representation through a platform abstrac
 | --- | --- |
 | Windows | Existing filesystem paths from `CF_HDROP`. |
 | macOS | File URLs from `NSPasteboard`’s file-URL representation. |
-| Linux | `file://` entries from `text/uri-list`; support desktop-specific copy metadata only as needed to safely identify ordinary file lists. |
+| Linux | Deferred; file-list capture/replay is not supported in v1. |
 
 Accept file and folder references. Convert them into a platform-neutral, ordered list of canonical `file://` URLs for storage, and convert that list back to the platform’s native representation when replaying it. Preserve duplicates and order.
 
@@ -97,15 +97,15 @@ If an original reference is stale, CipherClipboard may still restore it to the c
 - **Monitor tests:** file-list precedence over accompanying text representations, unchanged-list deduplication, ordinary path text remaining text, and no partial capture on invalid/oversized data.
 - **Database/UI tests:** Files item persistence, backup round-trip, kind rendering, list summary, and copy-action dispatch.
 - **Platform tests:** native file-list read/write helpers where testable without a desktop session.
-- **Manual release smoke tests:** On macOS Finder, Windows File Explorer, and Linux X11/Wayland file managers where available, copy one file, a folder, and a multi-selection; select the history item; paste it into a destination folder; verify the correct references are pasted as copies. Separately copy a path string and image pixels to verify existing behavior remains unchanged.
+- **Manual release smoke tests:** On macOS Finder and Windows File Explorer, copy one file, a folder, and a multi-selection; select the history item; paste it into a destination folder; verify the correct references are pasted as copies. Separately copy a path string and image pixels to verify existing behavior remains unchanged. Linux testing is deferred until file-list support is implemented.
 
 ## 10. Repository Evidence and Open Questions
 
 Current implementation evidence:
 
-- `src/monitor.rs` reads only text and image payloads through `arboard`.
-- `src/db.rs` has no Files item kind; the history database is already encrypted.
-- `src/app/history_view.rs` dispatches existing text/image actions, and `src/app/mod.rs` writes those formats through the clipboard writer.
-- `docs/windows/WINDOWS_TESTING.md` currently says “file paths” are captured; implementation and future checklist wording should distinguish a path copied as text from a file copied in Explorer.
+- `ItemKind::Files`, bounded URL serialization, parsing, and validation are implemented in `src/db/mod.rs` and `src/files.rs`.
+- Native capture/replay is implemented in the macOS and Windows platform backends and integrated with the clipboard monitor and history cards.
+- File references remain encrypted history data; the app does not read or archive the referenced file contents.
+- Linux file-list capture/replay is deferred. The Linux rows in this document's original proposal are not v1 capabilities.
 
-Open implementation detail: confirm the exact native file-list type/serialization available from each supported Linux clipboard backend (X11 and Wayland), and exercise it on a live desktop. Linux has not yet been tested in real-world use according to the README.
+Manual Finder/File Explorer smoke testing should be tracked separately from this code-status summary.

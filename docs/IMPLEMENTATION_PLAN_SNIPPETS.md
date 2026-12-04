@@ -2,6 +2,8 @@
 
 > **Objective:** Add a lightweight, fast-recall **Snippets** library to `CipherClipboard` for reusable text and AI prompt templates (such as the Rhai script generator prompt, code-review prompts, and Copilot 365 templates), supporting both bundled starter snippets and user-authored snippets with lightweight dynamic placeholders (`{{clipboard}}`, `{{date}}`, `{{datetime}}`).
 
+> **Current decision: Defer a separate Snippets library.** Pinning is sufficient for the current need for simple, static reusable text and commands, including the built-in Rhai prompt card. A dedicated library remains a future option if users need placeholders, direct editing/creation, categorized template expansion, or storage outside recency-ordered history.
+
 ---
 
 ## 1. Design Principles & Security Boundaries

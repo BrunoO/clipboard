@@ -2,6 +2,8 @@
 
 > **Objective:** Transform `CipherClipboard` into a lightweight, delightful, and highly secure personal secret manager and password vault by adding encrypted annotations, item pinning (immunity from pruning and bulk clearing), direct non-clipboard credential entry, and label-based search.
 
+> **Status: Implemented.** The five phases below are present in the current app: encrypted annotations/pinning, direct secret entry, Password Generator integration, Pinned filtering/search, and security/database tests.
+
 > **Implementation note (Option 2 — Decoupled Pin vs. Secret):** Retention and sensitivity are strictly orthogonal concepts. **Pin (`is_pinned`)** controls persistence (immunity from pruning and bulk `Clear All`, surfaced in the **Pinned** tab) and works on all item kinds (Text, Links, Code, Colors, Images, Secrets). **Secret (`ItemKind::Secret`)** controls sensitivity (masking, exclusion from plaintext search, concealed copy + clipboard auto-clear) and does not silently pin or unpin items. Manually created secrets (`+ Secret` / Password Forge `Save Secret`) are saved as pinned secrets by default. Legacy databases that used the `in_vault` column are migrated automatically to `is_pinned`.
 
 ---

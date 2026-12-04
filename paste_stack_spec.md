@@ -1,6 +1,8 @@
 # Specification: Paste Stack ("Paste Next" Hotkey)
 
-> Status: **Draft v3.** Updated with LIFO / FIFO stack modes and the id-based `NEXT` marker (§7), matching the current module layout (`src/app/*`, `src/platform/*`) and addressing hotkey delivery, paste dispatch, image skip, secret handling, and modifier handling.
+> **Implementation status:** Paste Stack is implemented in the current app, including the configurable Paste Next shortcut, LIFO/FIFO modes, marker behavior, and form queue. The acceptance criteria below are retained as the original design checklist; they have not all been re-audited as cross-platform/manual release checks. Unchecked boxes should not be read as a current implementation backlog.
+
+> Spec history: **Draft v3.** The design text below is retained as a reference for the implemented feature.
 >
 > Required reading before implementing: [`AGENTS.md`](AGENTS.md), [`docs/SECURITY_LESSONS.md`](docs/SECURITY_LESSONS.md), [`docs/MULTIPLATFORM_LESSONS.md`](docs/MULTIPLATFORM_LESSONS.md), [`docs/CONCURRENCY_AND_PERF_LESSONS.md`](docs/CONCURRENCY_AND_PERF_LESSONS.md).
 
@@ -40,14 +42,14 @@
 |---|---|---|
 | Settings model | [`src/settings.rs`](src/settings.rs) | New `paste_next_hotkey` field with serde default, default hotkey helper, conflict helper (§8). |
 | Settings UI | [`src/app/settings_view.rs`](src/app/settings_view.rs) | Paste Next group: recorder (Record / Clear / Reset to default), conflict warnings, registration status (§8). |
-| Hotkey routing | [`src/hotkey.rs`](src/hotkey.rs) (including `linux_x11_fallback`) | Tag events with `HotkeyAction`, add a lossless Paste Next channel (§3). |
+| Hotkey routing | [`src/hotkey.rs`](src/hotkey.rs), with the Linux X11 fallback in [`src/platform/linux.rs`](src/platform/linux.rs) | Tag events with `HotkeyAction`, add a lossless Paste Next channel (§3). |
 | Wiring | [`src/main.rs`](src/main.rs) | Create the Paste Next channel and pass it to `HotkeyService::new` / `App`. |
 | App state and handlers | [`src/app/mod.rs`](src/app/mod.rs) | `next_marker`, `mode: StackMode`, reset rules, Paste Next handler, job submission and result handling (§4, §7). |
-| History UI | [`src/app/history_view.rs`](src/app/history_view.rs) | `NEXT` badge, `LIFO ↓` / `FIFO ↑` mode chip, and "Paste next from here" row action + `Cmd/Ctrl+Shift+M` shortcut (§7.6). |
+| History UI | [`src/app/card_view.rs`](src/app/card_view.rs), [`src/app/history_view.rs`](src/app/history_view.rs), [`src/app/chrome_view.rs`](src/app/chrome_view.rs) | `NEXT` badge, `LIFO ↓` / `FIFO ↑` mode chip, and "Paste next from here" row action + `Cmd/Ctrl+Shift+M` shortcut (§7.6). |
 | Paste dispatch | [`src/platform/mod.rs`](src/platform/mod.rs) (safe) | New ordered `paste-next-worker` with an OS-agnostic API (§4). |
-| OS keystrokes | [`src/platform/macos.rs`](src/platform/macos.rs), [`src/platform/windows.rs`](src/platform/windows.rs), [`src/platform/linux.rs`](src/platform/linux.rs) | Modifier-safe paste simulation (§5). `unsafe` only in `macos.rs` / `windows.rs`. |
+| OS keystrokes | [`src/platform/macos.rs`](src/platform/macos.rs), [`src/platform/windows/mod.rs`](src/platform/windows/mod.rs), [`src/platform/linux.rs`](src/platform/linux.rs) | Modifier-safe paste simulation (§5). `unsafe` only in the macOS and Windows backends. |
 | Image fingerprint | [`src/media.rs`](src/media.rs) (moved from [`src/monitor.rs`](src/monitor.rs)) | Shared `pub(crate) fn image_fingerprint(...)` (§6.1). |
-| Skip markers | [`src/db.rs`](src/db.rs), [`src/monitor.rs`](src/monitor.rs) | Unified `SkipCaptureTarget` (`Text` / `Image`) single-slot skip API. Monitor honours it before insert and notify (§6.1). |
+| Skip markers | [`src/db/mod.rs`](src/db/mod.rs), [`src/monitor.rs`](src/monitor.rs) | Unified `SkipCaptureTarget` (`Text` / `Image`) single-slot skip API. Monitor honours it before insert and notify (§6.1). |
 
 ---
 
@@ -148,7 +150,7 @@ When the user presses `Ctrl+Alt+V`, Alt (and Ctrl) are typically **still physica
 ## 6. Feedback-loop prevention and secret handling
 
 ### 6.1 Unified `SkipCaptureTarget` (text, images, and future types)
-- Replace the text-only `transient_text` slot in [`src/db.rs`](src/db.rs) with a **single unified slot** holding:
+- Replace the text-only `transient_text` slot in [`src/db/mod.rs`](src/db/mod.rs) with a **single unified slot** holding:
   ```rust
   pub(crate) enum SkipCaptureTarget {
       Text(zeroize::Zeroizing<String>),
@@ -224,7 +226,7 @@ A secret pasted by Paste Next gets the **same protections** as `copy_secret_to_c
 | While hotkey is cleared | Reset rules still apply (cheap), so setting a hotkey starts from a consistent state |
 
 ### 7.6 UI (window visible)
-- **Directional `NEXT` pill on the marked card** ([`src/app/history_view.rs`](src/app/history_view.rs)): render a pill badge (matching `render_pill_tag`) on the card whose history id equals `next_marker` (mapped by **id**, never by visible row index):
+- **Directional `NEXT` pill on the marked card** ([`src/app/card_view.rs`](src/app/card_view.rs)): render a pill badge (matching `render_pill_tag`) on the card whose history id equals `next_marker` (mapped by **id**, never by visible row index):
   - `↓ NEXT` in accent color when in `StackMode::Lifo` (newest → older).
   - `↑ NEXT` in a distinct secondary accent color (e.g. amber/emerald) when in `StackMode::Fifo` (older → newer), so the mode flip is immediately visible.
   - Hover tooltip explains the active Paste Next hotkey and direction (e.g. *"Next to paste with ⌘⌥V — pasting downward (newest → oldest)"* / *"pasting upward (oldest → newest, then back to LIFO)"*).
@@ -310,7 +312,7 @@ There is no separate `paste_next_enabled` boolean: an empty string `""` means cl
 - [ ] AC-19: The Paste Next and Toggle Window recorders keep independent state, and starting one cancels the other.
 
 **Engineering invariants**
-- [ ] AC-20: `unsafe` code exists only in `src/platform/macos.rs` / `src/platform/windows.rs`. `platform/mod.rs` and `platform/linux.rs` remain safe.
+- [ ] AC-20: `unsafe` code exists only in `src/platform/macos.rs` / `src/platform/windows/`. `platform/mod.rs` and `platform/linux.rs` remain safe.
 - [ ] AC-21: All new threads are named, handle `Disconnected`, and are joined on shutdown. No hidden-window repaint timers are added.
 - [ ] AC-22: `cargo fmt -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` (Linux, macOS, Windows CI) and `cargo test --all-targets` pass.
 

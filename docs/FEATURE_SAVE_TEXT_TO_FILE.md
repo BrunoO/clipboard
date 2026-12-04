@@ -1,8 +1,14 @@
 # Save Clipboard Text to File — Feature Specification
 
-**Status:** Draft
+**Status:** Superseded as a standalone feature by [Outbound Drag-and-Drop](FEATURE_DRAG_AND_DROP.md).
 **Scope:** Save the text content of a history entry directly to a user-selected file.
 **Platforms:** Windows, macOS, and Linux, using the existing native file-dialog dependency.
+
+> **Product decision:** The implemented drag-and-drop flow covers the core use case of
+> creating a file from a history entry by dropping it onto the Desktop or a folder. It
+> uses a generated filename and does not provide a Save dialog or editable filename.
+> Do not implement this separate action unless an explicit Save-dialog workflow is
+> requested; the detailed requirements below are retained as design history.
 
 ## 1. Problem and Goal
 

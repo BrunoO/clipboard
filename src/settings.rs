@@ -505,6 +505,12 @@ pub(crate) struct AppSettings {
     pub(crate) generator_reveal_value: bool,
     #[serde(default = "default_keyring_explanation_shown")]
     pub(crate) keyring_explanation_shown: bool,
+    /// Prevents the starter guide from being recreated after the user removes it.
+    #[serde(default)]
+    pub(crate) quick_start_guide_initialized: bool,
+    /// Prevents the Rhai prompt from being recreated after the user removes it.
+    #[serde(default)]
+    pub(crate) rhai_script_prompt_initialized: bool,
 }
 
 const fn default_max_db_size_mb() -> u64 {
@@ -581,6 +587,8 @@ impl Default for AppSettings {
             generator_skip_history: true,
             generator_reveal_value: true,
             keyring_explanation_shown: false,
+            quick_start_guide_initialized: false,
+            rhai_script_prompt_initialized: false,
         }
     }
 }
@@ -759,6 +767,8 @@ mod tests {
         modified.ui_mode = UiMode::Minimal;
         modified.generator_skip_history = false;
         modified.generator_reveal_value = false;
+        modified.quick_start_guide_initialized = true;
+        modified.rhai_script_prompt_initialized = true;
         modified.password_config.length = 32;
         modified.password_config.exclude_ambiguous = true;
         modified.password_config.mode = crate::password::GeneratorMode::Passphrase;
@@ -778,6 +788,8 @@ mod tests {
         assert_eq!(reloaded.ui_mode, UiMode::Minimal);
         assert!(!reloaded.generator_skip_history);
         assert!(!reloaded.generator_reveal_value);
+        assert!(reloaded.quick_start_guide_initialized);
+        assert!(reloaded.rhai_script_prompt_initialized);
         assert_eq!(reloaded.password_config.length, 32);
         assert!(reloaded.password_config.exclude_ambiguous);
         assert_eq!(
@@ -794,6 +806,8 @@ mod tests {
         assert_eq!(legacy.max_db_size_mb, 100);
         assert_eq!(legacy.ui_mode, UiMode::Full);
         assert_eq!(legacy.toggle_hotkey, default_toggle_hotkey());
+        assert!(!legacy.quick_start_guide_initialized);
+        assert!(!legacy.rhai_script_prompt_initialized);
     }
 
     #[test]

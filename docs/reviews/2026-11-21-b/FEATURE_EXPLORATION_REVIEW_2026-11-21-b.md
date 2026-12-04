@@ -1,5 +1,7 @@
 # Feature Exploration Review - 2026-11-21-b
 
+> **Historical snapshot:** Paste Stack was not implemented when this review was written. It has since shipped; see [`paste_stack_spec.md`](../../../paste_stack_spec.md) for current status. The findings below describe the earlier codebase.
+
 ## Executive Summary
 - **Health Score**: 7/10 ([Inferred] weighting of 0 critical, 2 high, 4 medium and 1 low evidence-backed findings; `paste_stack_spec.md` is a detailed Draft v2 specification aligned with the repository's module structure, but it remains unimplemented and must adapt to the latest `src/platform/` encapsulation rules and Linux `ConcealedMarkerSupport::DetectOnly` semantics landed in commits `7ce5fef`–`cb829ff`)
 - **Critical Issues**: 0

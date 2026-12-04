@@ -21,6 +21,79 @@ fn test_open_and_insert() {
 }
 
 #[test]
+fn test_seed_pinned_texts_only_when_history_is_empty() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("quick_start_seed.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    assert!(db
+        .seed_pinned_texts_if_empty(&[
+            ("Rhai prompt", "Rhai Script Generation Prompt"),
+            ("# Quick Start", "Quick Start Guide"),
+        ])
+        .unwrap());
+    let items = db.get_recent(10, None).unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items[0].is_pinned);
+    assert_eq!(items[0].label.as_deref(), Some("Quick Start Guide"));
+    assert_eq!(
+        items[1].label.as_deref(),
+        Some("Rhai Script Generation Prompt")
+    );
+
+    assert!(!db
+        .seed_pinned_texts_if_empty(&[("# Another Guide", "Quick Start Guide")])
+        .unwrap());
+    let items_after_second_seed = db.get_recent(10, None).unwrap();
+    assert_eq!(items_after_second_seed.len(), 2);
+    assert_eq!(items_after_second_seed[0].content, "# Quick Start");
+
+    let populated_db_path = dir.path().join("quick_start_populated.db");
+    let populated_db = Database::open(&populated_db_path, &test_hex_key(2)).unwrap();
+    populated_db.insert("An existing clip").unwrap();
+    assert!(!populated_db
+        .seed_pinned_texts_if_empty(&[("# Quick Start", "Quick Start Guide")])
+        .unwrap());
+    let populated_items = populated_db.get_recent(10, None).unwrap();
+    assert_eq!(populated_items.len(), 1);
+    assert_eq!(populated_items[0].content, "An existing clip");
+}
+
+#[test]
+fn test_seed_pinned_child_only_when_parent_remains_pinned() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("quick_start_child_seed.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    db.seed_pinned_texts_if_empty(&[("# Quick Start", "Quick Start Guide")])
+        .unwrap();
+    assert!(db
+        .seed_pinned_text_if_parent_exists(
+            "Rhai prompt",
+            "Rhai Script Generation Prompt",
+            "Quick Start Guide",
+        )
+        .unwrap());
+    assert!(!db
+        .seed_pinned_text_if_parent_exists(
+            "Updated Rhai prompt",
+            "Rhai Script Generation Prompt",
+            "Quick Start Guide",
+        )
+        .unwrap());
+
+    let guide_id = db.get_recent(10, None).unwrap()[1].id;
+    assert!(!db.toggle_item_pin(guide_id).unwrap());
+    assert!(!db
+        .seed_pinned_text_if_parent_exists(
+            "Another prompt",
+            "Another Rhai Prompt",
+            "Quick Start Guide",
+        )
+        .unwrap());
+}
+
+#[test]
 fn test_insert_image_and_deduplication() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("image_test.db");

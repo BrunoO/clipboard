@@ -33,6 +33,8 @@ This is a **search-and-pin curation workflow**, not a bulk history dump, termina
 
 Detection checks standard locations for the current user, using known environment paths when available. It must be bounded and non-recursive: do not search the whole disk, other users’ home directories, mounted volumes, or shell configuration trees.
 
+The candidate locations below include future formats. Current support is limited to the implemented macOS Bash/Zsh and Windows PowerShell `PSReadLine`/Git Bash parsers described in “Implemented parser support and deferred formats.”
+
 | Shell / format | Common candidate locations |
 | --- | --- |
 | Bash | `$HISTFILE` if available to the app; otherwise `~/.bash_history`. |
@@ -44,13 +46,13 @@ Discovery only checks candidate paths and basic file metadata. Read and parse co
 
 When there are multiple candidates, show them as a short list with shell/host labels and paths, so the user can choose the relevant history. **Browse…** must allow selecting a custom history file. For a browsed file, auto-detect the parser where possible and allow choosing among supported parsers if detection is ambiguous. An unknown format must not be silently treated as a supported shell format.
 
-### Initial parser support
+### Implemented parser support and deferred formats
 
-The first release should support Bash, Zsh, Fish, and PowerShell/PSReadLine, covering common shells across macOS, Windows, and Linux. Add other shells only with fixtures and an explicit format parser.
+The current v1 implementation supports Bash and Zsh history on macOS, plus PowerShell `PSReadLine` and Git Bash history on Windows. The Fish and non-Windows PowerShell locations listed above are future candidates, not current support. Linux shell-history import is deferred.
 
 - Bash may contain optional timestamp marker lines and multiline commands.
 - Zsh may use basic or extended history; extended entries encode start time and duration.
-- Fish uses a structured history format and can have separate session files.
+- Fish uses a structured history format and can have separate session files; Fish parsing is not implemented in the current v1.
 - PSReadLine history is host-specific; preserve multiline commands according to the supported file format. PowerShell may filter some sensitive entries, but that filtering is not a guarantee that the file contains no secrets.
 - If an entry contains invalid UTF-8 bytes, skip that entry rather than importing a lossy replacement. Keep other valid entries available and show a count of skipped entries; do not modify the source file.
 
@@ -111,7 +113,7 @@ Shell history can contain credentials, tokens, private URLs, hostnames, and sens
 
 ## 10. Repository Fit and References
 
-Current code already has per-item pinning, a pinned filter, annotations, encrypted storage, and a native file-picker dependency. Pinning protects items from pruning and ordinary clear operations (`src/db.rs`); history item actions are currently single-item actions (`src/app/mod.rs`, `src/app/history_view.rs`). `Database::insert` classifies text and carries existing pin state through deduplication, but a dedicated pinned batch-import path is needed for the behavior above.
+Current code already has per-item pinning, a pinned filter, annotations, encrypted storage, and a native file-picker dependency. Pinning protects items from pruning and ordinary clear operations (`src/db/mod.rs`); history item actions are in `src/app/history_view.rs`. `Database::import_pinned_commands` provides the dedicated batch-import path.
 
 External format/product references:
 

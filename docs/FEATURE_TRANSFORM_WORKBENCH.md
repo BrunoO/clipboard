@@ -2,7 +2,7 @@
 
 ## Status
 
-**Draft / proposal spec.** This document explores and specifies a Workbench for copied entries where users can apply successive transformations, inspect results, perform Undo/Redo, and copy a final result. It is grounded in the current codebase and includes recommendations for the key product decisions.
+**Status: Implemented (W1–W3).** The current app has a Transform Workbench with a searchable transform/script catalog, chained steps, undo/redo, editing, copy/finalize actions, OCR routing, and save-as-new-entry. Optional W4 ideas—diff view, named pipelines/favorites, and replacing the original—remain deferred.
 
 ## 1. Overview
 
@@ -26,15 +26,14 @@ Add a dedicated **Transform Workbench** view where a user loads content (from a 
 
 | Area | Current behavior | Key files/symbols |
 |---|---|---|
-| History model | Immutable-ish clipboard records in SQLCipher: `ClipboardItem { id, kind, content, width, height, created_at, embedded_colors, label, notes, is_pinned }` | `src/db.rs` |
-| Views | `ActiveView::{History, Generator, Settings}`; `ui()` routes to panel renderers | `src/app/mod.rs` |
-| Transform engine | Pure, deterministic text transforms: `TextTransform::{applies_to, apply, apply_with_summary, category, label, tooltip, toast_*}`; `TransformOutput { text, summary }`; `TransformError` | `src/transform.rs` |
-| Custom scripts | Sandboxed Rhai scripts loaded by `ScriptRegistry`; execution via `ScriptRegistry::execute`; applicability via `ScriptRegistry::applies_to` | `src/script.rs` |
-| Card transform UI | Card `⋯` menu / context menu renders applicable built-ins and scripts; hover preview for small revealed text; click dispatches action | `src/app/history_view.rs` |
-| Action dispatch | `ItemAction::CopyTransformed { content, toast, is_secret }` -> `ClipboardApp::copy_transformed_to_clipboard`; secret path uses `copy_secret_to_clipboard`; normal path uses `copy_text_to_clipboard` | `src/app/history_view.rs`, `src/app/mod.rs` |
-| Secret handling | Masked by default; reveal toggle; secret copies skip capture, mark concealed, zeroize, schedule auto-clear | `src/app/mod.rs`, `docs/SECURITY_LESSONS.md` |
-| Image OCR | Async background worker; result delivered via `services.ocr_rx`; UI action `ExtractTextFromImage` | `src/app/mod.rs`, `src/app/history_view.rs`, platform OCR helpers |
-| Existing edit widgets | `egui::TextEdit` already used for search, annotations, secret input; egui 0.37 / `egui_extras` syntect available | `Cargo.toml`, `src/app/mod.rs`, `src/app/settings_view.rs` |
+| History model | Clipboard records stored in SQLCipher, including text, image, files, annotations, pin state, and Excel metadata | `src/db/mod.rs` |
+| Views | `ActiveView` includes History, Generator, Settings, and Workbench; `ui()` routes to panel renderers | `src/app/mod.rs`, `src/app/chrome_view.rs` |
+| Transform engine | Pure built-in text transforms and bounded Rhai text/image scripts | `src/transform/`, `src/script.rs` |
+| Workbench state | Detached source snapshots; zeroizing step/editor buffers; cached applicability; undo/redo; OCR session routing | `src/app/workbench.rs` |
+| Workbench UI | Searchable catalog, built-in/custom/image scripts, editable output, step history, Copy/Copy & Close/Save as new entry | `src/app/workbench_view.rs` |
+| Card transforms | Applicable built-ins and scripts in card/context menus; hover previews for eligible content | `src/app/card_menu.rs`, `src/app/card_view.rs` |
+| Clipboard finalization | Copy behavior accepts an explicit dismiss option and routes secret output through the protected secret-copy path | `src/app/mod.rs` |
+| OCR | Named background worker; results route either to the clipboard or to a Workbench session, with stale-session rejection and secret detection | `src/app/mod.rs`, `src/app/workbench.rs`, `src/platform/` |
 
 ## 3. Goals
 

@@ -1,0 +1,26 @@
+Write a Rhai script (`.rhai`) for CipherClipboard's sandboxed text transformation engine.
+
+Requirements & API contract:
+1. Start the file with metadata comment headers:
+   // @name: <Short menu label>
+   // @category: <One of: AI & Prompt | Cleanup | Case | Lines | Developer & Encode | URL & Web | Custom>
+   // @tooltip: <One-line description shown on hover>
+2. Required entry point:
+   fn transform(text) -> String
+3. Optional applicability predicate (omit if it applies to all non-empty text):
+   fn applies_to(text) -> bool
+4. Built-in helper functions available (callable as `helper(s)` or `s.helper()`):
+   - strip_ansi(s), strip_formatting(s), dedent(s), strip_local_paths(s)
+   - redact_secrets(s), redact_secrets_and_ips(s), add_line_numbers(s)
+   - unwrap_lines(s), collapse_whitespace(s)
+   - parse_json(s) -> Dynamic, to_json_pretty(val) -> String, to_json_compact(val) -> String
+5. Sandbox & Rhai rules to follow strictly:
+   - Pure text transformation only (no file I/O, network, env vars, imports, or regex crate).
+   - Keep execution well under 50,000 operations and 1 MiB output (runs on hover previews too).
+   - Remember Rhai's `s.trim()` mutates `s` in place and returns `()`, NOT a String (do `s.trim(); s`).
+   - Backtick template strings `` `${x}` `` do NOT expand `\n`; concatenate `"\n"` with double quotes.
+   - Normalize `\r\n` if splitting lines (`text.replace("\r\n", "\n")`).
+   - Return only the complete `.rhai` file contents, ready to save in the transforms folder.
+
+Transformation I want:
+<DESCRIBE YOUR TRANSFORMATION AND EXAMPLE INPUT/OUTPUT HERE>

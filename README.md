@@ -11,7 +11,7 @@ CipherClipboard runs quietly in the background, instantly captures copied text, 
 * **Full-Database Encryption at Rest:** Zero-knowledge 256-bit AES encryption powered by **SQLCipher** (`rusqlite` bundled build).
 * **Native Keyring Security (with fallback):** Automatic key generation and storage in macOS Keychain, Windows Credential Manager, or Linux Secret Service via [`keyring`](https://github.com/hwchen/keyring-rs), with a restricted local `.encryption_key` fallback if the keyring is unavailable.
 * **Smart Secret Detection & Masking:** Automatically detects and masks API tokens, private keys, JWTs, database URLs, and high-entropy passwords with toggleable visibility.
-* **Encrypted Annotations, Pinning & Direct Secret Entry:** Add labels/notes to any entry, pin important snippets, shell commands, links, images, or secrets to keep them out of pruning and bulk clear (independently from Secret masking), and save secrets directly without touching the OS clipboard.
+* **Encrypted Annotations, Pinning & Direct Secret Entry:** Add labels/notes to any entry, pin reusable text, shell commands, links, images, or secrets to keep them out of pruning and bulk clear (independently from Secret masking), and save secrets directly without touching the OS clipboard. A new empty vault starts with pinned Quick Start and Rhai prompt cards; delete them when no longer needed.
 * **Shell History Curation (macOS & Windows):** Search your local Zsh/Bash (macOS) or PowerShell `PSReadLine`/Git Bash (Windows) history (read-only, never executed, with Zsh metafication decoding and noise filters for useful/repeated/multiline commands) and pin reusable commands directly into your encrypted vault from **Settings → Developer Tools** or the empty **Pinned** view. *(Linux support is deferred for later once the usefulness of this feature is confirmed.)*
 * **Transient & Password Manager Protection:** Automatically respects conceal flags from password managers (1Password, Bitwarden, KeePass, Apple Keychain).
 * **Cross-Platform Immediate-Mode GUI (Full & Minimal Modes):** Responsive interface built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows, high WCAG contrast themes (Dark, Light, System), an organized sidebar Preferences panel, and a toggleable **Minimal Mode** (compact Ditto-like search bar + dense list with `⋯` app menu).
@@ -21,6 +21,7 @@ CipherClipboard runs quietly in the background, instantly captures copied text, 
 * **Global Shortcuts & Fast Recall:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration and optional auto-paste, plus **Paste Next (Paste Stack)** (`Cmd+Option+V` / `Ctrl+Alt+V`) to paste multiple copied entries sequentially without opening the window.
 * **Paste Stack (LIFO / FIFO):** Paste copied text, secrets, or images one by one in **LIFO ↓** (newest-first, default) or **FIFO ↑** order by placing the directional `NEXT` marker on any older entry (hover button, right-click menu, or `Cmd/Ctrl+Shift+M`). Any new copy automatically resets back to LIFO.
 * **File Clipboard History (macOS & Windows):** Captures copied file and folder references from Finder (`NSPasteboard` file URLs) and Windows File Explorer (`CF_HDROP`) as encrypted canonical `file://` URL lists (up to 1,024 references / 1 MiB, zero filesystem probing, filenames-only preview, copy-only replay with no cut/move semantics). *(Linux support is deferred for a later version.)*
+* **Outbound Drag-and-Drop (macOS & Windows):** Drag eligible text, code, links, colors, or images into another app, or drop them onto the Desktop/a folder to create a file. Secrets cannot be dragged; Linux currently has no outbound drag support.
 * **Lossless PNG Image Storage:** Efficient PNG encoding for clipboard images via [`image`](https://crates.io/crates/image).
 
 ---
@@ -45,36 +46,10 @@ Open the `⋯` menu on any text clipboard card to copy a transformed version wit
 
 ### Generating Custom Rhai Scripts with an AI Assistant
 
-You can paste the prompt below into Copilot, ChatGPT, Claude, or Gemini and replace the last line with your requirement to generate a ready-to-drop `.rhai` file for `<app_data>/transforms/`:
-
-````text
-Write a Rhai script (`.rhai`) for CipherClipboard's sandboxed text transformation engine.
-
-Requirements & API contract:
-1. Start the file with metadata comment headers:
-   // @name: <Short menu label>
-   // @category: <One of: AI & Prompt | Cleanup | Case | Lines | Developer & Encode | URL & Web | Custom>
-   // @tooltip: <One-line description shown on hover>
-2. Required entry point:
-   fn transform(text) -> String
-3. Optional applicability predicate (omit if it applies to all non-empty text):
-   fn applies_to(text) -> bool
-4. Built-in helper functions available (callable as `helper(s)` or `s.helper()`):
-   - strip_ansi(s), strip_formatting(s), dedent(s), strip_local_paths(s)
-   - redact_secrets(s), redact_secrets_and_ips(s), add_line_numbers(s)
-   - unwrap_lines(s), collapse_whitespace(s)
-   - parse_json(s) -> Dynamic, to_json_pretty(val) -> String, to_json_compact(val) -> String
-5. Sandbox & Rhai rules to follow strictly:
-   - Pure text transformation only (no file I/O, network, env vars, imports, or regex crate).
-   - Keep execution well under 50,000 operations and 1 MiB output (runs on hover previews too).
-   - Remember Rhai's `s.trim()` mutates `s` in place and returns `()`, NOT a String (do `s.trim(); s`).
-   - Backtick template strings `` `${x}` `` do NOT expand `\n`; concatenate `"\n"` with double quotes.
-   - Normalize `\r\n` if splitting lines (`text.replace("\r\n", "\n")`).
-   - Return only the complete `.rhai` file contents, ready to save in the transforms folder.
-
-Transformation I want:
-<DESCRIBE YOUR TRANSFORMATION AND EXAMPLE INPUT/OUTPUT HERE>
-````
+Copy the [Rhai script generation prompt](docs/RHAI_SCRIPT_PROMPT.md) into
+Copilot, ChatGPT, Claude, or Gemini and replace the final placeholder with your
+requirement. The prompt is also available as a pinned **Rhai Script Generation
+Prompt** card in CipherClipboard.
 
 ---
 

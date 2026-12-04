@@ -4,6 +4,8 @@ CipherClipboard supports sandboxed Rhai scripts for copied images alongside text
 
 A bundled demo script (`black_and_white.rhai`) is seeded on first run and can be restored from **Settings → Restore Demo Scripts**.
 
+**Status:** The Rhai image API, script runner, and bundled demo are implemented. The built-in actions proposed below and the API extensions in “Potential Future `Image` API Extensions” are ideas, not shipped features.
+
 ---
 
 ## Available Rhai `Image` API

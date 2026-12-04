@@ -1,5 +1,7 @@
 # Feature Exploration Review - 2026-12-02
 
+> **Historical snapshot:** This review reflects the repository at HEAD `16fd0e4` on 2026-12-02. The Transform Workbench has since been implemented; the “not yet implemented” findings and build recommendation below are not current status. See [`FEATURE_TRANSFORM_WORKBENCH.md`](../../FEATURE_TRANSFORM_WORKBENCH.md) for the current implementation summary.
+
 ## Executive Summary
 - **Health Score**: 8/10 ([Inferred] weighting of 0 critical, 2 high, 3 medium, and 1 low evidence-backed findings; `docs/FEATURE_TRANSFORM_WORKBENCH.md` is a well-scoped, privacy-preserving Draft spec that fits CipherClipboard's architecture and requires zero new Cargo dependencies, zero `unsafe` code, and zero SQLCipher schema migrations, but 6 concrete integration gaps must be addressed before implementation)
 - **Critical Issues**: 0

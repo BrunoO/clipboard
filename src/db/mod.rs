@@ -761,6 +761,94 @@ impl Database {
         Ok(Some(new_id))
     }
 
+    /// Seeds pinned text entries only when the history is completely empty.
+    ///
+    /// The emptiness check and insert share one transaction so a concurrent
+    /// clipboard capture cannot cause this starter entry to be added to an
+    /// already-populated history.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the check or insert fails.
+    pub(crate) fn seed_pinned_texts_if_empty(
+        &self,
+        entries: &[(&str, &str)],
+    ) -> Result<bool, rusqlite::Error> {
+        let prepared = entries
+            .iter()
+            .map(|(content, label)| (self.classify_text_kind(content), *content, *label))
+            .collect::<Vec<_>>();
+        let (now, _) = self.insert_context();
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+
+        let item_count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| {
+                row.get(0)
+            })?;
+        if item_count > 0 {
+            tx.commit()?;
+            return Ok(false);
+        }
+
+        for (kind, content, label) in prepared {
+            tx.execute(
+                "INSERT INTO clipboard_history (kind, content, created_at, label, is_pinned)
+                 VALUES (?1, ?2, ?3, ?4, 1)",
+                params![kind, content, now, label],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Seeds one pinned text entry when its pinned parent entry still exists.
+    ///
+    /// An existing child label is left untouched, including when the user has
+    /// manually unpinned that entry.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the check or insert fails.
+    pub(crate) fn seed_pinned_text_if_parent_exists(
+        &self,
+        content: &str,
+        label: &str,
+        parent_label: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        let kind = self.classify_text_kind(content);
+        let (now, _) = self.insert_context();
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+
+        let parent_exists: bool = tx.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM clipboard_history
+                 WHERE label = ?1 AND is_pinned = 1
+             )",
+            params![parent_label],
+            |row| row.get(0),
+        )?;
+        let child_exists: bool = tx.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM clipboard_history
+                 WHERE label = ?1
+             )",
+            params![label],
+            |row| row.get(0),
+        )?;
+        if !parent_exists || child_exists {
+            tx.commit()?;
+            return Ok(false);
+        }
+
+        tx.execute(
+            "INSERT INTO clipboard_history (kind, content, created_at, label, is_pinned)
+             VALUES (?1, ?2, ?3, ?4, 1)",
+            params![kind, content, now, label],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Imports a bounded batch of command text as pinned history items atomically.
     ///
     /// Exact existing items are promoted in place so their labels, notes, and kind survive.

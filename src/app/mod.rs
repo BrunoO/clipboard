@@ -39,6 +39,10 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const MAX_CACHED_TEXTURES: usize = 24;
+const QUICK_START_GUIDE: &str = include_str!("../../docs/QUICK_START.md");
+const QUICK_START_GUIDE_LABEL: &str = "Quick Start Guide";
+const RHAI_SCRIPT_PROMPT: &str = include_str!("../../docs/RHAI_SCRIPT_PROMPT.md");
+const RHAI_SCRIPT_PROMPT_LABEL: &str = "Rhai Script Generation Prompt";
 
 /// Bound-capped LRU texture cache for clipboard image previews.
 /// Drops `egui::TextureHandle` references when capacity is exceeded or items are purged,
@@ -375,17 +379,69 @@ pub(crate) struct ClipboardApp {
     script_registry: crate::script::ScriptRegistry,
 }
 
+fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
+    let mut settings_changed = false;
+    if !settings.quick_start_guide_initialized {
+        match db.seed_pinned_texts_if_empty(&[
+            (RHAI_SCRIPT_PROMPT, RHAI_SCRIPT_PROMPT_LABEL),
+            (QUICK_START_GUIDE, QUICK_START_GUIDE_LABEL),
+        ]) {
+            Ok(_) => {
+                settings.quick_start_guide_initialized = true;
+                settings_changed = true;
+            }
+            Err(error) => {
+                crate::logging::log_message(
+                    "WARN",
+                    &format!("Failed to initialize the starter items: {error}"),
+                );
+                return;
+            }
+        }
+    }
+
+    if !settings.rhai_script_prompt_initialized {
+        match db.seed_pinned_text_if_parent_exists(
+            RHAI_SCRIPT_PROMPT,
+            RHAI_SCRIPT_PROMPT_LABEL,
+            QUICK_START_GUIDE_LABEL,
+        ) {
+            Ok(_) => {
+                settings.rhai_script_prompt_initialized = true;
+                settings_changed = true;
+            }
+            Err(error) => {
+                crate::logging::log_message(
+                    "WARN",
+                    &format!("Failed to initialize the Rhai script prompt: {error}"),
+                );
+                return;
+            }
+        }
+    }
+
+    if settings_changed {
+        if let Err(error) = settings.save(db) {
+            crate::logging::log_message(
+                "WARN",
+                &format!("Failed to save starter-item initialization state: {error}"),
+            );
+        }
+    }
+}
+
 impl ClipboardApp {
     pub(crate) fn new(
         _cc: &eframe::CreationContext<'_>,
         db: Database,
         key_storage_mode: crate::crypto::KeyStorageMode,
         services: AppServices,
-        settings: AppSettings,
+        mut settings: AppSettings,
         data_dir: std::path::PathBuf,
         startup_error: Option<String>,
     ) -> Self {
         db.apply_settings(&settings);
+        initialize_starter_items(&db, &mut settings);
 
         let mut startup_toast = if let Some(message) = startup_error {
             Some(Toast {

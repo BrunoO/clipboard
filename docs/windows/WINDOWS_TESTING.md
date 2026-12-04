@@ -35,7 +35,9 @@ shell, and hardware behaviors that headless CI cannot exercise.
 
 ## Clipboard & monitoring
 
-- [ ] Copy text, image, and file paths; all are captured.
+- [ ] Copy text and image pixels; verify they appear as Text and Image history entries.
+- [ ] Copy a file path as text; verify it is captured as text.
+- [ ] Copy a file or folder in File Explorer; verify it appears as a Files entry with a filename preview (not as a raw path or archived file contents).
 - [ ] Copy plain Unicode text from CipherClipboard and paste it both locally and across an active RDP clipboard-redirection session.
 - [ ] Copy from both sides of an RDP session; verify CipherClipboard's text copy is visible on the peer, including after a prior clipboard update from another app.
 - [ ] Windows paths (`C:\…`, `C:/…`, `\\server\share`, `src\lib\main.rs`) are **not** flagged as secrets.

@@ -1,5 +1,7 @@
 # Feature Exploration Review - 2026-11-21
 
+> **Historical snapshot:** Paste Stack was not implemented when this review was written. It has since shipped; see [`paste_stack_spec.md`](../../../paste_stack_spec.md) for current status. The findings below describe the earlier codebase.
+
 ## Executive Summary
 - **Health Score**: 7/10 ([Inferred] weighting of 2 high, 4 medium and 1 low evidence-backed findings; the proposal is unusually well grounded in current code, but it is still an unshipped draft with cross-platform/secret-handling prerequisites)
 - **Critical Issues**: 0

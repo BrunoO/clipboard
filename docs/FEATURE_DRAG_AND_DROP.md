@@ -1,8 +1,10 @@
 # Outbound Drag-and-Drop — Feature Specification
 
-**Status:** Draft
+**Status:** Implemented in code for v1 (macOS and Windows; Linux gracefully reports unsupported). Desktop/manual acceptance testing is not tracked by this status.
 **Scope:** Drag any eligible clipboard history entry out of CipherClipboard to paste its content into another application or create a relevant file when dropped onto the Desktop or a folder.
 **Platforms (v1):** macOS and Windows. Linux is explicitly out of scope for v1 and degrades gracefully via a safe no-op backend.
+
+> This flow supersedes the separate [Save Clipboard Text to File](FEATURE_SAVE_TEXT_TO_FILE.md) proposal for creating files by dropping onto a chosen folder. It intentionally does not offer a Save dialog or editable filename.
 
 ---
 
@@ -37,7 +39,7 @@ The drag operation must **not** modify the system clipboard, must **not** write 
 
 ## 3. Supported Entries & Representation Mapping
 
-Each [`ItemKind`](../src/db.rs) maps to both in-memory paste representations and a lazy virtual file:
+Each [`ItemKind`](../src/db/mod.rs) maps to both in-memory paste representations and a lazy virtual file:
 
 | `ItemKind` | Supported in v1 | In-Memory Paste Representations | Virtual File Name | Virtual File Payload |
 | :--- | :--- | :--- | :--- | :--- |
@@ -47,6 +49,7 @@ Each [`ItemKind`](../src/db.rs) maps to both in-memory paste representations and
 | `Color` | Yes | UTF-8 text (`NSPasteboardTypeString` / `CF_UNICODETEXT`) | `clipboard-color-<YYYYMMDD-HHMMSS>.txt` | Exact UTF-8 color string. |
 | `Image` | Yes | PNG + native bitmap (`NSPasteboardTypePNG` / registered `"PNG"` + `CF_DIB`) | `clipboard-image-<YYYYMMDD-HHMMSS>.png` | Stored PNG bytes loaded on demand from SQLite at drag start (subject to existing PNG dimension/allocation bounds). |
 | `Secret` | **No** | Blocked | Blocked | Never draggable in v1, even when temporarily revealed in the UI. |
+| `Files` | **No** | Blocked | Blocked | File references are not draggable in v1. |
 
 Dragging an entry always uses the entry's original stored content—never its rendered preview, annotation, or transformed output.
 
@@ -97,7 +100,7 @@ Keep `src/platform/mod.rs` 100% safe Rust and expose:
 - `pub(crate) enum DragOutcome { Completed, Cancelled, Unsupported }`
 - `pub(crate) fn start_native_drag(payload: DragPayload, pointer_pos: egui::Pos2) -> Result<DragOutcome, String>`
 - `pub(crate) fn is_native_drag_active() -> bool` (tracks active non-blocking sessions on macOS and modal sessions on Windows so `hide_on_blur` stays suppressed).
-- Extend `register_main_window(cc: &eframe::CreationContext<'_>)` so macOS also caches the main `NSWindow`/`NSView` handle safely on the main thread (mirroring `MAIN_HWND` in `src/platform/windows.rs`).
+- Extend `register_main_window(cc: &eframe::CreationContext<'_>)` so macOS also caches the main `NSWindow`/`NSView` handle safely on the main thread (mirroring the Windows handle in `src/platform/windows/mod.rs`).
 
 ### 5.2 macOS Backend (`src/platform/macos.rs`)
 - Use existing `objc2` + `objc2-app-kit` + `objc2-foundation` crates (enable only the minimal extra `objc2-app-kit` features needed: `NSDragging`, `NSDraggingItem`, `NSDraggingSession`, `NSFilePromiseProvider`, `NSEvent`, `NSImage`, `NSView`).
@@ -111,7 +114,7 @@ Keep `src/platform/mod.rs` 100% safe Rust and expose:
   - **`NSEvent` handling:** Prefer `NSApplication.sharedApplication.currentEvent` if it is a mouse-down/mouse-dragged event; otherwise synthesize a `LeftMouseDragged` `NSEvent` from `NSEvent.mouseLocation` converted to the main window's coordinate space (needed because `eframe` runs `App::ui()` on `RedrawRequested`).
   - Never mutate/hide `NSWindow` re-entrantly inside dragging delegate callbacks.
 
-### 5.3 Windows Backend (`src/platform/windows.rs`)
+### 5.3 Windows Backend (`src/platform/windows/drag.rs`, `src/platform/windows/mod.rs`)
 - Use existing `windows` + `windows-sys` crates (no new dependencies; add only required Win32 OLE/Shell COM features such as `Win32_System_Com`, `Win32_System_Ole`, `Win32_UI_Shell_Common`).
 - Implement a lightweight COM `IDataObject` + `IEnumFORMATETC` (and `IDropSource`) offering:
   - In-memory formats first: `CF_UNICODETEXT` (and `CFSTR_INETURLW` for URLs; registered `"PNG"` + `CF_DIB` for images).
@@ -129,7 +132,7 @@ Keep `src/platform/mod.rs` 100% safe Rust and expose:
 
 ## 6. UI & Event-Loop Integration (`src/app/`)
 
-- **Card interaction (`src/app/history_view.rs`):**
+- **Card interaction (`src/app/card_view.rs`, `src/app/history_view.rs`):**
   - When `platform::native_drag_supported()` is `true` and `item.kind != ItemKind::Secret`, give history cards `egui::Sense::click_and_drag()` (keeping `Sense::click()` for secrets and unsupported platforms).
   - Trigger a `ItemAction::StartDrag(item.id)` only once the primary pointer is dragged past a clear movement threshold (e.g., `drag_delta.length() >= 6.0` or pointer dragged outside a small deadzone) so clicks, double-clicks, and scrolling are unaffected.
   - Dispatch `start_native_drag` from `src/app/mod.rs` (where `Database` is available to load `image_data` on demand for `ItemKind::Image`).
