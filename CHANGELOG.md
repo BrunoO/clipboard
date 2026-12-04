@@ -5,9 +5,10 @@ All notable user-facing changes to **CipherClipboard** are documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.1] - Unreleased
+## [0.6.2] - 2026-12-04
 
 ### Added
+- **Beginner starter cards:** First-run empty vaults now include pinned Quick Start, Keyboard Shortcuts, and Rhai script-generation prompt cards. Users can delete cards when they no longer need them.
 - **Windows Remote Desktop (RDP) clipboard capture exemption:** Added **"Allow Remote Desktop clipboard capture"** (enabled by default) under **Settings → Privacy & Secret Protection** on Windows so copies from Remote Desktop / VDI clients (`mstsc.exe`, `msrdc.exe`, `windowsapp.exe`, Citrix, VMware Horizon, Remote Desktop Manager, mRemoteNG, Royal TS, RustDesk, AnyDesk, TeamViewer, Parsec) are captured even when the client attaches Windows exclusion markers, while password managers remain ignored.
 - **Metadata-only clipboard diagnostics:** Added privacy-safe diagnostic entries to `cipherclipboard.log` (sequence numbers, owner executable basename, format availability flags, and Win32 error codes — never clipboard contents or secrets) to aid troubleshooting.
 
@@ -43,6 +44,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[0.6.1]: https://github.com/BrunoO/clipboard/compare/v0.6.0...HEAD
+[0.6.2]: https://github.com/BrunoO/clipboard/compare/v0.6.0...v0.6.2
 [0.6.0]: https://github.com/BrunoO/clipboard/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BrunoO/clipboard/compare/v0.3.2...v0.5.0
