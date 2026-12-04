@@ -58,7 +58,7 @@ You are a Senior Rust Maintainability Engineer. Review this codebase for technic
 
 ### 6. Platform and Testing Debt
 - Repeated `#[cfg(target_os = "...")]` branches that could be consolidated through a safe facade or `const fn platform_select`.
-- FFI logic outside the allowed backend modules (`src/platform/macos.rs`, `src/platform/windows.rs`).
+- FFI logic outside the allowed backend modules (`src/platform/macos.rs`, `src/platform/windows/mod.rs`).
 - `#[ignore]`, empty tests, or tests that assert implementation details rather than contracts.
 - Mocks that diverge from production error/poison behavior.
 

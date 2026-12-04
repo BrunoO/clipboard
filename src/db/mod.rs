@@ -368,10 +368,27 @@ impl Database {
         // SQLite does not support `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so duplicate-column
         // errors from already migrated schemas are filtered via `is_duplicate_column_error`.
         // Any unexpected migration failure immediately aborts `Database::open`.
-        let _ = conn.execute(
-            "ALTER TABLE clipboard_history RENAME COLUMN in_vault TO is_pinned",
-            [],
-        );
+        let has_legacy_in_vault = {
+            let mut stmt = conn.prepare("PRAGMA table_info(clipboard_history)")?;
+            let mut rows = stmt.query([])?;
+            let mut found = false;
+            while let Some(row) = rows.next()? {
+                if row.get::<_, String>(1)? == "in_vault" {
+                    found = true;
+                    break;
+                }
+            }
+            found
+        };
+        if has_legacy_in_vault {
+            const RENAME_LEGACY_PIN_COLUMN: &str =
+                "ALTER TABLE clipboard_history RENAME COLUMN in_vault TO is_pinned";
+            conn.execute(RENAME_LEGACY_PIN_COLUMN, [])
+                .map_err(|source| DbOpenError::Migration {
+                    sql: RENAME_LEGACY_PIN_COLUMN,
+                    source,
+                })?;
+        }
 
         for sql in [
             "ALTER TABLE clipboard_history ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",

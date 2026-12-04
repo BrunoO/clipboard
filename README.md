@@ -91,7 +91,7 @@ Press the global **Paste Next** shortcut (`Cmd+Option+V` on macOS, `Ctrl+Alt+V` 
                               ▼
 ┌────────────────────────────────────────────────────────────┐
 │        Transform Engine & Sandboxed Rhai Scripting         │
-│  - Built-in transforms & AI prompt presets (transform.rs)  │
+│  - Built-in transforms & AI prompt presets (transform/)    │
 │  - User *.rhai scripts in <app_data>/transforms/ (script.rs)│
 │  - Hardened sandbox: no FS/net/env, op & memory caps       │
 └────────────────────────────────────────────────────────────┘

@@ -5,6 +5,7 @@ use eframe::egui;
 use std::sync::mpsc::{Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 pub(crate) const MAX_TEXT_LENGTH: usize = 500_000; // Limit to ~500 KB to avoid accidental huge pastes
@@ -133,7 +134,8 @@ const MAX_OCCUPIED_RETRIES: u8 = 8;
 
 #[derive(Default)]
 struct MonitorState {
-    last_copied_text: Option<String>,
+    /// Zeroized on replacement/drop so captured plaintext does not linger in memory.
+    last_copied_text: Option<Zeroizing<String>>,
     last_copied_image_hash: Option<u64>,
     last_copied_files: Option<String>,
     change_token: Option<u64>,
@@ -296,11 +298,15 @@ fn poll_clipboard_text(
         );
         return PollOutcome::Handled;
     }
-    if state.last_copied_text.as_deref() == Some(text.as_str()) {
+    if state
+        .last_copied_text
+        .as_ref()
+        .is_some_and(|last| last.as_str() == text)
+    {
         return PollOutcome::Handled;
     }
 
-    state.last_copied_text = Some(text.clone());
+    state.last_copied_text = Some(Zeroizing::new(text.clone()));
     state.last_copied_image_hash = None;
     state.last_copied_files = None;
 

@@ -914,6 +914,10 @@ define_class!(
                     completion_handler.call((std::ptr::null_mut(),));
                 } else {
                     // POSIX EIO = 5
+                    // SAFETY: `errorWithDomain:code:userInfo:` is a standard Objective-C
+                    // initializer and accepts `None` for `userInfo`. The returned
+                    // `Retained<NSError>` keeps the object alive through the
+                    // `completion_handler.call` below, so the raw pointer remains valid.
                     let err = unsafe {
                         NSError::errorWithDomain_code_userInfo(
                             ns_string!("NSPOSIXErrorDomain"),

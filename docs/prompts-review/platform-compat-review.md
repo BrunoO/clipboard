@@ -12,7 +12,7 @@ You are a Principal Rust cross-platform engineer. Review this crate's platform c
 ## Scope
 
 - Targets: `x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc` (as declared in `deny.toml`).
-- OS modules: `src/platform/mod.rs` (safe facade), `macos.rs` (unsafe allowed), `windows.rs` (unsafe allowed), `linux.rs` (safe).
+- OS modules: `src/platform/mod.rs` (safe facade), `macos.rs` (unsafe allowed), `windows/mod.rs` (unsafe allowed), `linux.rs` (safe).
 - Cross-cutting concerns: clipboard, hotkeys, keyring, window/tray lifecycle, synthetic paste, file permissions, packaging, CI.
 
 ## Grounding Rules

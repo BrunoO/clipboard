@@ -12,7 +12,7 @@ You are a Rust safety engineer specializing in FFI and desktop OS integration. R
 ## Scope Definition
 
 - Crate sets `unsafe_code = "deny"` in `[lints.rust]`.
-- Allowed unsafe islands: `src/platform/macos.rs` and `src/platform/windows.rs`.
+- Allowed unsafe islands: `src/platform/macos.rs` and `src/platform/windows/mod.rs`.
 - Must remain 100% safe: `src/platform/mod.rs`, `src/platform/linux.rs`, `src/logging.rs`, UI, DB, crypto, and all application logic.
 - If you find `unsafe` outside the allowed files, that is a critical architecture finding — cite it exactly.
 

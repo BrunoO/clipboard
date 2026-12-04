@@ -4,11 +4,11 @@
 
 - `cargo fmt -- --check`
 - `cargo clippy --all-targets --all-features --locked -- -D warnings`
-- `cargo test --all-targets --locked` — 101 unit tests (102 across platforms) across 17 source files as of 2026-11-21
+- `cargo test --all-targets --locked` — unit tests across 17 source files (counts vary by platform as of 2026-12-05)
 - `cargo doc --no-deps --locked`
 - CI runs the same gates on Linux, macOS, and Windows, plus a debug-only macOS quit smoke job. SonarCloud generates `lcov.info`, but coverage is not measured locally.
 
-There are no `tests/`, `benches/`, or `fuzz/` directories; all tests are unit tests colocated with their modules.
+There are no `benches/` or `fuzz/` directories; `tests/` holds only fixtures, and all tests are unit tests colocated with their modules.
 
 ## Tooling intentionally skipped
 

@@ -319,8 +319,17 @@ impl ScriptRegistry {
     ///
     /// Image scripts never decode image BLOBs here — optional `applies_to(width, height)`
     /// receives only the stored dimension metadata.
+    ///
+    /// `is_revealed` guards the masked-secret boundary: a text `applies_to(text)` probe is
+    /// never evaluated against a secret's plaintext until the user reveals it. Scripts without
+    /// an `applies_to` function do not inspect content, so they remain applicable.
     #[must_use]
-    pub(crate) fn applies_to(&self, script: &CustomScript, item: &ClipboardItem) -> bool {
+    pub(crate) fn applies_to(
+        &self,
+        script: &CustomScript,
+        item: &ClipboardItem,
+        is_revealed: bool,
+    ) -> bool {
         match script.target {
             ScriptTarget::Text => {
                 if item.kind == ItemKind::Image || item.content.trim().is_empty() {
@@ -328,6 +337,9 @@ impl ScriptRegistry {
                 }
                 if !script.has_applies_to {
                     return true;
+                }
+                if item.kind == ItemKind::Secret && !is_revealed {
+                    return false;
                 }
                 let sample = truncate_utf8(&item.content, MAX_APPLIES_TO_INPUT_BYTES);
                 let mut scope = Scope::new();
@@ -1011,7 +1023,15 @@ WARN disk 90%
 INFO done";
 
         let item = make_text_item(log);
-        assert!(registry.applies_to(demo, &item));
+        assert!(registry.applies_to(demo, &item, true));
+
+        // A masked secret must never reach a user script's `applies_to(text)` probe.
+        let masked_secret = ClipboardItem {
+            kind: ItemKind::Secret,
+            ..make_text_item(log)
+        };
+        assert!(!registry.applies_to(demo, &masked_secret, false));
+        assert!(registry.applies_to(demo, &masked_secret, true));
 
         let out = registry.execute(demo, log).unwrap();
         assert_eq!(
@@ -1030,7 +1050,7 @@ INFO done";
         );
 
         let plain_item = make_text_item("just two normal lines\nnothing wrong here");
-        assert!(!registry.applies_to(demo, &plain_item));
+        assert!(!registry.applies_to(demo, &plain_item, true));
 
         let bw = registry
             .scripts()
@@ -1041,9 +1061,9 @@ INFO done";
         assert_eq!(bw.target, ScriptTarget::Image);
 
         let img_item = make_image_item(2, 1);
-        assert!(registry.applies_to(bw, &img_item));
-        assert!(!registry.applies_to(bw, &item));
-        assert!(!registry.applies_to(demo, &img_item));
+        assert!(registry.applies_to(bw, &img_item, true));
+        assert!(!registry.applies_to(bw, &item, true));
+        assert!(!registry.applies_to(demo, &img_item, true));
 
         // 2x1 image: pure red (255, 0, 0, 128) and pure green (0, 255, 0, 255).
         let png = media::rgba_to_png(2, 1, &[255, 0, 0, 128, 0, 255, 0, 255]).unwrap();
@@ -1101,8 +1121,8 @@ fn transform_image(img) {
             .iter()
             .find(|s| s.filename == "color_and_rotate.rhai")
             .unwrap();
-        assert!(registry.applies_to(swap, &make_image_item(2, 1)));
-        assert!(!registry.applies_to(swap, &make_image_item(1, 1)));
+        assert!(registry.applies_to(swap, &make_image_item(2, 1), true));
+        assert!(!registry.applies_to(swap, &make_image_item(1, 1), true));
 
         let png = media::rgba_to_png(2, 1, &[200, 50, 10, 255, 10, 20, 30, 255]).unwrap();
         let (w, h, rgba) = registry.execute_image_rgba(swap, &png).unwrap();

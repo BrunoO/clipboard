@@ -254,7 +254,7 @@ sed -i 's/\.lock()\.unwrap()/.lock().unwrap_or_else(|e| e.into_inner())/g' src/d
 
 ## Files to Audit Further
 
-- `src/platform/` — `mod.rs` facade plus `macos.rs`, `windows.rs`, and `linux.rs` FFI backends
+- `src/platform/` — `mod.rs` facade plus `macos.rs`, `windows/mod.rs`, and `linux.rs` FFI backends
 - `src/app/` — `mod.rs` plus `history_view.rs`, `generator_view.rs`, and `settings_view.rs` UI state machine
 - `src/hotkey.rs` — Global hotkey manager lifecycle
 - `src/crypto.rs` — Key management, permissions hardening

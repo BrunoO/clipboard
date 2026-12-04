@@ -467,13 +467,19 @@ unsafe fn read_cf_hdrop_while_open() -> crate::platform::ClipboardFilesRead {
     }
 
     let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, std::ptr::null_mut(), 0);
-    if count == 0 || (count as usize) > crate::files::MAX_FILE_REFS {
+    let Ok(count_len) = usize::try_from(count) else {
+        return crate::platform::ClipboardFilesRead::Rejected;
+    };
+    if count == 0 || count_len > crate::files::MAX_FILE_REFS {
         return crate::platform::ClipboardFilesRead::Rejected;
     }
 
-    let mut urls = Vec::with_capacity(count as usize);
+    let mut urls = Vec::with_capacity(count_len);
     for idx in 0..count {
-        let char_len = DragQueryFileW(hdrop, idx, std::ptr::null_mut(), 0) as usize;
+        let raw_len = DragQueryFileW(hdrop, idx, std::ptr::null_mut(), 0);
+        let Ok(char_len) = usize::try_from(raw_len) else {
+            return crate::platform::ClipboardFilesRead::Rejected;
+        };
         if char_len == 0 || char_len > MAX_WINDOWS_PATH_UTF16_LEN {
             return crate::platform::ClipboardFilesRead::Rejected;
         }
@@ -483,7 +489,10 @@ unsafe fn read_cf_hdrop_while_open() -> crate::platform::ClipboardFilesRead {
             idx,
             buf.as_mut_ptr(),
             u32::try_from(buf.len()).unwrap_or(u32::MAX),
-        ) as usize;
+        );
+        let Ok(written) = usize::try_from(written) else {
+            return crate::platform::ClipboardFilesRead::Rejected;
+        };
         if written == 0 || written > char_len {
             return crate::platform::ClipboardFilesRead::Rejected;
         }

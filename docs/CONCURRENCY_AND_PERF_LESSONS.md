@@ -21,7 +21,7 @@ Distilled from the CipherClipboard multithreading, concurrency, and `eframe` 0.3
 - **Synchronize shared file I/O and log rotation safely across panic boundaries.** Guard `app.log` size-check + rotation + append with `LOG_LOCK: Mutex<()>` (caching the log directory in `OnceLock`), and use `try_lock()` when `std::thread::panicking()` so the panic hook can never self-deadlock.
 - **Don't use `Arc<RwLock<T>>` or `Mutex<T>` where ownership is single-threaded.**
   - UI-only fields like `HotkeyService::last_registration_results` should be plain `Vec<T>`, not `Arc<RwLock<Vec<T>>>`.
-  - Strictly main-thread-only FFI handles (macOS `REOPEN_OBSERVER`, guarded by `is_main_thread()`) belong in `thread_local! { Cell<*mut Object> }` rather than `unsafe impl Send/Sync` + `Mutex`.
+  - Strictly main-thread-only FFI handles (macOS `REOPEN_OBSERVER`, guarded by `is_main_thread()`) belong in `thread_local! { RefCell<Option<Retained<ReopenObserver>>> }` rather than `unsafe impl Send/Sync` + `Mutex`.
 - **Consolidate shared state into one `Arc<Inner>`.** Group shared handles (`DatabaseInner`) behind a single `Arc` instead of cloning 5 separate `Arc` fields per handle.
 - **Choose appropriate atomic orderings and poison recovery.** Use `Relaxed` for standalone IDs (`PREVIOUS_APP_PID`, `PREVIOUS_X11_WINDOW`, cached Win32 format IDs) and `Release`/`AcqRel` for signal flags (`REOPEN_REQUESTED`). Recover from poisoned mutexes consistently — including in test mocks (`mock_keyring`) so one failing test never cascades across parallel `cargo test` runs.
 - **Always check Win32 `AttachThreadInput` return values** before calling the matching detach (`AttachThreadInput(..., 0)`).

@@ -644,7 +644,7 @@ impl ClipboardApp {
                     );
                 }
 
-                action = Self::render_item_header_actions(ui, item, scripts, state);
+                action = Self::render_item_header_actions(ui, item, scripts, code_meta, state);
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     Self::render_item_header_left_meta(ui, item, code_meta, state);
@@ -679,6 +679,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         scripts: Option<&crate::script::ScriptRegistry>,
+        code_meta: Option<super::CodeCardMeta>,
         state: ItemRenderState,
     ) -> ItemAction {
         let mut action = ItemAction::None;
@@ -761,7 +762,7 @@ impl ClipboardApp {
             action = Self::item_copy_action(item);
         }
 
-        let extra_action = Self::render_kind_extra_buttons(ui, item);
+        let extra_action = Self::render_kind_extra_buttons(ui, item, code_meta);
         if !matches!(extra_action, ItemAction::None) {
             action = extra_action;
         }
@@ -879,7 +880,11 @@ impl ClipboardApp {
         }
     }
 
-    fn render_kind_extra_buttons(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
+    fn render_kind_extra_buttons(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
+    ) -> ItemAction {
         let mut action = if item.kind == ItemKind::Url
             && ui
                 .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
@@ -891,19 +896,23 @@ impl ClipboardApp {
             ItemAction::None
         };
 
-        if item.code_language() == Some(crate::code::CodeLanguage::Json) {
+        // Reuse cached language metadata; only parse/pretty-print after the click.
+        let is_json = code_meta
+            .and_then(|meta| meta.lang)
+            .or_else(|| item.code_language())
+            == Some(crate::code::CodeLanguage::Json);
+        if is_json
+            && ui
+                .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
+                .on_hover_text("Copy formatted JSON with indentation")
+                .clicked()
+        {
             if let Some(pretty) = crate::code::format_json(&item.content) {
-                if ui
-                    .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
-                    .on_hover_text("Copy formatted JSON with indentation")
-                    .clicked()
-                {
-                    action = ItemAction::CopyTransformed {
-                        content: pretty,
-                        toast: format!("{} Copied formatted JSON to clipboard!", icons::CHECK),
-                        is_secret: item.kind == ItemKind::Secret,
-                    };
-                }
+                action = ItemAction::CopyTransformed {
+                    content: pretty,
+                    toast: format!("{} Copied formatted JSON to clipboard!", icons::CHECK),
+                    is_secret: item.kind == ItemKind::Secret,
+                };
             }
         }
 

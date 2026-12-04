@@ -15,7 +15,7 @@ You are a Principal Rust Architect. Review the architecture of this workspace us
 - Layered concerns: UI (`eframe`/`egui`), clipboard monitoring, hotkeys, encrypted SQLite (`rusqlite` + SQLCipher), keyring/crypto, and target-gated platform FFI.
 - Normative constraints:
   - `src/platform/mod.rs` is a thin, 100% safe facade.
-  - Only `src/platform/macos.rs` and `src/platform/windows.rs` may contain `unsafe`.
+  - Only `src/platform/macos.rs` and `src/platform/windows/mod.rs` may contain `unsafe`.
   - `src/platform/linux.rs` and `src/logging.rs` stay 100% safe.
   - Background wake handling for hidden windows belongs in `eframe::App::logic()`; input belongs in `App::ui()`.
 

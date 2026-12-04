@@ -29,7 +29,7 @@ fi
 
 # 2. Clippy Linter
 echo -e "\n${YELLOW}▶ [2/4] Running Clippy static analysis (strict warnings)...${NC}"
-if cargo clippy --all-targets --all-features -- -D warnings; then
+if cargo clippy --all-targets --all-features --locked -- -D warnings; then
     echo -e "${GREEN}✓ Clippy passed with zero warnings.${NC}"
 else
     echo -e "${RED}✗ Clippy warnings or errors detected! Resolve them before pushing.${NC}"
@@ -51,7 +51,7 @@ fi
 
 # 4. Unit & Integration Tests
 echo -e "\n${YELLOW}▶ [4/4] Running unit and integration tests (cargo test)...${NC}"
-if cargo test; then
+if cargo test --all-targets --locked; then
     echo -e "${GREEN}✓ All tests passed.${NC}"
 else
     echo -e "${RED}✗ Tests failed!${NC}"

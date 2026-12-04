@@ -60,7 +60,7 @@
 
 ## 4. Unsafe Code and FFI
 
-- Crate-wide `unsafe_code = "deny"` is the baseline. In this repo only `src/platform/macos.rs` and `src/platform/windows.rs` may opt in.
+- Crate-wide `unsafe_code = "deny"` is the baseline. In this repo only `src/platform/macos.rs` and `src/platform/windows/mod.rs` may opt in.
 - Every `unsafe fn` documents its safety contract; every `unsafe` block has a nearby `// SAFETY:` comment that explains *why* each precondition holds.
 - Valid reasons for unsafe: FFI/OS calls, novel abstractions, or measured performance. Ad-hoc `transmute`, unchecked casts, and bypassing `Send`/`Sync` are not valid shortcuts.
 - Raw pointers: check null, alignment, provenance, aliasing, lifetime, and initialization. Prefer `&raw mut`/`&raw const` and `ptr::addr_of_mut!` over `&mut` references to uninitialized memory.

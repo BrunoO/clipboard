@@ -143,7 +143,7 @@ When the user presses `Ctrl+Alt+V`, Alt (and Ctrl) are typically **still physica
   - Linux: XTest key-up for the held modifiers before the `Ctrl+V` sequence.
   - macOS: keep the explicit `CGEventSetFlags(MASK_COMMAND)`.
 - **Re-entrancy guard:** while a Paste Next job is in its simulate step, a `PASTE_NEXT_IN_FLIGHT: AtomicBool` (a single flag, not split state) makes the hotkey listener ignore Paste Next events that it generated itself.
-- Keep [`src/platform/mod.rs`](src/platform/mod.rs) and [`src/platform/linux.rs`](src/platform/linux.rs) 100% safe Rust. FFI stays in `macos.rs` / `windows.rs`. Mind CI clippy rules: no `borrow_as_ptr`, no unchecked casts, no `items_after_statements` inside `#[cfg(target_os = "...")]` blocks.
+- Keep [`src/platform/mod.rs`](src/platform/mod.rs) and [`src/platform/linux.rs`](src/platform/linux.rs) 100% safe Rust. FFI stays in `macos.rs` / `windows/mod.rs`. Mind CI clippy rules: no `borrow_as_ptr`, no unchecked casts, no `items_after_statements` inside `#[cfg(target_os = "...")]` blocks.
 
 ---
 

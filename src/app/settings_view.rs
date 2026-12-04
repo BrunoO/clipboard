@@ -1041,9 +1041,15 @@ impl ClipboardApp {
     pub(super) fn clear_toggle_hotkey(&mut self) {
         self.settings.toggle_hotkey.clear();
         self.dialogs.hotkey_conflict_error = None;
-        let _ = self.persist_settings();
+        let saved = self.persist_settings();
         self.update_hotkeys_from_settings();
         self.cancel_recording_toggle_hotkey();
+        if !saved {
+            self.show_warning_toast(&format!(
+                "{} Shortcut cleared for this session, but the change could not be saved.",
+                icons::WARNING
+            ));
+        }
     }
 
     /// Resets the toggle hotkey back to the platform default.
@@ -1112,9 +1118,15 @@ impl ClipboardApp {
     pub(super) fn clear_paste_next_hotkey(&mut self) {
         self.settings.paste_next_hotkey.clear();
         self.dialogs.hotkey_conflict_error = None;
-        let _ = self.persist_settings();
+        let saved = self.persist_settings();
         self.update_hotkeys_from_settings();
         self.cancel_recording_paste_next_hotkey();
+        if !saved {
+            self.show_warning_toast(&format!(
+                "{} Shortcut cleared for this session, but the change could not be saved.",
+                icons::WARNING
+            ));
+        }
     }
 
     /// Resets the Paste Next hotkey back to the platform default.
@@ -1311,14 +1323,23 @@ impl ClipboardApp {
             self.db.set_max_db_bytes(max_bytes);
             self.persist_settings();
             match self.db.prune_by_size(max_bytes) {
-                Ok(deleted) if deleted > 0 => {
-                    let _ = self.db.vacuum();
-                    self.show_toast(&format!(
+                Ok(deleted) if deleted > 0 => match self.db.vacuum() {
+                    Ok(()) => self.show_toast(&format!(
                         "{} Pruned {deleted} older item(s) to fit {}",
                         icons::CHECK,
                         format_max_db_size_mb(limit_mb)
-                    ));
-                }
+                    )),
+                    Err(err) => {
+                        crate::logging::log_message(
+                            "WARN",
+                            &format!("Failed to compact database after pruning: {err}"),
+                        );
+                        self.show_warning_toast(&format!(
+                            "{} Pruned {deleted} older item(s), but could not compact the database.",
+                            icons::WARNING
+                        ));
+                    }
+                },
                 Ok(_) => {}
                 Err(err) => self.report_db_write_failure("prune history", &err),
             }

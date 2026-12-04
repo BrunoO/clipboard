@@ -94,7 +94,8 @@ impl ClipboardApp {
                 reg.scripts()
                     .iter()
                     .filter(|s| {
-                        s.target == crate::script::ScriptTarget::Image && reg.applies_to(s, item)
+                        s.target == crate::script::ScriptTarget::Image
+                            && reg.applies_to(s, item, true)
                     })
                     .collect()
             })
@@ -193,7 +194,7 @@ impl ClipboardApp {
             .map(|reg| {
                 reg.scripts()
                     .iter()
-                    .filter(|s| s.category == cat && reg.applies_to(s, item))
+                    .filter(|s| s.category == cat && reg.applies_to(s, item, is_revealed))
                     .collect()
             })
             .unwrap_or_default();

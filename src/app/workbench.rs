@@ -619,7 +619,8 @@ impl WorkbenchState {
                     .scripts()
                     .iter()
                     .filter(|s| {
-                        s.target == ScriptTarget::Image && scripts.applies_to(s, &synthetic_img)
+                        s.target == ScriptTarget::Image
+                            && scripts.applies_to(s, &synthetic_img, true)
                     })
                     .map(|s| s.filename.clone())
                     .collect()
@@ -648,7 +649,10 @@ impl WorkbenchState {
             scripts
                 .scripts()
                 .iter()
-                .filter(|s| s.target == ScriptTarget::Text && scripts.applies_to(s, &synthetic))
+                .filter(|s| {
+                    s.target == ScriptTarget::Text
+                        && scripts.applies_to(s, &synthetic, allow_script_probe)
+                })
                 .map(|s| s.filename.clone())
                 .collect()
         } else {
