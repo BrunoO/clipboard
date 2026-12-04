@@ -5,6 +5,22 @@ All notable user-facing changes to **CipherClipboard** are documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **QR code scanning for image cards:** Decode QR payloads on demand from an image card's `⋯` menu or the **Scan QR** button. Detected `http`/`https` links expose explicit **Open** and **Copy** actions (nothing opens automatically), scanning runs on a bounded background worker, and decoding reuses the guarded PNG path so decompression limits still apply. Results stay in memory only.
+
+### Changed
+- **JSON card rendering:** The **Prettify** action now parses and pretty-prints JSON only when clicked, reusing cached language metadata instead of doing the work on every frame.
+- **Local preflight:** `scripts/preflight.sh` now matches CI with `--locked` and `--all-targets` for both Clippy and tests.
+
+### Fixed
+- **Masked secrets and custom scripts:** A script's `applies_to(text)` probe is no longer evaluated against a secret's plaintext until the entry is revealed.
+- **Clipboard monitor memory hygiene:** The monitor's last-copied text buffer is now zeroized when replaced or dropped.
+- **Shortcut clearing and storage compaction:** Clearing a hotkey now warns when the change cannot be persisted, and reducing the storage limit reports a distinct warning when database compaction fails after pruning.
+- **Schema migration:** The legacy pin-column migration now checks for the old column and propagates unexpected rename failures instead of discarding them.
+- **Platform hardening:** Added the missing macOS `NSError` safety rationale and switched Win32 clipboard file-count conversions to checked `usize` conversions.
+
 ## [0.6.2] - 2026-12-04
 
 ### Added
@@ -44,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.6.2...HEAD
 [0.6.2]: https://github.com/BrunoO/clipboard/compare/v0.6.0...v0.6.2
 [0.6.0]: https://github.com/BrunoO/clipboard/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BrunoO/clipboard/compare/v0.3.2...v0.5.0
