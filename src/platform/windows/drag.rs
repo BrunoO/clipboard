@@ -2,11 +2,11 @@
 
 #![allow(clippy::ref_as_ptr, clippy::inline_always)]
 
-use std::cell::{Cell, OnceCell};
 use std::ffi::OsStr;
 use std::mem::ManuallyDrop;
 use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use windows::core::{implement, Error, Ref, Result as WinResult, BOOL, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
@@ -142,20 +142,33 @@ fn build_file_group_descriptor_hglobal(filename: &str, file_size: u64) -> WinRes
     alloc_hglobal(bytes)
 }
 
-fn make_formatetc(cf: u16, tymed: u32, lindex: i32) -> FORMATETC {
-    FORMATETC {
-        cfFormat: cf,
-        ptd: std::ptr::null_mut(),
-        dwAspect: DVASPECT_CONTENT.0,
-        lindex,
-        tymed,
+#[derive(Clone, Copy)]
+struct FormatSpec {
+    cf: u16,
+    tymed: u32,
+    lindex: i32,
+}
+
+impl FormatSpec {
+    const fn new(cf: u16, tymed: u32, lindex: i32) -> Self {
+        Self { cf, tymed, lindex }
+    }
+
+    const fn to_formatetc(self) -> FORMATETC {
+        FORMATETC {
+            cfFormat: self.cf,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: self.lindex,
+            tymed: self.tymed,
+        }
     }
 }
 
 #[implement(IEnumFORMATETC)]
 struct CipherFormatEnumerator {
-    formats: Vec<FORMATETC>,
-    index: Cell<usize>,
+    formats: Vec<FormatSpec>,
+    index: AtomicUsize,
 }
 
 impl IEnumFORMATETC_Impl for CipherFormatEnumerator_Impl {
@@ -165,17 +178,17 @@ impl IEnumFORMATETC_Impl for CipherFormatEnumerator_Impl {
         }
         let requested = usize::try_from(celt).unwrap_or(0);
         let mut fetched = 0_usize;
-        let mut cur = self.index.get();
+        let mut cur = self.index.load(Ordering::Acquire);
 
         while fetched < requested && cur < self.formats.len() {
             // SAFETY: Caller guarantees `rgelt` points to at least `celt` `FORMATETC` slots.
             unsafe {
-                rgelt.add(fetched).write(self.formats[cur]);
+                rgelt.add(fetched).write(self.formats[cur].to_formatetc());
             }
             fetched += 1;
             cur += 1;
         }
-        self.index.set(cur);
+        self.index.store(cur, Ordering::Release);
 
         if !pceltfetched.is_null() {
             // SAFETY: Caller passed a valid out-pointer.
@@ -192,25 +205,25 @@ impl IEnumFORMATETC_Impl for CipherFormatEnumerator_Impl {
 
     fn Skip(&self, celt: u32) -> WinResult<()> {
         let skip = usize::try_from(celt).unwrap_or(0);
-        let next = self.index.get().saturating_add(skip);
+        let next = self.index.load(Ordering::Acquire).saturating_add(skip);
         if next <= self.formats.len() {
-            self.index.set(next);
+            self.index.store(next, Ordering::Release);
             Ok(())
         } else {
-            self.index.set(self.formats.len());
+            self.index.store(self.formats.len(), Ordering::Release);
             Err(Error::from(S_FALSE))
         }
     }
 
     fn Reset(&self) -> WinResult<()> {
-        self.index.set(0);
+        self.index.store(0, Ordering::Release);
         Ok(())
     }
 
     fn Clone(&self) -> WinResult<IEnumFORMATETC> {
         Ok(CipherFormatEnumerator {
             formats: self.formats.clone(),
-            index: Cell::new(self.index.get()),
+            index: AtomicUsize::new(self.index.load(Ordering::Acquire)),
         }
         .into())
     }
@@ -219,8 +232,8 @@ impl IEnumFORMATETC_Impl for CipherFormatEnumerator_Impl {
 #[implement(IDataObject)]
 pub(super) struct CipherDataObject {
     payload: DragPayload,
-    dib_bytes: OnceCell<Option<Vec<u8>>>,
-    formats: Vec<FORMATETC>,
+    dib_bytes: OnceLock<Option<Vec<u8>>>,
+    formats: Vec<FormatSpec>,
     cf_fgd: u16,
     cf_contents: u16,
     cf_url: u16,
@@ -242,34 +255,34 @@ impl CipherDataObject {
         match payload.kind {
             DragPayloadKind::Url => {
                 if cf_url != 0 && payload.url.is_some() {
-                    formats.push(make_formatetc(cf_url, hglobal_tymed, -1));
+                    formats.push(FormatSpec::new(cf_url, hglobal_tymed, -1));
                 }
                 if payload.text.is_some() {
-                    formats.push(make_formatetc(CF_UNICODETEXT.0, hglobal_tymed, -1));
+                    formats.push(FormatSpec::new(CF_UNICODETEXT.0, hglobal_tymed, -1));
                 }
             }
             DragPayloadKind::Text => {
                 if payload.text.is_some() {
-                    formats.push(make_formatetc(CF_UNICODETEXT.0, hglobal_tymed, -1));
+                    formats.push(FormatSpec::new(CF_UNICODETEXT.0, hglobal_tymed, -1));
                 }
             }
             DragPayloadKind::Image => {
                 if payload.png_bytes.is_some() {
                     if cf_png != 0 {
-                        formats.push(make_formatetc(cf_png, hglobal_tymed, -1));
+                        formats.push(FormatSpec::new(cf_png, hglobal_tymed, -1));
                     }
-                    formats.push(make_formatetc(CF_DIB.0, hglobal_tymed, -1));
+                    formats.push(FormatSpec::new(CF_DIB.0, hglobal_tymed, -1));
                 }
             }
         }
         if cf_fgd != 0 && cf_contents != 0 {
-            formats.push(make_formatetc(cf_fgd, hglobal_tymed, -1));
-            formats.push(make_formatetc(cf_contents, istream_tymed, 0));
+            formats.push(FormatSpec::new(cf_fgd, hglobal_tymed, -1));
+            formats.push(FormatSpec::new(cf_contents, istream_tymed, 0));
         }
 
         Self {
             payload,
-            dib_bytes: OnceCell::new(),
+            dib_bytes: OnceLock::new(),
             formats,
             cf_fgd,
             cf_contents,
@@ -278,13 +291,13 @@ impl CipherDataObject {
         }
     }
 
-    fn matches_format(&self, req: &FORMATETC) -> Result<&FORMATETC, HRESULT> {
+    fn matches_format(&self, req: &FORMATETC) -> Result<FormatSpec, HRESULT> {
         if (req.dwAspect & DVASPECT_CONTENT.0) == 0 {
             return Err(DV_E_FORMATETC);
         }
-        for fmt in &self.formats {
-            if fmt.cfFormat == req.cfFormat {
-                if fmt.cfFormat == self.cf_contents && req.lindex != 0 && req.lindex != -1 {
+        for &fmt in &self.formats {
+            if fmt.cf == req.cfFormat {
+                if fmt.cf == self.cf_contents && req.lindex != 0 && req.lindex != -1 {
                     return Err(DV_E_LINDEX);
                 }
                 if (req.tymed & fmt.tymed) == 0 {
@@ -446,7 +459,7 @@ impl IDataObject_Impl for CipherDataObject_Impl {
         }
         Ok(CipherFormatEnumerator {
             formats: self.formats.clone(),
-            index: Cell::new(0),
+            index: AtomicUsize::new(0),
         }
         .into())
     }
