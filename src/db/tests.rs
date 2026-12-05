@@ -1559,19 +1559,170 @@ fn test_next_image_to_index_engine_bits_windows_and_failures() {
 
     // Bounded failures stop automatic retries.
     for _ in 0..MAX_INDEX_FAILURES {
-        db.record_index_failure(oldest).unwrap();
+        db.record_index_failure(oldest, IMAGE_INDEX_VERSION)
+            .unwrap();
     }
     assert_eq!(
         db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
             .unwrap(),
         None
     );
+    assert!(!db
+        .has_pending_image_index(IMAGE_INDEX_VERSION, true, true, 0)
+        .unwrap());
 
-    // A version bump re-queues even failed rows.
+    // A version bump re-queues even failed rows (verify `oldest` is actually selected).
+    let next_version = IMAGE_INDEX_VERSION + 1;
     assert_eq!(
-        db.next_image_to_index(IMAGE_INDEX_VERSION + 1, true, true, 0)
-            .unwrap(),
+        db.next_image_to_index(next_version, true, true, 0).unwrap(),
         Some(newest)
+    );
+    for id in [newest, middle] {
+        db.set_image_index(
+            id,
+            None,
+            &[],
+            INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+            next_version,
+        )
+        .unwrap();
+    }
+    assert!(db
+        .has_pending_image_index(next_version, true, true, 0)
+        .unwrap());
+    assert_eq!(
+        db.next_image_to_index(next_version, true, true, 0).unwrap(),
+        Some(oldest)
+    );
+}
+
+#[test]
+fn test_record_index_failure_caps_fresh_and_version_bumped_rows() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_failure_caps.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    // A brand-new (index_version = 0) row must stop retrying after MAX_INDEX_FAILURES.
+    let corrupt = db.insert_image(1, 1, &[4]).unwrap().unwrap();
+    for attempt in 1..=MAX_INDEX_FAILURES {
+        assert_eq!(
+            db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+                .unwrap(),
+            Some(corrupt)
+        );
+        db.record_index_failure(corrupt, IMAGE_INDEX_VERSION)
+            .unwrap();
+        let expected = (attempt < MAX_INDEX_FAILURES).then_some(corrupt);
+        assert_eq!(
+            db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+                .unwrap(),
+            expected
+        );
+    }
+    assert!(!db
+        .has_pending_image_index(IMAGE_INDEX_VERSION, true, true, 0)
+        .unwrap());
+
+    // A version bump re-queues the failed row with a fresh retry budget and then stops again.
+    let next_version = IMAGE_INDEX_VERSION + 1;
+    assert!(db
+        .has_pending_image_index(next_version, true, true, 0)
+        .unwrap());
+    assert_eq!(
+        db.next_image_to_index(next_version, true, true, 0).unwrap(),
+        Some(corrupt)
+    );
+    for attempt in 1..=MAX_INDEX_FAILURES {
+        db.record_index_failure(corrupt, next_version).unwrap();
+        let expected = (attempt < MAX_INDEX_FAILURES).then_some(corrupt);
+        assert_eq!(
+            db.next_image_to_index(next_version, true, true, 0).unwrap(),
+            expected
+        );
+    }
+    assert!(!db
+        .has_pending_image_index(next_version, true, true, 0)
+        .unwrap());
+}
+
+#[test]
+fn test_set_image_index_after_failure_preserves_prior_data_and_counts_failures() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_partial_failure.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    let id = db.insert_image(1, 1, &[10, 20, 30]).unwrap().unwrap();
+    // Seed prior OCR data at the current version.
+    db.set_image_index(
+        id,
+        Some("prior OCR"),
+        &[],
+        INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+
+    // Partial failure: QR succeeds while OCR fails. Only the QR bit is settled, so prior OCR
+    // data must be preserved, QR data written, state OR-ed, and index_failures incremented.
+    db.set_image_index_after_failure(
+        id,
+        Some("should not overwrite"),
+        &["https://example.com/qr".to_string()],
+        INDEX_STATE_QR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+
+    let item = db.get_item(id).unwrap().unwrap();
+    assert_eq!(item.ocr_text.as_deref(), Some("prior OCR"));
+    assert_eq!(item.qr_payloads, vec!["https://example.com/qr".to_string()]);
+    let (state, version, failures): (i64, i64, i64) = db
+        .lock_conn()
+        .query_row(
+            "SELECT index_state, index_version, index_failures FROM clipboard_history WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(state, INDEX_STATE_OCR_SETTLED | INDEX_STATE_QR_SETTLED);
+    assert_eq!(version, IMAGE_INDEX_VERSION);
+    assert_eq!(failures, 1);
+
+    // Exhaust retries at the current version, then hit a partial failure after a version bump:
+    // index_failures must reset to 1 for the new version instead of carrying over >= MAX.
+    for _ in 0..MAX_INDEX_FAILURES {
+        db.record_index_failure(id, IMAGE_INDEX_VERSION).unwrap();
+    }
+    let next_version = IMAGE_INDEX_VERSION + 1;
+    db.set_image_index_after_failure(
+        id,
+        None,
+        &["https://example.com/qr-v2".to_string()],
+        INDEX_STATE_QR_SETTLED,
+        next_version,
+    )
+    .unwrap();
+
+    let updated = db.get_item(id).unwrap().unwrap();
+    assert_eq!(updated.ocr_text.as_deref(), Some("prior OCR"));
+    assert_eq!(
+        updated.qr_payloads,
+        vec!["https://example.com/qr-v2".to_string()]
+    );
+    let (state, version, failures): (i64, i64, i64) = db
+        .lock_conn()
+        .query_row(
+            "SELECT index_state, index_version, index_failures FROM clipboard_history WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(state, INDEX_STATE_QR_SETTLED);
+    assert_eq!(version, next_version);
+    assert_eq!(failures, 1);
+    assert_eq!(
+        db.next_image_to_index(next_version, true, true, 0).unwrap(),
+        Some(id)
     );
 }
 

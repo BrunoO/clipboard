@@ -3397,6 +3397,66 @@ mod tests {
     }
 
     #[test]
+    fn test_handle_index_results_ignores_stale_deleted_row() {
+        use super::image_index::{ImageIndexWorker, IndexResultMsg};
+        use crate::db::{INDEX_STATE_OCR_SETTLED, INDEX_STATE_QR_SETTLED};
+
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let kept_id = app
+            .db
+            .insert_image(4, 4, &[0x89, b'P', b'N', b'G', 1])
+            .unwrap()
+            .unwrap();
+        let deleted_id = app
+            .db
+            .insert_image(4, 4, &[0x89, b'P', b'N', b'G', 2])
+            .unwrap()
+            .unwrap();
+        app.db.delete(deleted_id).unwrap();
+        app.refresh_items();
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].id, kept_id);
+
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        app.image_index_worker = Some(ImageIndexWorker::from_result_rx_for_test(result_rx));
+
+        app.search_query = "invoice".to_string();
+        app.handle_monitor_updates(&egui::Context::default());
+        assert!(app.filtered_indices.is_empty());
+
+        // Stale result for a deleted/absent row must be a no-op (no panic, no resurrection).
+        result_tx
+            .send(IndexResultMsg::Updated {
+                id: deleted_id,
+                ocr_text: Some("invoice ghost".to_string()),
+                qr_payloads: vec!["https://ghost.example".to_string()],
+                settled_bits: INDEX_STATE_OCR_SETTLED | INDEX_STATE_QR_SETTLED,
+            })
+            .unwrap();
+        app.handle_index_results();
+
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(app.items[0].id, kept_id);
+        assert_eq!(app.items[0].ocr_text, None);
+        assert_eq!(app.items[0].qr_payloads, Vec::<String>::new());
+        assert!(app.filtered_indices.is_empty());
+
+        // Live result for an existing row still updates in place and refreshes active search.
+        result_tx
+            .send(IndexResultMsg::Updated {
+                id: kept_id,
+                ocr_text: Some("invoice 99".to_string()),
+                qr_payloads: Vec::new(),
+                settled_bits: INDEX_STATE_OCR_SETTLED,
+            })
+            .unwrap();
+        app.handle_index_results();
+
+        assert_eq!(app.items[0].ocr_text.as_deref(), Some("invoice 99"));
+        assert_eq!(app.filtered_indices.as_ref(), &[0]);
+    }
+
+    #[test]
     fn test_refresh_items_incremental_prepends_and_falls_back_on_dedup() {
         let (mut app, notify_tx, _dir) = test_app_with_channels();
         let id1 = app.db.insert("first entry").unwrap().unwrap();

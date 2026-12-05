@@ -105,9 +105,14 @@ impl ImageIndexWorker {
                     }
                     let batch_config =
                         *worker_config.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some(delay) =
-                        run_batch(&db, &result_tx, &ctx, &batch_config, &worker_stop)
-                    {
+                    if let Some(delay) = run_batch(
+                        &db,
+                        &result_tx,
+                        &ctx,
+                        &batch_config,
+                        &worker_stop,
+                        MAX_DERIVED_VAULT_BYTES,
+                    ) {
                         if !delay.is_zero() {
                             std::thread::sleep(delay);
                         }
@@ -155,6 +160,22 @@ impl ImageIndexWorker {
             let _ = handle.join();
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn from_result_rx_for_test(result_rx: Receiver<IndexResultMsg>) -> Self {
+        Self {
+            wake_tx: None,
+            result_rx,
+            config: Arc::new(Mutex::new(IndexConfig {
+                version: IMAGE_INDEX_VERSION,
+                qr_enabled: true,
+                ocr_enabled: false,
+                backfill_limit: DEFAULT_BACKFILL_LIMIT,
+            })),
+            stop: Arc::new(AtomicBool::new(false)),
+            handle: None,
+        }
+    }
 }
 
 /// Drains candidates until the batch budget, the derived-byte budget, or a failure.
@@ -167,13 +188,14 @@ fn run_batch(
     ctx: &egui::Context,
     config: &IndexConfig,
     stop: &AtomicBool,
+    max_derived_bytes: u64,
 ) -> Option<Duration> {
     if !config.any_enabled() {
         return None;
     }
     if db
         .derived_bytes_total()
-        .is_ok_and(|total| total >= MAX_DERIVED_VAULT_BYTES)
+        .is_ok_and(|total| total >= max_derived_bytes)
     {
         return None;
     }
@@ -207,14 +229,14 @@ fn run_batch(
         };
 
         let Ok(Some(png_bytes)) = db.get_image_data(id) else {
-            let _ = db.record_index_failure(id);
+            let _ = db.record_index_failure(id, config.version);
             let _ = result_tx.send(IndexResultMsg::Failed { id });
             hit_failure = true;
             break;
         };
 
         let Ok(analysis) = analyze_image(&png_bytes, config, &row) else {
-            let _ = db.record_index_failure(id);
+            let _ = db.record_index_failure(id, config.version);
             let _ = result_tx.send(IndexResultMsg::Failed { id });
             hit_failure = true;
             break;
@@ -469,5 +491,61 @@ mod tests {
         let db = Database::open(&dir.path().join("worker_shutdown.db"), &key).unwrap();
         let mut worker = ImageIndexWorker::spawn(db, egui::Context::default()).unwrap();
         worker.shutdown();
+    }
+
+    #[test]
+    fn test_run_batch_stops_when_derived_bytes_budget_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = "0123456789abcdef".repeat(4);
+        let db = Database::open(&dir.path().join("worker_budget.db"), &key).unwrap();
+
+        let png_a = crate::media::rgba_to_png(1, 1, &[0, 0, 0, 255]).unwrap();
+        let png_b = crate::media::rgba_to_png(1, 1, &[255, 255, 255, 255]).unwrap();
+        let seeded = db.insert_image(1, 1, &png_a).unwrap().unwrap();
+        let pending = db.insert_image(1, 1, &png_b).unwrap().unwrap();
+        let large_ocr = "x".repeat(64);
+        db.set_image_index(
+            seeded,
+            Some(&large_ocr),
+            &[],
+            INDEX_STATE_OCR_SETTLED | INDEX_STATE_QR_SETTLED,
+            IMAGE_INDEX_VERSION,
+        )
+        .unwrap();
+        assert!(db.derived_bytes_total().unwrap() >= 64);
+
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let stop = AtomicBool::new(false);
+        let cfg = config(true, false);
+
+        // At or over the budget: run_batch returns idle and leaves `pending` untouched.
+        let delay = run_batch(&db, &result_tx, &egui::Context::default(), &cfg, &stop, 64);
+        assert!(delay.is_none());
+        assert!(result_rx.try_recv().is_err());
+        assert_eq!(
+            db.next_image_to_index(IMAGE_INDEX_VERSION, true, false, 0)
+                .unwrap(),
+            Some(pending)
+        );
+
+        // With headroom above current derived bytes: `pending` is processed normally.
+        let delay = run_batch(
+            &db,
+            &result_tx,
+            &egui::Context::default(),
+            &cfg,
+            &stop,
+            1024,
+        );
+        assert!(delay.is_none());
+        match result_rx.try_recv().expect("expected Updated message") {
+            IndexResultMsg::Updated { id, .. } => assert_eq!(id, pending),
+            IndexResultMsg::Failed { .. } => panic!("unexpected Failed message"),
+        }
+        assert_eq!(
+            db.next_image_to_index(IMAGE_INDEX_VERSION, true, false, 0)
+                .unwrap(),
+            None
+        );
     }
 }

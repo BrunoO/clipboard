@@ -1650,8 +1650,12 @@ impl Database {
                  ocr_text = CASE WHEN (?4 & 2) != 0 THEN ?2 ELSE ocr_text END,
                  qr_payloads = CASE WHEN (?4 & 1) != 0 THEN ?3 ELSE qr_payloads END,
                  index_state = CASE WHEN index_version = ?5 THEN (index_state | ?4) ELSE ?4 END,
+                 index_failures = CASE
+                     WHEN ?7 = 0 THEN 0
+                     WHEN index_version = ?5 THEN index_failures + 1
+                     ELSE 1
+                 END,
                  index_version = ?5,
-                 index_failures = CASE WHEN ?7 = 1 THEN index_failures + 1 ELSE 0 END,
                  indexed_at = ?6
              WHERE id = ?1 AND kind = 'image'",
             params![
@@ -1667,20 +1671,28 @@ impl Database {
         Ok(())
     }
 
-    /// Records a failed analysis attempt so the row is retried with a bounded backoff.
+    /// Records a failed analysis attempt at `version` so the row is retried with a bounded
+    /// cap per pipeline version.
     ///
     /// # Errors
     /// Returns the underlying SQLite error if the `UPDATE` fails.
-    pub(crate) fn record_index_failure(&self, id: i64) -> Result<(), rusqlite::Error> {
+    pub(crate) fn record_index_failure(
+        &self,
+        id: i64,
+        version: i64,
+    ) -> Result<(), rusqlite::Error> {
         let indexed_at = ZonedDateTime::now()
             .strftime("%Y-%m-%d %H:%M:%S")
             .to_string();
         let conn = self.lock_conn();
         conn.execute(
             "UPDATE clipboard_history
-             SET index_failures = index_failures + 1, indexed_at = ?2
+             SET index_state = CASE WHEN index_version = ?3 THEN index_state ELSE 0 END,
+                 index_failures = CASE WHEN index_version = ?3 THEN index_failures + 1 ELSE 1 END,
+                 index_version = ?3,
+                 indexed_at = ?2
              WHERE id = ?1 AND kind = 'image'",
-            params![id, indexed_at],
+            params![id, indexed_at, version],
         )?;
         Ok(())
     }
@@ -1709,7 +1721,7 @@ impl Database {
         conn.query_row(
             "SELECT id FROM clipboard_history
              WHERE kind = 'image'
-               AND index_failures < ?6
+               AND (index_version < ?1 OR index_failures < ?6)
                AND (
                    index_version < ?1
                    OR (?2 = 1 AND (index_state & 1) = 0)
@@ -1760,7 +1772,7 @@ impl Database {
             "SELECT EXISTS(
                  SELECT 1 FROM clipboard_history
                  WHERE kind = 'image'
-                   AND index_failures < ?6
+                   AND (index_version < ?1 OR index_failures < ?6)
                    AND (
                        index_version < ?1
                        OR (?2 = 1 AND (index_state & 1) = 0)
