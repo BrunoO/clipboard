@@ -35,6 +35,10 @@ when you no longer need it; it will not be added again.
 - **Links:** Copy a web address to save it, then use its open button to visit it.
 - **Images:** Open an image card’s `⋯` menu and choose **Scan QR** to display
   detected contents. Web links include explicit **Open** and **Copy** buttons.
+  Image text and QR payloads are also indexed in the background so search can
+  find screenshots by their contents; use **Re-index image** or **Forget
+  extracted text** in the same menu, or configure the index in
+  **Settings → Vault & Security**.
 - **Code and text:** Open the `⋯` menu for tools such as formatting cleanup,
   case changes, line operations, JSON formatting, Base64, URL cleanup, or
   **Prepare for AI**. These make a copy of the transformed text; the saved
@@ -66,8 +70,9 @@ item with the **Next** control on a card. You can change this shortcut in
   file in `<app_data>/transforms/`.
 - **Workbench** lets you transform text in steps and run on-device OCR on
   supported platforms.
-- **Settings → Vault & Security** lets you adjust the unpinned storage limit
-  and export or restore an encrypted backup. Keep the encryption key safe:
+- **Settings → Vault & Security** lets you adjust the unpinned storage limit,
+  choose whether images are indexed for search (QR and OCR), clear the image
+  index, and export or restore an encrypted backup. Keep the encryption key safe:
   without it, a backup cannot be opened.
 
 ### A small privacy reminder

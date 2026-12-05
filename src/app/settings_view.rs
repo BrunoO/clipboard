@@ -1431,6 +1431,7 @@ impl ClipboardApp {
 
             ui.separator();
             self.render_auto_clear_secret_selector(ui, is_dark);
+            self.render_image_index_settings(ui, is_dark);
         });
 
         ui.add_space(10.0);
@@ -1451,6 +1452,96 @@ impl ClipboardApp {
             self.render_vault_storage_limit_selector(ui, is_dark);
             ui.separator();
             self.render_backup_restore_group(ui, is_dark);
+        });
+    }
+
+    fn render_image_index_settings(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        ui.separator();
+        ui.label(
+            egui::RichText::new("Image Search Index")
+                .strong()
+                .color(crate::theme::text_primary(is_dark)),
+        );
+        ui.label(
+            egui::RichText::new(
+                "Extract text and QR links from clipboard images in the background so you can search them. Extracted text stays encrypted in the vault and never leaves your device. Screenshots may contain passwords or tokens; extracted text is searchable even if it looks like a secret.",
+            )
+            .size(10.5)
+            .color(crate::theme::text_secondary(is_dark)),
+        );
+
+        let mut qr_enabled = self.settings.index_images_qr;
+        let mut qr_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Index QR codes",
+            Some("Decode QR payloads so their contents are searchable"),
+            48.0,
+            |ui| {
+                qr_changed = Self::toggle_switch(ui, &mut qr_enabled, is_dark).changed();
+            },
+        );
+        if qr_changed {
+            self.settings.index_images_qr = qr_enabled;
+            self.persist_settings();
+            self.wake_image_indexer(ui.ctx());
+        }
+
+        if crate::platform::supports_image_ocr() {
+            let mut ocr_enabled = self.settings.index_images_ocr;
+            let mut ocr_changed = false;
+            Self::settings_row(
+                ui,
+                is_dark,
+                "Extract text with OCR",
+                Some("Runs on-device OCR on clipboard images so their text is searchable"),
+                48.0,
+                |ui| {
+                    ocr_changed = Self::toggle_switch(ui, &mut ocr_enabled, is_dark).changed();
+                },
+            );
+            if ocr_changed {
+                self.settings.index_images_ocr = ocr_enabled;
+                self.persist_settings();
+                self.wake_image_indexer(ui.ctx());
+            }
+        } else {
+            ui.label(
+                egui::RichText::new(
+                    "OCR is not available on this platform; only QR indexing runs here.",
+                )
+                .size(10.5)
+                .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+
+        let mut index_all = self.settings.index_all_images;
+        let mut index_all_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Index all images",
+            Some("By default only the newest 2,000 images are indexed in the background"),
+            48.0,
+            |ui| {
+                index_all_changed = Self::toggle_switch(ui, &mut index_all, is_dark).changed();
+            },
+        );
+        if index_all_changed {
+            self.settings.index_all_images = index_all;
+            self.persist_settings();
+            self.wake_image_indexer(ui.ctx());
+        }
+
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("{} Clear image index", icons::TRASH))
+                .on_hover_text("Delete all stored OCR text and QR payloads")
+                .clicked()
+            {
+                self.dialogs.show_clear_image_index_confirm = true;
+            }
         });
     }
 

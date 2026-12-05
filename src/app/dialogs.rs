@@ -12,6 +12,7 @@ use eframe::egui;
 #[derive(Debug, Default)]
 pub(crate) struct DialogState {
     pub(crate) show_clear_confirm_dialog: bool,
+    pub(crate) show_clear_image_index_confirm: bool,
     pub(crate) show_keyring_explanation: bool,
     pub(crate) recording_toggle_hotkey: bool,
     pub(crate) manual_toggle_hotkey_edit: bool,
@@ -175,6 +176,94 @@ impl ClipboardApp {
 
         if !open {
             self.dialogs.show_clear_confirm_dialog = false;
+        }
+    }
+
+    pub(super) fn render_clear_image_index_confirm_modal(
+        &mut self,
+        ctx: &egui::Context,
+        is_dark: bool,
+    ) {
+        if !self.dialogs.show_clear_image_index_confirm {
+            return;
+        }
+
+        if Self::render_modal_backdrop(ctx, "clear_image_index_backdrop") {
+            self.dialogs.show_clear_image_index_confirm = false;
+        }
+
+        let mut open = self.dialogs.show_clear_image_index_confirm;
+        Self::modal_window(
+            format!("{} Clear image index?", icons::WARNING),
+            &mut open,
+            ctx,
+            is_dark,
+            300.0_f32,
+            340.0_f32,
+        )
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(4.0_f32);
+                ui.label(
+                    egui::RichText::new("Delete extracted image text?")
+                        .color(crate::theme::text_primary(is_dark))
+                        .strong()
+                        .size(15.0_f32),
+                );
+                ui.add_space(8.0_f32);
+                ui.label(
+                    egui::RichText::new(
+                        "Removes the stored OCR text and QR payloads for every image. Images stay in history and can be re-indexed; background indexing rebuilds them while it is enabled.",
+                    )
+                    .size(12.0_f32)
+                    .color(crate::theme::text_secondary(is_dark)),
+                );
+                ui.add_space(16.0_f32);
+
+                ui.horizontal(|ui| {
+                    let btn_width = 110.0_f32;
+                    let btn_height = 28.0_f32;
+                    let available_width = ui.available_width();
+                    let spacing =
+                        btn_width.mul_add(-2.0_f32, available_width).max(0.0_f32) / 2.0_f32;
+                    ui.add_space(spacing);
+
+                    if ui
+                        .add_sized([btn_width, btn_height], egui::Button::new("Cancel"))
+                        .clicked()
+                    {
+                        self.dialogs.show_clear_image_index_confirm = false;
+                    }
+
+                    let clear_btn = egui::Button::new(
+                        egui::RichText::new(format!("{} Clear", icons::TRASH))
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(220, 53, 69));
+
+                    if ui.add_sized([btn_width, btn_height], clear_btn).clicked() {
+                        match self.db.clear_image_index() {
+                            Ok(_) => {
+                                self.qr_scan_results.clear();
+                                self.refresh_items();
+                                self.dialogs.show_clear_image_index_confirm = false;
+                                self.show_toast(&format!(
+                                    "{} Image index cleared.",
+                                    icons::CHECK
+                                ));
+                            }
+                            Err(error) => {
+                                self.report_db_write_failure("clear the image index", &error);
+                            }
+                        }
+                    }
+                });
+                ui.add_space(4.0_f32);
+            });
+        });
+
+        if !open {
+            self.dialogs.show_clear_image_index_confirm = false;
         }
     }
 

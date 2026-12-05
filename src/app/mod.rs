@@ -4,6 +4,7 @@ mod chrome_view;
 mod dialogs;
 mod generator_view;
 mod history_view;
+mod image_index;
 mod keyboard;
 mod paste_stack;
 mod settings_view;
@@ -415,6 +416,7 @@ pub(crate) struct ClipboardApp {
     code_meta_cache: HashMap<i64, CodeCardMeta>,
     ocr_worker: Option<OcrWorker>,
     qr_worker: Option<QrWorker>,
+    image_index_worker: Option<image_index::ImageIndexWorker>,
     qr_scan_results: HashMap<i64, QrScanStatus>,
     workbench: WorkbenchState,
     clipboard_writer: Option<Clipboard>,
@@ -516,7 +518,7 @@ fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
 
 impl ClipboardApp {
     pub(crate) fn new(
-        _cc: &eframe::CreationContext<'_>,
+        cc: &eframe::CreationContext<'_>,
         db: Database,
         key_storage_mode: crate::crypto::KeyStorageMode,
         services: AppServices,
@@ -581,7 +583,7 @@ impl ClipboardApp {
         let mut paste_stack = PasteStackState::default();
         paste_stack.reset_to_newest(&initial_ids);
         let script_registry = crate::script::ScriptRegistry::load_from_data_dir(&data_dir);
-        Self {
+        let mut app = Self {
             db,
             key_storage_mode,
             search_query: String::new(),
@@ -593,6 +595,7 @@ impl ClipboardApp {
             code_meta_cache: HashMap::new(),
             ocr_worker: None,
             qr_worker: None,
+            image_index_worker: None,
             qr_scan_results: HashMap::new(),
             workbench: WorkbenchState::default(),
             clipboard_writer,
@@ -621,11 +624,125 @@ impl ClipboardApp {
             paste_stack,
             data_dir,
             script_registry,
-        }
+        };
+        app.wake_image_indexer(&cc.egui_ctx);
+        app
     }
 
     fn is_dark(&self, ctx: &egui::Context) -> bool {
         self.settings.theme.resolve(ctx)
+    }
+
+    fn index_config(&self) -> image_index::IndexConfig {
+        image_index::IndexConfig {
+            version: crate::db::IMAGE_INDEX_VERSION,
+            qr_enabled: self.settings.index_images_qr,
+            ocr_enabled: self.settings.index_images_ocr && crate::platform::supports_image_ocr(),
+            backfill_limit: if self.settings.index_all_images {
+                0
+            } else {
+                image_index::DEFAULT_BACKFILL_LIMIT
+            },
+        }
+    }
+
+    /// Spawns the image indexer on first use, then publishes the current settings and
+    /// requests a coalesced wake. Disabling both engines still updates the live config so
+    /// a running worker stops claiming new images.
+    fn wake_image_indexer(&mut self, ctx: &egui::Context) {
+        let config = self.index_config();
+        if self.image_index_worker.is_none() {
+            if !config.qr_enabled && !config.ocr_enabled {
+                return;
+            }
+            match image_index::ImageIndexWorker::spawn(self.db.clone(), ctx.clone()) {
+                Ok(worker) => self.image_index_worker = Some(worker),
+                Err(error) => {
+                    crate::logging::log_message(
+                        "ERROR",
+                        &format!("Failed to spawn the image index worker: {error}"),
+                    );
+                    return;
+                }
+            }
+        }
+        let Some(worker) = &self.image_index_worker else {
+            return;
+        };
+        worker.update_config(config);
+        if !config.qr_enabled && !config.ocr_enabled {
+            // Let a worker that is between batches observe the disabled configuration.
+            worker.wake();
+            return;
+        }
+        let pending = self
+            .db
+            .has_pending_image_index(
+                config.version,
+                config.qr_enabled,
+                config.ocr_enabled,
+                config.backfill_limit,
+            )
+            .unwrap_or(true);
+        if pending {
+            worker.wake();
+        }
+    }
+
+    /// Applies completed background analysis to the loaded items without a full refresh.
+    fn handle_index_results(&mut self) {
+        let mut changed = false;
+        while let Some(worker) = self.image_index_worker.as_ref() {
+            let Some(message) = worker.try_recv() else {
+                break;
+            };
+            if let image_index::IndexResultMsg::Updated {
+                id,
+                ocr_text,
+                qr_payloads,
+                settled_bits,
+            } = message
+            {
+                let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+                    continue;
+                };
+                if settled_bits & crate::db::INDEX_STATE_OCR_SETTLED != 0 {
+                    item.ocr_text = ocr_text;
+                    changed = true;
+                }
+                if settled_bits & crate::db::INDEX_STATE_QR_SETTLED != 0 {
+                    item.qr_payloads = qr_payloads;
+                    changed = true;
+                }
+            }
+        }
+        if changed && !self.search_query.trim().is_empty() {
+            self.filter_counts = FilterCounts::from_items_matching(&self.items, &self.search_query);
+            self.rebuild_filtered_indices();
+        }
+    }
+
+    fn reindex_image(&mut self, id: i64, ctx: &egui::Context) {
+        if let Err(error) = self.db.reset_image_index(id) {
+            self.report_db_write_failure("queue the image for re-indexing", &error);
+            return;
+        }
+        self.refresh_items();
+        self.wake_image_indexer(ctx);
+        self.show_toast(&format!(
+            "{} Image queued for re-indexing.",
+            icons::MAGNIFYING_GLASS
+        ));
+    }
+
+    fn forget_image_text(&mut self, id: i64) {
+        if let Err(error) = self.db.forget_image_text(id) {
+            self.report_db_write_failure("forget the extracted image text", &error);
+            return;
+        }
+        self.qr_scan_results.remove(&id);
+        self.refresh_items();
+        self.show_toast(&format!("{} Extracted image text removed.", icons::TRASH));
     }
 
     fn refresh_items(&mut self) {
@@ -919,7 +1036,7 @@ impl ClipboardApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         // Only refresh from SQLite if the background monitor or search query actually changed
         // since the last pass, avoiding a redundant full DB query + re-classification on summon.
-        self.handle_monitor_updates();
+        self.handle_monitor_updates(ctx);
         if let Some((msg, severity)) = self.pending_toast.take() {
             self.show_toast_severity(&msg, severity);
         }
@@ -1817,6 +1934,20 @@ impl ClipboardApp {
             match result {
                 Ok(payloads) => {
                     let count = payloads.len();
+                    if let Err(error) = self.db.set_image_index(
+                        id,
+                        None,
+                        &payloads,
+                        crate::db::INDEX_STATE_QR_SETTLED,
+                        crate::db::IMAGE_INDEX_VERSION,
+                    ) {
+                        crate::logging::log_message(
+                            "WARN",
+                            &format!("Failed to persist QR payloads for image {id}: {error}"),
+                        );
+                    } else if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+                        item.qr_payloads.clone_from(&payloads);
+                    }
                     self.qr_scan_results
                         .insert(id, QrScanStatus::Complete(payloads));
                     if count == 0 {
@@ -2399,7 +2530,7 @@ impl ClipboardApp {
         }
     }
 
-    fn handle_monitor_updates(&mut self) {
+    fn handle_monitor_updates(&mut self, ctx: &egui::Context) {
         let mut new_items_detected = false;
         while self.services.notify_rx.try_recv().is_ok() {
             new_items_detected = true;
@@ -2413,6 +2544,7 @@ impl ClipboardApp {
         if monitor_update_needs_refresh(new_items_detected, query_changed) {
             if new_items_detected {
                 self.refresh_items_incremental();
+                self.wake_image_indexer(ctx);
             } else {
                 // Search-only update: filter the in-memory items without touching SQLCipher.
                 self.filter_counts =
@@ -2604,12 +2736,13 @@ impl eframe::App for ClipboardApp {
             );
         }
         self.handle_app_activation(ctx);
-        self.handle_monitor_updates();
+        self.handle_monitor_updates(ctx);
         self.handle_paste_next_outcomes();
         self.handle_paste_next_events(ctx);
         self.handle_clipboard_auto_clear();
         self.handle_ocr_results(ctx);
         self.handle_qr_results();
+        self.handle_index_results();
         log_viewport_state_transitions(&self.window_state, ctx);
 
         if let Some((_, deadline)) = &self.pending_clipboard_clear {
@@ -2671,6 +2804,7 @@ impl eframe::App for ClipboardApp {
         }
 
         self.render_clear_confirm_modal(&ctx, is_dark);
+        self.render_clear_image_index_confirm_modal(&ctx, is_dark);
         self.render_keyring_explanation_modal(&ctx, is_dark);
         self.render_annotation_edit_modal(&ctx, is_dark);
         self.render_new_secret_modal(&ctx, is_dark);
@@ -2690,6 +2824,9 @@ impl ClipboardApp {
             worker.shutdown();
         }
         if let Some(worker) = self.qr_worker.as_mut() {
+            worker.shutdown();
+        }
+        if let Some(worker) = self.image_index_worker.as_mut() {
             worker.shutdown();
         }
         self.services.shutdown();
@@ -2767,6 +2904,7 @@ mod tests {
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             qr_worker: None,
+            image_index_worker: None,
             qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -2908,6 +3046,7 @@ mod tests {
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             qr_worker: None,
+            image_index_worker: None,
             qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -2980,6 +3119,7 @@ mod tests {
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             qr_worker: None,
+            image_index_worker: None,
             qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -3048,7 +3188,7 @@ mod tests {
 
         app.selected_index = 3;
         notify_tx.send(()).unwrap();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.selected_index, 0);
         assert!(app.scroll_to_selected);
         assert_eq!(app.last_query_cached, String::new());
@@ -3056,12 +3196,12 @@ mod tests {
         // With no new signal, handler state is left untouched.
         app.selected_index = 4;
         app.scroll_to_selected = false;
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.selected_index, 4);
         assert!(!app.scroll_to_selected);
 
         app.search_query = "changed".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.selected_index, 0);
         assert!(app.scroll_to_selected);
         assert_eq!(app.last_query_cached, "changed");
@@ -3112,6 +3252,7 @@ mod tests {
             code_meta_cache: std::collections::HashMap::new(),
             ocr_worker: None,
             qr_worker: None,
+            image_index_worker: None,
             qr_scan_results: std::collections::HashMap::new(),
             workbench: super::WorkbenchState::default(),
             clipboard_writer: None,
@@ -3193,28 +3334,28 @@ mod tests {
 
         // Secret content must NEVER be searchable
         app.search_query = "super-hidden-token".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert!(app.filtered_indices.is_empty());
 
         // Secret label/notes ARE searchable (ASCII case-insensitive)
         app.search_query = "prod api".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.filtered_indices.len(), 1);
         assert_eq!(app.items[app.filtered_indices[0]].id, secret_id);
 
         // Files match display_name, not hidden parent path segments
         app.search_query = "report.pdf".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.filtered_indices.len(), 1);
         assert_eq!(app.items[app.filtered_indices[0]].id, files_id);
 
         app.search_query = "Private".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert!(app.filtered_indices.is_empty());
 
         // Non-ASCII Unicode case-insensitive search works
         app.search_query = "RÉSUMÉ".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.filtered_indices.len(), 1);
         assert_eq!(app.items[app.filtered_indices[0]].id, text_id);
     }
@@ -3241,17 +3382,17 @@ mod tests {
         app.refresh_items();
 
         app.search_query = "quarterly invoice".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.filtered_indices.len(), 1);
         assert_eq!(app.items[app.filtered_indices[0]].id, image_id);
 
         app.search_query = "ticket/7".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.filtered_indices.len(), 1);
         assert_eq!(app.items[app.filtered_indices[0]].id, image_id);
 
         app.search_query = "not in the image".to_string();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert!(app.filtered_indices.is_empty());
     }
 
@@ -3266,7 +3407,7 @@ mod tests {
         // New unique insert: incremental path prepends without losing existing entry
         let id2 = app.db.insert("second entry").unwrap().unwrap();
         notify_tx.send(()).unwrap();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.items.len(), 2);
         assert_eq!(app.items[0].id, id2);
         assert_eq!(app.items[1].id, id1);
@@ -3276,7 +3417,7 @@ mod tests {
         // incremental count check detects divergence and falls back to full refresh cleanly.
         let id3 = app.db.insert("first entry").unwrap().unwrap();
         notify_tx.send(()).unwrap();
-        app.handle_monitor_updates();
+        app.handle_monitor_updates(&egui::Context::default());
         assert_eq!(app.items.len(), 2);
         assert_eq!(app.items[0].id, id3);
         assert_eq!(app.items[1].id, id2);

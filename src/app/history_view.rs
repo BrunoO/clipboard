@@ -18,6 +18,8 @@ pub(super) enum ItemAction {
     CopyFiles(String),
     ExtractTextFromImage(i64),
     ScanQr(i64),
+    ReindexImage(i64),
+    ForgetImageText(i64),
     RunImageScript {
         item_id: i64,
         script_filename: String,
@@ -547,6 +549,8 @@ impl ClipboardApp {
             } => self.start_item_drag(item_id, pointer_pos, ctx),
             ItemAction::ExtractTextFromImage(id) => self.start_image_ocr(id, ctx),
             ItemAction::ScanQr(id) => self.start_qr_scan(id, ctx),
+            ItemAction::ReindexImage(id) => self.reindex_image(id, ctx),
+            ItemAction::ForgetImageText(id) => self.forget_image_text(id),
             ItemAction::RunImageScript {
                 item_id,
                 script_filename,

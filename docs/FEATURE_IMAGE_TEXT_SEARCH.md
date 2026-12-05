@@ -1,6 +1,6 @@
 # Feature Document: Background Image Text & QR Indexing for Search
 
-> **Status:** Design proposal (not implemented)
+> **Status:** Implemented (2026-12-05)
 > **Date:** 2026-12-05
 > **Related:** [FEATURE_TEXT_TRANSFORMATIONS.md](FEATURE_TEXT_TRANSFORMATIONS.md), [SECURITY_LESSONS.md](SECURITY_LESSONS.md), [CONCURRENCY_AND_PERF_LESSONS.md](CONCURRENCY_AND_PERF_LESSONS.md)
 >
@@ -11,6 +11,8 @@
 > - OCR text that matches `crate::secret::is_likely_secret` gets a **warning badge** and a settings disclosure; it is not auto-classified as `Secret` in v1.
 >
 > This document supersedes the earlier “QR results stay in memory only” MVP rule for the explicit **Scan QR** action. The explicit action is already shipped; this document describes turning image analysis into a silent, searchable background index.
+>
+> **Implementation status (2026-12-05):** Phase 1 landed in commit `cf583a8`; Phases 2–4 are implemented on top of it. The `clipboard-image-indexer` thread performs its own candidate query, decoding, and write, with per-engine settled bits, partial-failure retry, a 4 KiB per-row cap, a 32 MiB vault budget, newest-2,000 backfill, and a shutdown flag. Settings expose QR/OCR/index-all toggles plus a confirmed **Clear image index**; image cards show persisted QR payloads and a searchable-text badge, and the context menu offers **Re-index image** / **Forget extracted text**. Deviations from the design below: the worker owns its result/wake channels instead of storing them on `AppServices`, and the optional “Show extracted text” popover and OS low-priority helper are not implemented.
 
 ---
 

@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **QR code scanning for image cards:** Decode QR payloads on demand from an image card's `⋯` menu or the **Scan QR** button. Detected `http`/`https` links expose explicit **Open** and **Copy** actions (nothing opens automatically), scanning runs on a bounded background worker, and decoding reuses the guarded PNG path so decompression limits still apply. Results stay in memory only.
+- **Searchable image text and QR index:** A silent `clipboard-image-indexer` worker extracts OCR text (macOS and Windows) and QR payloads from clipboard images in the background, stores them encrypted in the vault, and lets History search match content inside screenshots. The newest 2,000 images are indexed by default, with a 4 KiB per-row cap and a 32 MiB vault budget. Image cards show a searchable-text badge (with a possible-secret warning) and offer **Re-index image** / **Forget extracted text**; settings expose QR/OCR/index-all toggles and a confirmed **Clear image index**.
+- **QR code scanning for image cards:** Decode QR payloads on demand from an image card's `⋯` menu or the **Scan QR** button. Detected `http`/`https` links expose explicit **Open** and **Copy** actions (nothing opens automatically), scanning runs on a bounded background worker, and decoding reuses the guarded PNG path so decompression limits still apply. Decoded payloads are persisted in the encrypted vault so cards can reuse them and search can match them.
 
 ### Changed
 - **JSON card rendering:** The **Prettify** action now parses and pretty-prints JSON only when clicked, reusing cached language metadata instead of doing the work on every frame.

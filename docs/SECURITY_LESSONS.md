@@ -18,6 +18,7 @@ Distilled from the CipherClipboard security & cross-platform hardening reviews. 
 - **Enable `PRAGMA secure_delete = ON` on SQLite/SQLCipher** so deleted rows and pruned secrets are zero-overwritten on disk rather than left in free pages.
 - **Compact and truncate WAL on full clear.** Deleting rows alone leaves plaintext/ciphertext history in the WAL journal and freelist; run `VACUUM;` and `PRAGMA wal_checkpoint(TRUNCATE);` in `Database::clear()`.
 - **Escape `LIKE` wildcards and exclude secrets from search.** Always escape `\`, `%`, and `_` with `ESCAPE '\'` in parameterized `LIKE` queries, and filter `WHERE kind != 'secret'` so search cannot be used as an oracle to probe masked secrets.
+- **Treat derived image text as clipboard content.** OCR text and QR payloads live only inside SQLCipher and are redacted from `Debug` output; OCR text is never rendered inline by default, and neither is logged or written back to the OS clipboard automatically. Per-item **Forget extracted text** and the global **Clear image index** remove them (clear re-queues images while background indexing is enabled); encrypted backups include them, and `secure_delete = ON` covers pruned rows.
 
 ---
 

@@ -73,11 +73,18 @@ impl ClipboardApp {
             .button(format!("{} Scan QR", icons::MAGNIFYING_GLASS))
             .on_hover_text("Find QR codes and show their contents")
             .clicked();
+        let reindex_clicked = ui
+            .button(format!("{} Re-index image", icons::ARROWS_CLOCKWISE))
+            .on_hover_text("Re-run background text and QR extraction for this image")
+            .clicked();
+        let has_derived_text = item.ocr_text.is_some() || !item.qr_payloads.is_empty();
+        let forget_clicked = has_derived_text
+            && ui
+                .button(format!("{} Forget extracted text", icons::TRASH))
+                .on_hover_text("Remove the stored OCR text and QR payloads for this image")
+                .clicked();
 
-        if ocr_clicked {
-            ui.close();
-        }
-        if qr_clicked {
+        if ocr_clicked || qr_clicked || reindex_clicked || forget_clicked {
             ui.close();
         }
 
@@ -85,6 +92,10 @@ impl ClipboardApp {
             ItemAction::ExtractTextFromImage(item.id)
         } else if qr_clicked {
             ItemAction::ScanQr(item.id)
+        } else if reindex_clicked {
+            ItemAction::ReindexImage(item.id)
+        } else if forget_clicked {
+            ItemAction::ForgetImageText(item.id)
         } else {
             ItemAction::None
         };

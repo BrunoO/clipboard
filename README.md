@@ -24,6 +24,7 @@ CipherClipboard runs quietly in the background, instantly captures copied text, 
 * **Outbound Drag-and-Drop (macOS & Windows):** Drag eligible text, code, links, colors, or images into another app, or drop them onto the Desktop/a folder to create a file. Secrets cannot be dragged; Linux currently has no outbound drag support.
 * **Lossless PNG Image Storage:** Efficient PNG encoding for clipboard images via [`image`](https://crates.io/crates/image).
 * **QR Link Extraction:** Scan image cards on demand with the pure-Rust [`rqrr`](https://crates.io/crates/rqrr) decoder; detected links are shown with explicit Open and Copy actions.
+* **Searchable Image Text & QR Index:** Extracted text and QR payloads are indexed in the background so History search can match content inside screenshots. Extraction runs on-device and stays inside the encrypted vault; the newest 2,000 images are indexed by default. Configure or clear it in **Settings → Vault & Security**. OCR is available on macOS and Windows; Linux indexes QR payloads only.
 
 ---
 

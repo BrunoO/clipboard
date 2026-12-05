@@ -317,29 +317,27 @@ impl From<rusqlite::Error> for DbOpenError {
 type AnnotationMeta = (Option<String>, Option<String>, bool);
 
 /// Derived image index bit: the QR decoder has been attempted for `index_version`.
-#[allow(
-    dead_code,
-    reason = "consumed by the image index worker in the next phase"
-)]
 pub(crate) const INDEX_STATE_QR_SETTLED: i64 = 1 << 0;
 /// Derived image index bit: OCR has been attempted for `index_version`.
-#[allow(
-    dead_code,
-    reason = "consumed by the image index worker in the next phase"
-)]
 pub(crate) const INDEX_STATE_OCR_SETTLED: i64 = 1 << 1;
 /// Current image analysis pipeline version. Bump to re-index existing images.
-#[allow(
-    dead_code,
-    reason = "consumed by the image index worker in the next phase"
-)]
 pub(crate) const IMAGE_INDEX_VERSION: i64 = 1;
 /// Consecutive analysis failures after which a row is no longer auto-retried.
-#[allow(
-    dead_code,
-    reason = "consumed by the image index worker in the next phase"
-)]
 pub(crate) const MAX_INDEX_FAILURES: i64 = 3;
+
+/// Snapshot of an image row's derived-index state, used by the background worker to
+/// avoid re-running engines whose bits are already settled.
+pub(crate) struct ImageIndexRow {
+    pub(crate) ocr_text: Option<String>,
+    pub(crate) qr_payloads: Vec<String>,
+    pub(crate) index_state: i64,
+    pub(crate) index_version: i64,
+}
+
+fn parse_qr_payloads(raw: Option<String>) -> Vec<String> {
+    raw.and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .unwrap_or_default()
+}
 
 /// Existing image metadata preserved when an identical image is re-copied.
 #[derive(Default)]
@@ -1384,10 +1382,7 @@ impl Database {
                         Some(trimmed)
                     }
                 });
-                let qr_payloads = r
-                    .qr_payloads
-                    .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
-                    .unwrap_or_default();
+                let qr_payloads = parse_qr_payloads(r.qr_payloads);
                 ClipboardItem {
                     id: r.id,
                     kind,
@@ -1537,7 +1532,7 @@ impl Database {
     /// Returns the underlying SQLite error if the query or row extraction fails.
     #[allow(
         dead_code,
-        reason = "consumed by the image index worker in the next phase"
+        reason = "single-row accessor covered by tests and future UI use"
     )]
     pub(crate) fn get_item(&self, id: i64) -> Result<Option<ClipboardItem>, rusqlite::Error> {
         let raw = {
@@ -1570,10 +1565,32 @@ impl Database {
         Ok(raw.and_then(|row| Self::classify_raw_rows(vec![row]).pop()))
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
+    /// Loads the derived-index state for one image row used by the background worker.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query or row extraction fails.
+    pub(crate) fn get_image_index_row(
+        &self,
+        id: i64,
+    ) -> Result<Option<ImageIndexRow>, rusqlite::Error> {
+        let conn = self.lock_conn();
+        let mut stmt = conn.prepare(
+            "SELECT ocr_text, qr_payloads, index_state, index_version
+             FROM clipboard_history
+             WHERE id = ?1 AND kind = 'image'",
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(ImageIndexRow {
+                ocr_text: row.get(0)?,
+                qr_payloads: parse_qr_payloads(row.get(1)?),
+                index_state: row.get(2)?,
+                index_version: row.get(3)?,
+            })),
+            None => Ok(None),
+        }
+    }
+
     /// Persists derived OCR/QR analysis for one image row.
     ///
     /// `settled_bits` marks the engines that were attempted at `version`. Bits are OR-ed when the
@@ -1589,29 +1606,67 @@ impl Database {
         settled_bits: i64,
         version: i64,
     ) -> Result<(), rusqlite::Error> {
+        self.write_image_index(id, ocr_text, qr_payloads, settled_bits, version, false)
+    }
+
+    /// Persists any engine that succeeded while recording one failed attempt for another.
+    ///
+    /// Keeps `index_failures` growing so a persistently failing engine eventually reaches
+    /// [`MAX_INDEX_FAILURES`] and stops being selected.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn set_image_index_after_failure(
+        &self,
+        id: i64,
+        ocr_text: Option<&str>,
+        qr_payloads: &[String],
+        settled_bits: i64,
+        version: i64,
+    ) -> Result<(), rusqlite::Error> {
+        self.write_image_index(id, ocr_text, qr_payloads, settled_bits, version, true)
+    }
+
+    fn write_image_index(
+        &self,
+        id: i64,
+        ocr_text: Option<&str>,
+        qr_payloads: &[String],
+        settled_bits: i64,
+        version: i64,
+        failed: bool,
+    ) -> Result<(), rusqlite::Error> {
         let indexed_at = ZonedDateTime::now()
             .strftime("%Y-%m-%d %H:%M:%S")
             .to_string();
-        let qr_json = serde_json::to_string(qr_payloads).ok();
+        let qr_json = if qr_payloads.is_empty() {
+            None
+        } else {
+            serde_json::to_string(qr_payloads).ok()
+        };
         let conn = self.lock_conn();
         conn.execute(
             "UPDATE clipboard_history SET
-                 ocr_text = ?2,
-                 qr_payloads = ?3,
+                 ocr_text = CASE WHEN (?4 & 2) != 0 THEN ?2 ELSE ocr_text END,
+                 qr_payloads = CASE WHEN (?4 & 1) != 0 THEN ?3 ELSE qr_payloads END,
                  index_state = CASE WHEN index_version = ?5 THEN (index_state | ?4) ELSE ?4 END,
                  index_version = ?5,
-                 index_failures = 0,
+                 index_failures = CASE WHEN ?7 = 1 THEN index_failures + 1 ELSE 0 END,
                  indexed_at = ?6
              WHERE id = ?1 AND kind = 'image'",
-            params![id, ocr_text, qr_json, settled_bits, version, indexed_at],
+            params![
+                id,
+                ocr_text,
+                qr_json,
+                settled_bits,
+                version,
+                indexed_at,
+                i64::from(failed)
+            ],
         )?;
         Ok(())
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     /// Records a failed analysis attempt so the row is retried with a bounded backoff.
     ///
     /// # Errors
@@ -1630,10 +1685,6 @@ impl Database {
         Ok(())
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     /// Returns the newest image that still needs analysis for the enabled engines.
     ///
     /// `backfill_limit` of `0` means “all images”; a positive value restricts the scan to the
@@ -1687,10 +1738,6 @@ impl Database {
         .optional()
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     /// Returns whether any image still needs analysis, including rows outside the in-memory window.
     ///
     /// # Errors
@@ -1740,10 +1787,6 @@ impl Database {
         )
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     /// Clears derived text for one image and marks it for re-analysis.
     ///
     /// # Errors
@@ -1759,10 +1802,6 @@ impl Database {
         Ok(())
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     /// Removes derived text for one image without re-queueing it.
     ///
     /// # Errors
@@ -1778,10 +1817,6 @@ impl Database {
         Ok(())
     }
 
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     /// Clears derived text for every image row. Returns the number of rows touched.
     ///
     /// # Errors
@@ -1802,10 +1837,6 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if the query fails.
-    #[allow(
-        dead_code,
-        reason = "consumed by the image index worker in the next phase"
-    )]
     pub(crate) fn derived_bytes_total(&self) -> Result<u64, rusqlite::Error> {
         let conn = self.lock_conn();
         let total: i64 = conn.query_row(

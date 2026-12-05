@@ -1706,34 +1706,75 @@ impl ClipboardApp {
             );
         }
 
-        match render_ctx.qr_scan_results.get(&item.id) {
-            Some(super::QrScanStatus::Scanning) => {
-                ui.label("Scanning QR codes…");
-            }
-            Some(super::QrScanStatus::Complete(payloads)) if payloads.is_empty() => {
-                ui.label("No QR code found.");
-            }
-            Some(super::QrScanStatus::Complete(payloads)) => {
-                for payload in payloads {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(payload).small());
-                        if super::history_view::sanitize_browser_url(payload).is_some()
-                            && ui.small_button("Open").clicked()
-                        {
-                            action = ItemAction::OpenBrowser(payload.clone());
-                        }
-                        if ui.small_button("Copy").clicked() {
-                            action = ItemAction::CopyText(payload.clone());
-                        }
-                    });
+        Self::render_image_index_badge(ui, item, state.is_dark);
+
+        if let Some(status) = render_ctx.qr_scan_results.get(&item.id) {
+            match status {
+                super::QrScanStatus::Scanning => {
+                    ui.label("Scanning QR codes…");
+                }
+                super::QrScanStatus::Complete(payloads) if payloads.is_empty() => {
+                    ui.label("No QR code found.");
+                }
+                super::QrScanStatus::Complete(payloads) => {
+                    action = Self::render_qr_payloads(ui, payloads);
+                }
+                super::QrScanStatus::Failed => {
+                    ui.label("QR scan failed. Select Scan QR to try again.");
                 }
             }
-            Some(super::QrScanStatus::Failed) => {
-                ui.label("QR scan failed. Select Scan QR to try again.");
-            }
-            None => {}
+        } else if !item.qr_payloads.is_empty() {
+            action = Self::render_qr_payloads(ui, &item.qr_payloads);
         }
 
+        action
+    }
+
+    /// Shows whether this image has derived text, with a disclosure when OCR text
+    /// looks like a credential.
+    fn render_image_index_badge(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) {
+        if item.ocr_text.is_none() && item.qr_payloads.is_empty() {
+            return;
+        }
+        let looks_secret = item
+            .ocr_text
+            .as_deref()
+            .is_some_and(crate::secret::is_likely_secret);
+        let (icon, label, color) = if looks_secret {
+            (
+                icons::WARNING,
+                "Possible secret in extracted text",
+                crate::theme::warning_color(is_dark),
+            )
+        } else {
+            (
+                icons::MAGNIFYING_GLASS,
+                "Searchable text",
+                crate::theme::text_secondary(is_dark),
+            )
+        };
+        ui.label(
+            egui::RichText::new(format!("{icon} {label}"))
+                .size(10.5)
+                .color(color),
+        );
+    }
+
+    fn render_qr_payloads(ui: &mut egui::Ui, payloads: &[String]) -> ItemAction {
+        let mut action = ItemAction::None;
+        for payload in payloads {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(payload).small());
+                if super::history_view::sanitize_browser_url(payload).is_some()
+                    && ui.small_button("Open").clicked()
+                {
+                    action = ItemAction::OpenBrowser(payload.clone());
+                }
+                if ui.small_button("Copy").clicked() {
+                    action = ItemAction::CopyText(payload.clone());
+                }
+            });
+        }
         action
     }
 
