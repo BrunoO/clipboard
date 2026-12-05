@@ -1,6 +1,6 @@
 [package]
 name = "cipherclipboard"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2021"
 rust-version = "1.95"
 description = "A developer-centric encrypted clipboard & snippet vault in Rust"
@@ -18,7 +18,7 @@ path = "src/main.rs"
 name = "CipherClipboard"
 identifier = "com.cipherclipboard.app"
 icon = ["assets/icon.icns"]
-version = "0.6.2"
+version = "0.6.3"
 copyright = "Copyright (c) 2026 BrunoO"
 category = "Utility"
 short_description = "Developer-Centric Encrypted Clipboard & Snippet Vault"
@@ -134,7 +134,7 @@ serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 crossbeam-channel = "0.5.17"
 zeroize = "1.9"
-rfd = "0.15"
+rfd = "0.18"
 rhai = { version = "1", features = ["sync", "serde", "no_module", "no_custom_syntax", "only_i64"] }
 
 [dev-dependencies]

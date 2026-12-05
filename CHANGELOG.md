@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-05
+
 ### Added
 - **Searchable image text and QR index:** A silent `clipboard-image-indexer` worker extracts OCR text (macOS and Windows) and QR payloads from clipboard images in the background, stores them encrypted in the vault, and lets History search match content inside screenshots. The newest 2,000 images are indexed by default, with a 4 KiB per-row cap and a 32 MiB vault budget. Image cards show a searchable-text badge (with a possible-secret warning) and offer **Re-index image** / **Forget extracted text**; settings expose QR/OCR/index-all toggles and a confirmed **Clear image index**.
 - **QR code scanning for image cards:** Decode QR payloads on demand from an image card's `⋯` menu or the **Scan QR** button. Detected `http`/`https` links expose explicit **Open** and **Copy** actions (nothing opens automatically), scanning runs on a bounded background worker, and decoding reuses the guarded PNG path so decompression limits still apply. Decoded payloads are persisted in the encrypted vault so cards can reuse them and search can match them.
@@ -14,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **JSON card rendering:** The **Prettify** action now parses and pretty-prints JSON only when clicked, reusing cached language metadata instead of doing the work on every frame.
 - **Local preflight:** `scripts/preflight.sh` now matches CI with `--locked` and `--all-targets` for both Clippy and tests.
+- **Dependencies:** Upgraded `rfd` to `0.18` (fixing macOS/Windows save-dialog extension sync and dropping 14 Linux async/random transitive crates) and updated compatible lockfile dependencies (`jiff 1.1`, `webbrowser 1.2.8`).
 
 ### Fixed
 - **Masked secrets and custom scripts:** A script's `applies_to(text)` probe is no longer evaluated against a secret's plaintext until the entry is revealed.
@@ -61,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/BrunoO/clipboard/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/BrunoO/clipboard/compare/v0.6.0...v0.6.2
 [0.6.0]: https://github.com/BrunoO/clipboard/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BrunoO/clipboard/compare/v0.3.2...v0.5.0
