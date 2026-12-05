@@ -30,9 +30,10 @@ info-plist = { NSKeychainUsageDescription = "CipherClipboard stores your databas
 winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_DataExchange",
@@ -44,7 +45,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
@@ -58,7 +59,7 @@ windows = { version = "0.62", features = [
     "Win32_System_SystemServices",
     "Win32_UI_Shell",
 ] }
-windows-core = "0.62"
+windows-core = "0.101"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
 raw-window-handle = "0.6"
 

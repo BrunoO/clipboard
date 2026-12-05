@@ -62,7 +62,7 @@ pub(in crate::platform) fn extract_text_from_png(png_bytes: &[u8]) -> Result<Str
     let text = result
         .Text()
         .map_err(|e| format!("Failed to retrieve OCR text: {e}"))?
-        .to_string();
+        .to_string_lossy();
 
     Ok(text.replace("\r\n", "\n"))
 }
