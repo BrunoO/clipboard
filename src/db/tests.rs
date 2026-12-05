@@ -1327,3 +1327,305 @@ fn test_newest_stackable_item_id_skips_files() {
     let newer_text_id = db.insert("world").unwrap().unwrap();
     assert_eq!(db.newest_stackable_item_id().unwrap(), Some(newer_text_id));
 }
+
+#[test]
+fn test_schema_migration_adds_image_index_columns_and_marks_images_pending() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_migration.db");
+    let key = test_hex_key(1);
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.pragma_update(None, "key", &key).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clipboard_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL DEFAULT 'text',
+                content TEXT NOT NULL,
+                image_data BLOB,
+                width INTEGER,
+                height INTEGER,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO clipboard_history (kind, content, image_data, width, height, created_at)
+            VALUES ('image', '[Image 1x1]', X'89504E47', 1, 1, '2026-01-01 00:00:00');",
+        )
+        .unwrap();
+    }
+
+    let db = Database::open(&db_path, &key).unwrap();
+    let items = db.get_recent(10, None).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].ocr_text, None);
+    assert_eq!(items[0].qr_payloads, Vec::<String>::new());
+
+    // Existing images default to index_version 0, so they are candidates for backfill.
+    assert!(db
+        .next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn test_image_index_roundtrip_and_search() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_roundtrip.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    let id = db
+        .insert_image(2, 2, &[0x89, b'P', b'N', b'G', 1])
+        .unwrap()
+        .unwrap();
+    let payloads = vec![
+        "https://example.com/ticket/42".to_string(),
+        "Hello QR".to_string(),
+    ];
+    db.set_image_index(
+        id,
+        Some("Invoice total 42 EUR"),
+        &payloads,
+        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+
+    let item = db.get_item(id).unwrap().expect("image should exist");
+    assert_eq!(item.ocr_text.as_deref(), Some("Invoice total 42 EUR"));
+    assert_eq!(item.qr_payloads, payloads);
+
+    let ocr_match = db.get_recent(10, Some("invoice total")).unwrap();
+    assert_eq!(ocr_match.len(), 1);
+    assert_eq!(ocr_match[0].id, id);
+
+    let qr_match = db.get_recent(10, Some("hello qr")).unwrap();
+    assert_eq!(qr_match.len(), 1);
+    assert_eq!(qr_match[0].id, id);
+
+    let since = db.get_since_id(0, 10).unwrap();
+    assert_eq!(since.len(), 1);
+    assert_eq!(since[0].ocr_text.as_deref(), Some("Invoice total 42 EUR"));
+    assert_eq!(since[0].qr_payloads.len(), 2);
+
+    assert!(db.get_item(999).unwrap().is_none());
+}
+
+#[test]
+fn test_image_dedupe_carries_derived_index() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_dedupe.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    let png_a = vec![0x89, b'P', b'N', b'G', 1];
+    let png_b = vec![0x89, b'P', b'N', b'G', 2];
+    let first = db.insert_image(2, 2, &png_a).unwrap().unwrap();
+    db.set_image_index(
+        first,
+        Some("carried OCR"),
+        &["carried QR".to_string()],
+        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+
+    // Intervene with a different image, then re-copy the first to force promotion.
+    db.insert_image(2, 2, &png_b).unwrap().unwrap();
+    let promoted = db.insert_image(2, 2, &png_a).unwrap().unwrap();
+    assert_ne!(promoted, first);
+
+    let item = db.get_item(promoted).unwrap().unwrap();
+    assert_eq!(item.ocr_text.as_deref(), Some("carried OCR"));
+    assert_eq!(item.qr_payloads, vec!["carried QR".to_string()]);
+
+    let conn = db.lock_conn();
+    let (state, version): (i64, i64) = conn
+        .query_row(
+            "SELECT index_state, index_version FROM clipboard_history WHERE id = ?1",
+            params![promoted],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        state,
+        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        "dedupe must preserve settled engine bits"
+    );
+    assert_eq!(version, IMAGE_INDEX_VERSION);
+}
+
+#[test]
+fn test_prune_counts_derived_image_text() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_prune.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    let older = db
+        .insert_image(1, 1, &[0x89, b'P', b'N', b'G', 1])
+        .unwrap()
+        .unwrap();
+    let large_ocr = "x".repeat(200);
+    db.set_image_index(
+        older,
+        Some(&large_ocr),
+        &[],
+        INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+    assert!(db.derived_bytes_total().unwrap() >= 200);
+    let newer = db
+        .insert_image(1, 1, &[0x89, b'P', b'N', b'G', 2])
+        .unwrap()
+        .unwrap();
+
+    // Budget fits the newer image but not the older image plus its derived OCR text.
+    let deleted = db.prune_by_size(128).unwrap();
+    assert_eq!(deleted, 1);
+    let items = db.get_recent(10, None).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, newer);
+}
+
+#[test]
+fn test_next_image_to_index_engine_bits_windows_and_failures() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_scheduler.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    let oldest = db.insert_image(1, 1, &[1]).unwrap().unwrap();
+    let middle = db.insert_image(1, 1, &[2]).unwrap().unwrap();
+    let newest = db.insert_image(1, 1, &[3]).unwrap().unwrap();
+
+    // Newest-first.
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, false, 0)
+            .unwrap(),
+        Some(newest)
+    );
+
+    db.set_image_index(
+        newest,
+        None,
+        &[],
+        INDEX_STATE_QR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, false, 0)
+            .unwrap(),
+        Some(middle)
+    );
+
+    // Settle all rows for QR only.
+    for id in [middle, oldest] {
+        db.set_image_index(id, None, &[], INDEX_STATE_QR_SETTLED, IMAGE_INDEX_VERSION)
+            .unwrap();
+    }
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, false, 0)
+            .unwrap(),
+        None
+    );
+
+    // Enabling OCR re-queues rows without a version bump.
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+            .unwrap(),
+        Some(newest)
+    );
+    assert!(db
+        .has_pending_image_index(IMAGE_INDEX_VERSION, true, true, 0)
+        .unwrap());
+
+    // Settle OCR for the newest two; the newest-N window hides the oldest pending row.
+    for id in [newest, middle] {
+        db.set_image_index(id, None, &[], INDEX_STATE_OCR_SETTLED, IMAGE_INDEX_VERSION)
+            .unwrap();
+    }
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 2)
+            .unwrap(),
+        None
+    );
+    assert!(!db
+        .has_pending_image_index(IMAGE_INDEX_VERSION, true, true, 2)
+        .unwrap());
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+            .unwrap(),
+        Some(oldest)
+    );
+
+    // Bounded failures stop automatic retries.
+    for _ in 0..MAX_INDEX_FAILURES {
+        db.record_index_failure(oldest).unwrap();
+    }
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+            .unwrap(),
+        None
+    );
+
+    // A version bump re-queues even failed rows.
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION + 1, true, true, 0)
+            .unwrap(),
+        Some(newest)
+    );
+}
+
+#[test]
+fn test_clear_forget_and_reset_image_index() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("image_index_clear.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    let id = db.insert_image(1, 1, &[7, 8, 9]).unwrap().unwrap();
+    db.set_image_index(
+        id,
+        Some("secret-ish OCR"),
+        &["https://example.com".to_string()],
+        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+
+    db.forget_image_text(id).unwrap();
+    let forgotten = db.get_item(id).unwrap().unwrap();
+    assert_eq!(forgotten.ocr_text, None);
+    assert_eq!(forgotten.qr_payloads, Vec::<String>::new());
+
+    db.set_image_index(
+        id,
+        Some("again"),
+        &["qr".to_string()],
+        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+    db.reset_image_index(id).unwrap();
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+            .unwrap(),
+        Some(id)
+    );
+
+    db.set_image_index(
+        id,
+        Some("again"),
+        &["qr".to_string()],
+        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        IMAGE_INDEX_VERSION,
+    )
+    .unwrap();
+    assert_eq!(db.clear_image_index().unwrap(), 1);
+    let cleared = db.get_item(id).unwrap().unwrap();
+    assert_eq!(cleared.ocr_text, None);
+    assert_eq!(cleared.qr_payloads, Vec::<String>::new());
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+            .unwrap(),
+        Some(id)
+    );
+}

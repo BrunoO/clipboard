@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Represents the type of clipboard content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ItemKind {
+    #[default]
     Text,
     Image,
     Files,
@@ -29,7 +30,7 @@ pub(crate) fn is_valid_url(text: &str) -> bool {
 }
 
 /// Represents a single clipboard record in history.
-#[derive(Debug, Clone)]
+#[derive(Default, Clone)]
 pub(crate) struct ClipboardItem {
     pub(crate) id: i64,
     pub(crate) kind: ItemKind,
@@ -43,6 +44,34 @@ pub(crate) struct ClipboardItem {
     pub(crate) notes: Option<String>,
     pub(crate) is_pinned: bool,
     pub(crate) is_excel: bool,
+    /// Derived OCR text for image entries. Sensitive: never rendered inline by default.
+    pub(crate) ocr_text: Option<String>,
+    /// Derived QR payloads for image entries (decoded from the `qr_payloads` JSON column).
+    pub(crate) qr_payloads: Vec<String>,
+}
+
+impl fmt::Debug for ClipboardItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Redact derived image analysis: OCR text and QR payloads can contain secrets.
+        let ocr_summary = self.ocr_text.as_ref().map(|_| "[redacted]");
+        let qr_summary = format!("[redacted; {} payload(s)]", self.qr_payloads.len());
+        f.debug_struct("ClipboardItem")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("content", &self.content)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("created_at", &self.created_at)
+            .field("embedded_colors", &self.embedded_colors)
+            .field("file_refs", &self.file_refs)
+            .field("label", &self.label)
+            .field("notes", &self.notes)
+            .field("is_pinned", &self.is_pinned)
+            .field("is_excel", &self.is_excel)
+            .field("ocr_text", &ocr_summary)
+            .field("qr_payloads", &qr_summary)
+            .finish()
+    }
 }
 
 impl ClipboardItem {
@@ -287,6 +316,45 @@ impl From<rusqlite::Error> for DbOpenError {
 
 type AnnotationMeta = (Option<String>, Option<String>, bool);
 
+/// Derived image index bit: the QR decoder has been attempted for `index_version`.
+#[allow(
+    dead_code,
+    reason = "consumed by the image index worker in the next phase"
+)]
+pub(crate) const INDEX_STATE_QR_SETTLED: i64 = 1 << 0;
+/// Derived image index bit: OCR has been attempted for `index_version`.
+#[allow(
+    dead_code,
+    reason = "consumed by the image index worker in the next phase"
+)]
+pub(crate) const INDEX_STATE_OCR_SETTLED: i64 = 1 << 1;
+/// Current image analysis pipeline version. Bump to re-index existing images.
+#[allow(
+    dead_code,
+    reason = "consumed by the image index worker in the next phase"
+)]
+pub(crate) const IMAGE_INDEX_VERSION: i64 = 1;
+/// Consecutive analysis failures after which a row is no longer auto-retried.
+#[allow(
+    dead_code,
+    reason = "consumed by the image index worker in the next phase"
+)]
+pub(crate) const MAX_INDEX_FAILURES: i64 = 3;
+
+/// Existing image metadata preserved when an identical image is re-copied.
+#[derive(Default)]
+struct ExistingImageMeta {
+    label: Option<String>,
+    notes: Option<String>,
+    is_pinned: bool,
+    ocr_text: Option<String>,
+    qr_payloads: Option<String>,
+    index_state: i64,
+    index_version: i64,
+    index_failures: i64,
+    indexed_at: Option<String>,
+}
+
 fn normalize_annotation_field(value: Option<&str>) -> Option<String> {
     value.and_then(|s| {
         let trimmed = s.trim();
@@ -399,6 +467,12 @@ impl Database {
             "ALTER TABLE clipboard_history ADD COLUMN notes TEXT",
             "ALTER TABLE clipboard_history ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE clipboard_history ADD COLUMN is_excel INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN ocr_text TEXT",
+            "ALTER TABLE clipboard_history ADD COLUMN qr_payloads TEXT",
+            "ALTER TABLE clipboard_history ADD COLUMN index_state INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN index_version INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN index_failures INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE clipboard_history ADD COLUMN indexed_at TEXT",
         ] {
             if let Err(e) = conn.execute(sql, []) {
                 if !is_duplicate_column_error(&e) {
@@ -410,7 +484,8 @@ impl Database {
             "DROP INDEX IF EXISTS idx_clipboard_history_in_vault;
              CREATE INDEX IF NOT EXISTS idx_clipboard_history_pinned ON clipboard_history(is_pinned, id DESC);
              CREATE INDEX IF NOT EXISTS idx_clipboard_history_content_kind ON clipboard_history(content, kind);
-             CREATE INDEX IF NOT EXISTS idx_clipboard_history_image_dims ON clipboard_history(width, height) WHERE kind = 'image';",
+             CREATE INDEX IF NOT EXISTS idx_clipboard_history_image_dims ON clipboard_history(width, height) WHERE kind = 'image';
+             CREATE INDEX IF NOT EXISTS idx_clipboard_history_image_index ON clipboard_history(index_version, id DESC) WHERE kind = 'image';",
         )?;
 
         Ok(Self(Arc::new(DatabaseInner {
@@ -573,7 +648,12 @@ impl Database {
 
         let total_bytes: u64 = tx
             .query_row(
-                "SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB)) + COALESCE(LENGTH(image_data), 0)), 0)
+                "SELECT COALESCE(SUM(
+                     LENGTH(CAST(content AS BLOB))
+                     + COALESCE(LENGTH(image_data), 0)
+                     + COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
+                     + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
+                 ), 0)
                  FROM clipboard_history
                  WHERE is_pinned = 0",
                 [],
@@ -587,7 +667,11 @@ impl Database {
         }
 
         let mut stmt = tx.prepare(
-            "SELECT id, LENGTH(CAST(content AS BLOB)) + COALESCE(LENGTH(image_data), 0)
+            "SELECT id,
+                 LENGTH(CAST(content AS BLOB))
+                 + COALESCE(LENGTH(image_data), 0)
+                 + COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
+                 + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
              FROM clipboard_history
              WHERE is_pinned = 0
              ORDER BY id DESC",
@@ -692,15 +776,29 @@ impl Database {
         width: u32,
         height: u32,
         png_bytes: &[u8],
-    ) -> Result<Option<AnnotationMeta>> {
-        Self::query_annotation_meta(
-            tx,
-            "SELECT label, notes, is_pinned
+    ) -> Result<Option<ExistingImageMeta>> {
+        let mut stmt = tx.prepare(
+            "SELECT label, notes, is_pinned, ocr_text, qr_payloads,
+                    index_state, index_version, index_failures, indexed_at
              FROM clipboard_history
              WHERE kind = 'image' AND width = ?1 AND height = ?2 AND image_data = ?3
              ORDER BY id DESC LIMIT 1",
-            params![width, height, png_bytes],
-        )
+        )?;
+        let mut rows = stmt.query(params![width, height, png_bytes])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(ExistingImageMeta {
+                label: row.get(0)?,
+                notes: row.get(1)?,
+                is_pinned: row.get::<_, i64>(2).unwrap_or(0) != 0,
+                ocr_text: row.get(3)?,
+                qr_payloads: row.get(4)?,
+                index_state: row.get::<_, i64>(5).unwrap_or(0),
+                index_version: row.get::<_, i64>(6).unwrap_or(0),
+                index_failures: row.get::<_, i64>(7).unwrap_or(0),
+                indexed_at: row.get(8)?,
+            })),
+            None => Ok(None),
+        }
     }
 
     /// Inserts a new text clipboard entry, deduplicating against history.
@@ -1091,19 +1189,28 @@ impl Database {
             params![width, height, png_bytes],
         )?;
 
-        let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
+        let existing = existing.unwrap_or_default();
         tx.execute(
-            "INSERT INTO clipboard_history (kind, content, image_data, width, height, created_at, label, notes, is_pinned)
-             VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO clipboard_history (
+                 kind, content, image_data, width, height, created_at, label, notes, is_pinned,
+                 ocr_text, qr_payloads, index_state, index_version, index_failures, indexed_at
+             )
+             VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 content,
                 png_bytes,
                 width,
                 height,
                 now,
-                label,
-                notes,
-                i64::from(is_pinned)
+                existing.label,
+                existing.notes,
+                i64::from(existing.is_pinned),
+                existing.ocr_text,
+                existing.qr_payloads,
+                existing.index_state,
+                existing.index_version,
+                existing.index_failures,
+                existing.indexed_at
             ],
         )?;
 
@@ -1128,6 +1235,8 @@ struct RawRecentRow {
     notes: Option<String>,
     is_pinned: bool,
     is_excel: bool,
+    ocr_text: Option<String>,
+    qr_payloads: Option<String>,
 }
 
 impl Database {
@@ -1165,12 +1274,15 @@ impl Database {
                 notes: row.get(7)?,
                 is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
                 is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
+                ocr_text: row.get(10)?,
+                qr_payloads: row.get(11)?,
             })
         };
 
         if let Some(pattern) = search_pattern {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
+                        ocr_text, qr_payloads
                  FROM clipboard_history
                  WHERE (
                      CASE WHEN kind = 'secret' THEN
@@ -1178,7 +1290,11 @@ impl Database {
                      WHEN kind = 'files' THEN
                          1
                      ELSE
-                         (content LIKE ?1 ESCAPE '\\' OR COALESCE(label, '') LIKE ?1 ESCAPE '\\' OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\')
+                         (content LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(ocr_text, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(qr_payloads, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(label, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\')
                      END
                  )
                  ORDER BY id DESC LIMIT ?2",
@@ -1189,7 +1305,8 @@ impl Database {
             }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
+                        ocr_text, qr_payloads
                  FROM clipboard_history
                  WHERE is_pinned = 1
                     OR id IN (
@@ -1259,6 +1376,18 @@ impl Database {
                         Some(trimmed)
                     }
                 });
+                let ocr_text = r.ocr_text.and_then(|s| {
+                    let trimmed = s.trim().to_string();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed)
+                    }
+                });
+                let qr_payloads = r
+                    .qr_payloads
+                    .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+                    .unwrap_or_default();
                 ClipboardItem {
                     id: r.id,
                     kind,
@@ -1272,6 +1401,8 @@ impl Database {
                     notes,
                     is_pinned: r.is_pinned,
                     is_excel: r.is_excel,
+                    ocr_text,
+                    qr_payloads,
                 }
             })
             .collect()
@@ -1353,7 +1484,8 @@ impl Database {
             let conn = self.lock_conn();
             let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
             let mut stmt = conn.prepare(
-                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
+                        ocr_text, qr_payloads
                  FROM clipboard_history
                  WHERE id > ?1
                  ORDER BY id DESC LIMIT ?2",
@@ -1372,6 +1504,8 @@ impl Database {
                     notes: row.get(7)?,
                     is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
                     is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
+                    ocr_text: row.get(10)?,
+                    qr_payloads: row.get(11)?,
                 });
             }
             out
@@ -1395,6 +1529,296 @@ impl Database {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Loads a single history entry by id, if it still exists.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query or row extraction fails.
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    pub(crate) fn get_item(&self, id: i64) -> Result<Option<ClipboardItem>, rusqlite::Error> {
+        let raw = {
+            let conn = self.lock_conn();
+            let mut stmt = conn.prepare(
+                "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
+                        ocr_text, qr_payloads
+                 FROM clipboard_history
+                 WHERE id = ?1",
+            )?;
+            let mut rows = stmt.query(params![id])?;
+            match rows.next()? {
+                Some(row) => Some(RawRecentRow {
+                    id: row.get(0)?,
+                    kind_str: row.get(1).unwrap_or_else(|_| "text".to_string()),
+                    content: row.get(2)?,
+                    width: row.get(3)?,
+                    height: row.get(4)?,
+                    created_at: row.get(5)?,
+                    label: row.get(6)?,
+                    notes: row.get(7)?,
+                    is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
+                    is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
+                    ocr_text: row.get(10)?,
+                    qr_payloads: row.get(11)?,
+                }),
+                None => None,
+            }
+        };
+        Ok(raw.and_then(|row| Self::classify_raw_rows(vec![row]).pop()))
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Persists derived OCR/QR analysis for one image row.
+    ///
+    /// `settled_bits` marks the engines that were attempted at `version`. Bits are OR-ed when the
+    /// stored version already matches, and reset when a new pipeline version is written.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn set_image_index(
+        &self,
+        id: i64,
+        ocr_text: Option<&str>,
+        qr_payloads: &[String],
+        settled_bits: i64,
+        version: i64,
+    ) -> Result<(), rusqlite::Error> {
+        let indexed_at = ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        let qr_json = serde_json::to_string(qr_payloads).ok();
+        let conn = self.lock_conn();
+        conn.execute(
+            "UPDATE clipboard_history SET
+                 ocr_text = ?2,
+                 qr_payloads = ?3,
+                 index_state = CASE WHEN index_version = ?5 THEN (index_state | ?4) ELSE ?4 END,
+                 index_version = ?5,
+                 index_failures = 0,
+                 indexed_at = ?6
+             WHERE id = ?1 AND kind = 'image'",
+            params![id, ocr_text, qr_json, settled_bits, version, indexed_at],
+        )?;
+        Ok(())
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Records a failed analysis attempt so the row is retried with a bounded backoff.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn record_index_failure(&self, id: i64) -> Result<(), rusqlite::Error> {
+        let indexed_at = ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        let conn = self.lock_conn();
+        conn.execute(
+            "UPDATE clipboard_history
+             SET index_failures = index_failures + 1, indexed_at = ?2
+             WHERE id = ?1 AND kind = 'image'",
+            params![id, indexed_at],
+        )?;
+        Ok(())
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Returns the newest image that still needs analysis for the enabled engines.
+    ///
+    /// `backfill_limit` of `0` means “all images”; a positive value restricts the scan to the
+    /// newest N image rows.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails.
+    pub(crate) fn next_image_to_index(
+        &self,
+        version: i64,
+        qr_enabled: bool,
+        ocr_enabled: bool,
+        backfill_limit: u32,
+    ) -> Result<Option<i64>, rusqlite::Error> {
+        let window_active = i64::from(backfill_limit > 0);
+        let window_offset = if backfill_limit > 0 {
+            i64::from(backfill_limit - 1)
+        } else {
+            0
+        };
+        let conn = self.lock_conn();
+        conn.query_row(
+            "SELECT id FROM clipboard_history
+             WHERE kind = 'image'
+               AND index_failures < ?6
+               AND (
+                   index_version < ?1
+                   OR (?2 = 1 AND (index_state & 1) = 0)
+                   OR (?3 = 1 AND (index_state & 2) = 0)
+               )
+               AND (
+                   ?4 = 0
+                   OR id >= COALESCE((
+                       SELECT id FROM clipboard_history
+                       WHERE kind = 'image'
+                       ORDER BY id DESC LIMIT 1 OFFSET ?5
+                   ), 0)
+               )
+             ORDER BY id DESC
+             LIMIT 1",
+            params![
+                version,
+                i64::from(qr_enabled),
+                i64::from(ocr_enabled),
+                window_active,
+                window_offset,
+                MAX_INDEX_FAILURES
+            ],
+            |row| row.get(0),
+        )
+        .optional()
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Returns whether any image still needs analysis, including rows outside the in-memory window.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails.
+    pub(crate) fn has_pending_image_index(
+        &self,
+        version: i64,
+        qr_enabled: bool,
+        ocr_enabled: bool,
+        backfill_limit: u32,
+    ) -> Result<bool, rusqlite::Error> {
+        let window_active = i64::from(backfill_limit > 0);
+        let window_offset = if backfill_limit > 0 {
+            i64::from(backfill_limit - 1)
+        } else {
+            0
+        };
+        let conn = self.lock_conn();
+        conn.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM clipboard_history
+                 WHERE kind = 'image'
+                   AND index_failures < ?6
+                   AND (
+                       index_version < ?1
+                       OR (?2 = 1 AND (index_state & 1) = 0)
+                       OR (?3 = 1 AND (index_state & 2) = 0)
+                   )
+                   AND (
+                       ?4 = 0
+                       OR id >= COALESCE((
+                           SELECT id FROM clipboard_history
+                           WHERE kind = 'image'
+                           ORDER BY id DESC LIMIT 1 OFFSET ?5
+                       ), 0)
+                   )
+             )",
+            params![
+                version,
+                i64::from(qr_enabled),
+                i64::from(ocr_enabled),
+                window_active,
+                window_offset,
+                MAX_INDEX_FAILURES
+            ],
+            |row| row.get(0),
+        )
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Clears derived text for one image and marks it for re-analysis.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn reset_image_index(&self, id: i64) -> Result<(), rusqlite::Error> {
+        let conn = self.lock_conn();
+        conn.execute(
+            "UPDATE clipboard_history
+             SET index_state = 0, index_failures = 0
+             WHERE id = ?1 AND kind = 'image'",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Removes derived text for one image without re-queueing it.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn forget_image_text(&self, id: i64) -> Result<(), rusqlite::Error> {
+        let conn = self.lock_conn();
+        conn.execute(
+            "UPDATE clipboard_history
+             SET ocr_text = NULL, qr_payloads = NULL, index_failures = 0, indexed_at = NULL
+             WHERE id = ?1 AND kind = 'image'",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    /// Clears derived text for every image row. Returns the number of rows touched.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn clear_image_index(&self) -> Result<usize, rusqlite::Error> {
+        let conn = self.lock_conn();
+        let updated = conn.execute(
+            "UPDATE clipboard_history
+             SET ocr_text = NULL, qr_payloads = NULL, index_state = 0,
+                 index_failures = 0, indexed_at = NULL
+             WHERE kind = 'image'",
+            [],
+        )?;
+        Ok(updated)
+    }
+
+    /// Returns the total bytes stored in derived image columns, for the worker's budget check.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails.
+    #[allow(
+        dead_code,
+        reason = "consumed by the image index worker in the next phase"
+    )]
+    pub(crate) fn derived_bytes_total(&self) -> Result<u64, rusqlite::Error> {
+        let conn = self.lock_conn();
+        let total: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(
+                 COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
+                 + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
+             ), 0)
+             FROM clipboard_history
+             WHERE kind = 'image'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(total.max(0).cast_unsigned())
     }
 
     /// Toggles whether a non-image, non-files history entry is classified as `secret`.

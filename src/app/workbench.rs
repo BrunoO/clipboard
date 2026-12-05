@@ -614,6 +614,7 @@ impl WorkbenchState {
                     notes: None,
                     is_pinned: false,
                     is_excel: false,
+                    ..Default::default()
                 };
                 scripts
                     .scripts()
@@ -712,6 +713,7 @@ impl WorkbenchState {
             notes: None,
             is_pinned: false,
             is_excel,
+            ..Default::default()
         }
     }
 }
@@ -734,6 +736,7 @@ mod tests {
             notes: None,
             is_pinned: false,
             is_excel: false,
+            ..Default::default()
         }
     }
 

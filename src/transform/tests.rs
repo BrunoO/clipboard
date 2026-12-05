@@ -163,6 +163,7 @@ fn test_text_transform_execution() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
 
     assert!(TextTransform::JsonPrettify.applies_to(&json_item));
@@ -190,6 +191,7 @@ fn test_has_strippable_formatting_detection() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
     assert!(!has_strippable_formatting(&clean_item));
 
@@ -206,6 +208,7 @@ fn test_has_strippable_formatting_detection() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
     assert!(has_strippable_formatting(&ansi_item));
 
@@ -222,6 +225,7 @@ fn test_has_strippable_formatting_detection() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
     assert!(has_strippable_formatting(&html_item));
 
@@ -238,6 +242,7 @@ fn test_has_strippable_formatting_detection() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
     assert!(!has_strippable_formatting(&image_item));
 }
@@ -372,6 +377,7 @@ fn test_ai_presets_applicability() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
 
     let single_line = make_item(ItemKind::Text, "hello world");
@@ -491,6 +497,7 @@ fn test_quote_path_for_shell_applicability() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
 
     assert!(TextTransform::QuotePathForShell.applies_to(&make_item("/Users/alice/my file.txt")));
@@ -540,6 +547,7 @@ fn test_add_line_numbers_alignment_empty_lines_and_applicability() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
     assert!(!TextTransform::AddLineNumbers.applies_to(&single_item));
 
@@ -628,6 +636,7 @@ fn test_excel_single_column_applicability_uses_is_excel_flag() {
         notes: None,
         is_pinned: false,
         is_excel,
+        ..Default::default()
     };
 
     let plain_col = make_item("100\n200\n300", false);
@@ -664,6 +673,7 @@ fn test_extract_form_mode_cells_preserves_empty_cells() {
         notes: None,
         is_pinned: false,
         is_excel,
+        ..Default::default()
     };
 
     // 6-column Excel row with an empty cell in column 4
@@ -717,6 +727,7 @@ fn test_list_to_excel_rejects_prose_code_and_urls() {
         notes: None,
         is_pinned: false,
         is_excel: false,
+        ..Default::default()
     };
 
     // Ordinary prose with a comma should not trigger List -> Excel

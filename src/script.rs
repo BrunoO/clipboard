@@ -971,6 +971,7 @@ mod tests {
             notes: None,
             is_pinned: false,
             is_excel: false,
+            ..Default::default()
         }
     }
 
@@ -988,6 +989,7 @@ mod tests {
             notes: None,
             is_pinned: false,
             is_excel: false,
+            ..Default::default()
         }
     }
 

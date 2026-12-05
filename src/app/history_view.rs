@@ -811,6 +811,7 @@ mod tests {
             notes: None,
             is_pinned: false,
             is_excel: false,
+            ..Default::default()
         };
 
         let render_at_width = |width: f32, is_selected: bool| {

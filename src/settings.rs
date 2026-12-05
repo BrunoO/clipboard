@@ -493,6 +493,15 @@ pub(crate) struct AppSettings {
     pub(crate) allow_rdp_concealed: bool,
     #[serde(default = "default_auto_detect_secrets")]
     pub(crate) auto_detect_secrets: bool,
+    /// Extract QR payloads from clipboard images in the background for search.
+    #[serde(default = "default_index_images_qr")]
+    pub(crate) index_images_qr: bool,
+    /// Extract text from clipboard images in the background for search (supported platforms only).
+    #[serde(default = "default_index_images_ocr")]
+    pub(crate) index_images_ocr: bool,
+    /// Backfill the whole image history instead of only the newest N images.
+    #[serde(default = "default_index_all_images")]
+    pub(crate) index_all_images: bool,
     #[serde(default = "default_auto_clear_secret_secs")]
     pub(crate) auto_clear_secret_secs: u64,
     #[serde(default = "default_auto_paste_delay_ms")]
@@ -548,6 +557,18 @@ const fn default_auto_detect_secrets() -> bool {
     true
 }
 
+const fn default_index_images_qr() -> bool {
+    true
+}
+
+const fn default_index_images_ocr() -> bool {
+    true
+}
+
+const fn default_index_all_images() -> bool {
+    false
+}
+
 const fn default_auto_clear_secret_secs() -> u64 {
     30
 }
@@ -585,6 +606,9 @@ impl Default for AppSettings {
             ignore_concealed: true,
             allow_rdp_concealed: true,
             auto_detect_secrets: true,
+            index_images_qr: true,
+            index_images_ocr: true,
+            index_all_images: false,
             auto_clear_secret_secs: 30,
             password_config: PasswordConfig::default(),
             generator_skip_history: true,

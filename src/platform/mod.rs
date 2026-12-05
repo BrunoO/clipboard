@@ -2572,6 +2572,7 @@ mod tests {
             notes: None,
             is_pinned: false,
             is_excel: false,
+            ..Default::default()
         }
     }
 

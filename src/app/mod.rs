@@ -2481,7 +2481,17 @@ fn item_matches_search_query(item: &ClipboardItem, query_lower: &str) -> bool {
             .file_refs()
             .iter()
             .any(|entry| contains_case_insensitive(&entry.display_name, query_lower)),
-        _ => contains_case_insensitive(&item.content, query_lower),
+        _ => {
+            contains_case_insensitive(&item.content, query_lower)
+                || item
+                    .ocr_text
+                    .as_deref()
+                    .is_some_and(|text| contains_case_insensitive(text, query_lower))
+                || item
+                    .qr_payloads
+                    .iter()
+                    .any(|payload| contains_case_insensitive(payload, query_lower))
+        }
     }
 }
 
@@ -3207,6 +3217,42 @@ mod tests {
         app.handle_monitor_updates();
         assert_eq!(app.filtered_indices.len(), 1);
         assert_eq!(app.items[app.filtered_indices[0]].id, text_id);
+    }
+
+    #[test]
+    fn test_in_memory_search_matches_derived_image_text() {
+        use crate::db::{IMAGE_INDEX_VERSION, INDEX_STATE_OCR_SETTLED, INDEX_STATE_QR_SETTLED};
+
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let image_id = app
+            .db
+            .insert_image(4, 4, &[0x89, b'P', b'N', b'G', 7])
+            .unwrap()
+            .unwrap();
+        app.db
+            .set_image_index(
+                image_id,
+                Some("Quarterly invoice 42"),
+                &["https://example.com/ticket/7".to_string()],
+                INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+                IMAGE_INDEX_VERSION,
+            )
+            .unwrap();
+        app.refresh_items();
+
+        app.search_query = "quarterly invoice".to_string();
+        app.handle_monitor_updates();
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.items[app.filtered_indices[0]].id, image_id);
+
+        app.search_query = "ticket/7".to_string();
+        app.handle_monitor_updates();
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.items[app.filtered_indices[0]].id, image_id);
+
+        app.search_query = "not in the image".to_string();
+        app.handle_monitor_updates();
+        assert!(app.filtered_indices.is_empty());
     }
 
     #[test]
