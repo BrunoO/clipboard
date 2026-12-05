@@ -46,19 +46,26 @@ pub(crate) struct ClipboardItem {
     pub(crate) is_excel: bool,
     /// Derived OCR text for image entries. Sensitive: never rendered inline by default.
     pub(crate) ocr_text: Option<String>,
+    /// Precomputed secret-heuristic disclosure flag for `ocr_text` to avoid per-frame scans.
+    pub(crate) ocr_looks_secret: bool,
     /// Derived QR payloads for image entries (decoded from the `qr_payloads` JSON column).
     pub(crate) qr_payloads: Vec<String>,
 }
 
 impl fmt::Debug for ClipboardItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Redact derived image analysis: OCR text and QR payloads can contain secrets.
+        // Redact secret content and derived image analysis so plaintext never enters debug logs.
+        let content_summary: &str = if self.kind == ItemKind::Secret {
+            "[redacted]"
+        } else {
+            &self.content
+        };
         let ocr_summary = self.ocr_text.as_ref().map(|_| "[redacted]");
         let qr_summary = format!("[redacted; {} payload(s)]", self.qr_payloads.len());
         f.debug_struct("ClipboardItem")
             .field("id", &self.id)
             .field("kind", &self.kind)
-            .field("content", &self.content)
+            .field("content", &content_summary)
             .field("width", &self.width)
             .field("height", &self.height)
             .field("created_at", &self.created_at)
@@ -69,6 +76,7 @@ impl fmt::Debug for ClipboardItem {
             .field("is_pinned", &self.is_pinned)
             .field("is_excel", &self.is_excel)
             .field("ocr_text", &ocr_summary)
+            .field("ocr_looks_secret", &self.ocr_looks_secret)
             .field("qr_payloads", &qr_summary)
             .finish()
     }
@@ -1382,6 +1390,9 @@ impl Database {
                         Some(trimmed)
                     }
                 });
+                let ocr_looks_secret = ocr_text
+                    .as_deref()
+                    .is_some_and(crate::secret::is_likely_secret);
                 let qr_payloads = parse_qr_payloads(r.qr_payloads);
                 ClipboardItem {
                     id: r.id,
@@ -1397,6 +1408,7 @@ impl Database {
                     is_pinned: r.is_pinned,
                     is_excel: r.is_excel,
                     ocr_text,
+                    ocr_looks_secret,
                     qr_payloads,
                 }
             })
@@ -1814,7 +1826,8 @@ impl Database {
         Ok(())
     }
 
-    /// Removes derived text for one image without re-queueing it.
+    /// Removes derived text for one image and marks all engines settled at the current
+    /// pipeline version so background indexing does not immediately re-populate it.
     ///
     /// # Errors
     /// Returns the underlying SQLite error if the `UPDATE` fails.
@@ -1822,9 +1835,18 @@ impl Database {
         let conn = self.lock_conn();
         conn.execute(
             "UPDATE clipboard_history
-             SET ocr_text = NULL, qr_payloads = NULL, index_failures = 0, indexed_at = NULL
+             SET ocr_text = NULL,
+                 qr_payloads = NULL,
+                 index_state = ?2,
+                 index_version = ?3,
+                 index_failures = 0,
+                 indexed_at = NULL
              WHERE id = ?1 AND kind = 'image'",
-            params![id],
+            params![
+                id,
+                INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+                IMAGE_INDEX_VERSION
+            ],
         )?;
         Ok(())
     }

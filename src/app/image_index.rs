@@ -76,6 +76,7 @@ pub(super) enum IndexResultMsg {
 /// Bounded, coalesced-wake background worker for image indexing.
 pub(super) struct ImageIndexWorker {
     wake_tx: Option<crossbeam_channel::Sender<()>>,
+    stop_tx: Option<crossbeam_channel::Sender<()>>,
     result_rx: Receiver<IndexResultMsg>,
     config: Arc<Mutex<IndexConfig>>,
     stop: Arc<AtomicBool>,
@@ -86,6 +87,7 @@ impl ImageIndexWorker {
     pub(super) fn spawn(db: Database, ctx: egui::Context) -> std::io::Result<Self> {
         let (result_tx, result_rx) = std::sync::mpsc::channel();
         let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded(1);
         let config = Arc::new(Mutex::new(IndexConfig {
             version: IMAGE_INDEX_VERSION,
             qr_enabled: true,
@@ -111,10 +113,12 @@ impl ImageIndexWorker {
                         &ctx,
                         &batch_config,
                         &worker_stop,
+                        &stop_rx,
                         MAX_DERIVED_VAULT_BYTES,
                     ) {
                         if !delay.is_zero() {
-                            std::thread::sleep(delay);
+                            // Interruptible wait: wakes immediately when `shutdown()` drops `stop_tx`.
+                            let _ = stop_rx.recv_timeout(delay);
                         }
                         // Continue draining the backfill without waiting for another
                         // external trigger, unless shutdown was requested.
@@ -126,6 +130,7 @@ impl ImageIndexWorker {
             })?;
         Ok(Self {
             wake_tx: Some(wake_tx),
+            stop_tx: Some(stop_tx),
             result_rx,
             config,
             stop,
@@ -152,6 +157,8 @@ impl ImageIndexWorker {
 
     pub(super) fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Release);
+        // Drop `stop_tx` first so any in-progress backoff/throttle wait wakes immediately.
+        drop(self.stop_tx.take());
         if let Some(tx) = self.wake_tx.take() {
             // Unblock a worker waiting on `recv()`; a pending wake also works.
             let _ = tx.try_send(());
@@ -165,6 +172,7 @@ impl ImageIndexWorker {
     pub(super) fn from_result_rx_for_test(result_rx: Receiver<IndexResultMsg>) -> Self {
         Self {
             wake_tx: None,
+            stop_tx: None,
             result_rx,
             config: Arc::new(Mutex::new(IndexConfig {
                 version: IMAGE_INDEX_VERSION,
@@ -188,6 +196,7 @@ fn run_batch(
     ctx: &egui::Context,
     config: &IndexConfig,
     stop: &AtomicBool,
+    stop_rx: &crossbeam_channel::Receiver<()>,
     max_derived_bytes: u64,
 ) -> Option<Duration> {
     if !config.any_enabled() {
@@ -275,7 +284,7 @@ fn run_batch(
             break;
         }
 
-        std::thread::sleep(INTER_ITEM_DELAY);
+        let _ = stop_rx.recv_timeout(INTER_ITEM_DELAY);
     }
 
     if stop.load(Ordering::Acquire) {
@@ -345,6 +354,15 @@ fn analyze_image(
 fn normalize_ocr_text(text: &str) -> Option<String> {
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Normalizes and caps foreground QR payloads with the same per-row budget used by
+/// background indexing.
+pub(super) fn prepare_qr_payloads(payloads: Vec<String>) -> Vec<String> {
+    let mut normalized = normalize_qr_payloads(payloads);
+    let mut no_ocr = None;
+    apply_derived_cap(&mut no_ocr, &mut normalized);
+    normalized
 }
 
 fn normalize_qr_payloads(payloads: Vec<String>) -> Vec<String> {
@@ -515,11 +533,20 @@ mod tests {
         assert!(db.derived_bytes_total().unwrap() >= 64);
 
         let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let (_stop_tx, stop_rx) = crossbeam_channel::bounded(1);
         let stop = AtomicBool::new(false);
         let cfg = config(true, false);
 
         // At or over the budget: run_batch returns idle and leaves `pending` untouched.
-        let delay = run_batch(&db, &result_tx, &egui::Context::default(), &cfg, &stop, 64);
+        let delay = run_batch(
+            &db,
+            &result_tx,
+            &egui::Context::default(),
+            &cfg,
+            &stop,
+            &stop_rx,
+            64,
+        );
         assert!(delay.is_none());
         assert!(result_rx.try_recv().is_err());
         assert_eq!(
@@ -535,6 +562,7 @@ mod tests {
             &egui::Context::default(),
             &cfg,
             &stop,
+            &stop_rx,
             1024,
         );
         assert!(delay.is_none());

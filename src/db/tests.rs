@@ -1733,11 +1733,13 @@ fn test_clear_forget_and_reset_image_index() {
     let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
 
     let id = db.insert_image(1, 1, &[7, 8, 9]).unwrap().unwrap();
+    // Only QR is settled; OCR is still unsettled. Forgetting text must mark both engines settled
+    // at IMAGE_INDEX_VERSION so background indexing does not immediately re-populate the row.
     db.set_image_index(
         id,
-        Some("secret-ish OCR"),
+        None,
         &["https://example.com".to_string()],
-        INDEX_STATE_QR_SETTLED | INDEX_STATE_OCR_SETTLED,
+        INDEX_STATE_QR_SETTLED,
         IMAGE_INDEX_VERSION,
     )
     .unwrap();
@@ -1746,6 +1748,11 @@ fn test_clear_forget_and_reset_image_index() {
     let forgotten = db.get_item(id).unwrap().unwrap();
     assert_eq!(forgotten.ocr_text, None);
     assert_eq!(forgotten.qr_payloads, Vec::<String>::new());
+    assert_eq!(
+        db.next_image_to_index(IMAGE_INDEX_VERSION, true, true, 0)
+            .unwrap(),
+        None
+    );
 
     db.set_image_index(
         id,
@@ -1779,4 +1786,22 @@ fn test_clear_forget_and_reset_image_index() {
             .unwrap(),
         Some(id)
     );
+}
+
+#[test]
+fn test_clipboard_item_debug_redacts_secret_and_derived_text() {
+    let secret = ClipboardItem {
+        id: 1,
+        kind: ItemKind::Secret,
+        content: "super-secret-password-value".to_string(),
+        ocr_text: Some("sensitive ocr text".to_string()),
+        ocr_looks_secret: true,
+        qr_payloads: vec!["https://private.example/token".to_string()],
+        ..Default::default()
+    };
+    let rendered = format!("{secret:?}");
+    assert!(!rendered.contains("super-secret-password-value"));
+    assert!(!rendered.contains("sensitive ocr text"));
+    assert!(!rendered.contains("private.example/token"));
+    assert!(rendered.contains("[redacted]"));
 }

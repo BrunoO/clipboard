@@ -1736,10 +1736,7 @@ impl ClipboardApp {
         if item.ocr_text.is_none() && item.qr_payloads.is_empty() {
             return;
         }
-        let looks_secret = item
-            .ocr_text
-            .as_deref()
-            .is_some_and(crate::secret::is_likely_secret);
+        let looks_secret = item.ocr_looks_secret;
         let (icon, label, color) = if looks_secret {
             (
                 icons::WARNING,

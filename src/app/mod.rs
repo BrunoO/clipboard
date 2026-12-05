@@ -707,6 +707,9 @@ impl ClipboardApp {
                     continue;
                 };
                 if settled_bits & crate::db::INDEX_STATE_OCR_SETTLED != 0 {
+                    item.ocr_looks_secret = ocr_text
+                        .as_deref()
+                        .is_some_and(crate::secret::is_likely_secret);
                     item.ocr_text = ocr_text;
                     changed = true;
                 }
@@ -1933,7 +1936,9 @@ impl ClipboardApp {
             }
             match result {
                 Ok(payloads) => {
+                    let payloads = image_index::prepare_qr_payloads(payloads);
                     let count = payloads.len();
+                    let mut updated_loaded_item = false;
                     if let Err(error) = self.db.set_image_index(
                         id,
                         None,
@@ -1947,6 +1952,12 @@ impl ClipboardApp {
                         );
                     } else if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
                         item.qr_payloads.clone_from(&payloads);
+                        updated_loaded_item = true;
+                    }
+                    if updated_loaded_item && !self.search_query.trim().is_empty() {
+                        self.filter_counts =
+                            FilterCounts::from_items_matching(&self.items, &self.search_query);
+                        self.rebuild_filtered_indices();
                     }
                     self.qr_scan_results
                         .insert(id, QrScanStatus::Complete(payloads));
@@ -3454,6 +3465,46 @@ mod tests {
 
         assert_eq!(app.items[0].ocr_text.as_deref(), Some("invoice 99"));
         assert_eq!(app.filtered_indices.as_ref(), &[0]);
+    }
+
+    #[test]
+    fn test_handle_qr_results_caps_payloads_and_refreshes_search() {
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let image_id = app
+            .db
+            .insert_image(4, 4, &[0x89, b'P', b'N', b'G', 9])
+            .unwrap()
+            .unwrap();
+        app.refresh_items();
+        app.search_query = "ticket".to_string();
+        app.handle_monitor_updates(&egui::Context::default());
+        assert!(app.filtered_indices.is_empty());
+
+        app.qr_scan_results
+            .insert(image_id, super::QrScanStatus::Scanning);
+        app.services
+            .qr_tx
+            .send((
+                image_id,
+                Ok(vec![
+                    "  https://example.com/ticket  ".to_string(),
+                    "https://example.com/ticket".to_string(),
+                    "y".repeat(8192),
+                ]),
+            ))
+            .unwrap();
+        app.handle_qr_results();
+
+        assert_eq!(
+            app.items[0].qr_payloads,
+            vec!["https://example.com/ticket".to_string()]
+        );
+        assert_eq!(app.filtered_indices.as_ref(), &[0]);
+        let persisted = app.db.get_item(image_id).unwrap().unwrap();
+        assert_eq!(
+            persisted.qr_payloads,
+            vec!["https://example.com/ticket".to_string()]
+        );
     }
 
     #[test]
