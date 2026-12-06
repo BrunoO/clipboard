@@ -597,6 +597,34 @@ unsafe extern "system" fn enum_instance_window_proc(hwnd: HWND, lparam: LPARAM) 
     1
 }
 
+/// Checks whether a reopen event has been signalled for the given process PID.
+/// Returns `true` if the event was handled and the caller should return early.
+fn try_signal_reopen_event(pid: u32) -> bool {
+    if signal_reopen_event(pid) {
+        return true;
+    }
+    false
+}
+
+/// Restores and activates a found window, returning whether the operation succeeded.
+fn activate_found_window(ctx: &mut InstanceSearchCtx) -> bool {
+    if ctx.found_pid != 0 {
+        let _ = AllowSetForegroundWindow(ctx.found_pid);
+        if try_signal_reopen_event(ctx.found_pid) {
+            return true;
+        }
+    }
+    // Fallback only when reopen IPC could not be signaled.
+    if IsIconic(ctx.found) != 0 {
+        ShowWindow(ctx.found, SW_RESTORE);
+    } else {
+        ShowWindow(ctx.found, SW_SHOW);
+    }
+    BringWindowToTop(ctx.found);
+    SetForegroundWindow(ctx.found);
+    true
+}
+
 pub(crate) fn activate_existing_instance(expected_pid: Option<u32>) -> bool {
     if let Some(pid) = expected_pid {
         // Grant the primary process permission to focus itself when it handles the reopen
@@ -605,7 +633,7 @@ pub(crate) fn activate_existing_instance(expected_pid: Option<u32>) -> bool {
         unsafe {
             let _ = AllowSetForegroundWindow(pid);
         }
-        if signal_reopen_event(pid) {
+        if try_signal_reopen_event(pid) {
             return true;
         }
     }
@@ -627,24 +655,9 @@ pub(crate) fn activate_existing_instance(expected_pid: Option<u32>) -> bool {
             std::ptr::addr_of_mut!(ctx) as LPARAM,
         );
         if ctx.found.is_null() {
-            false
-        } else {
-            if ctx.found_pid != 0 {
-                let _ = AllowSetForegroundWindow(ctx.found_pid);
-                if signal_reopen_event(ctx.found_pid) {
-                    return true;
-                }
-            }
-            // Fallback only when reopen IPC could not be signaled.
-            if IsIconic(ctx.found) != 0 {
-                ShowWindow(ctx.found, SW_RESTORE);
-            } else {
-                ShowWindow(ctx.found, SW_SHOW);
-            }
-            BringWindowToTop(ctx.found);
-            SetForegroundWindow(ctx.found);
-            true
+            return false;
         }
+        activate_found_window(&mut ctx)
     }
 }
 

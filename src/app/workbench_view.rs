@@ -99,16 +99,19 @@ impl ClipboardApp {
     fn render_workbench_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
         ui.horizontal_wrapped(|ui| {
             Self::render_workbench_back_and_title(ui, is_dark, &mut self.active_view);
-
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can_finalize =
-                    !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
-                self.render_workbench_finalize_controls(ui, ctx, is_dark, can_finalize);
-                ui.add_space(4.0);
-                self.render_workbench_reset_controls(ui, is_dark);
-                self.render_workbench_undo_redo_controls(ui);
+                self.render_workbench_header_right_column(ui, ctx, is_dark);
             });
         });
+    }
+
+    fn render_workbench_header_right_column(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+        let can_finalize =
+            !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
+        self.render_workbench_finalize_controls(ui, ctx, is_dark, can_finalize);
+        ui.add_space(4.0);
+        self.render_workbench_reset_controls(ui, is_dark);
+        self.render_workbench_undo_redo_controls(ui);
     }
 
     fn render_workbench_back_and_title(
@@ -209,6 +212,16 @@ impl ClipboardApp {
     }
 
     fn render_workbench_undo_redo_controls(&mut self, ui: &mut egui::Ui) {
+        if self.workbench.can_redo() {
+            self.render_redo_button(ui);
+        }
+        if self.workbench.can_undo() {
+            self.render_undo_button(ui);
+        }
+    }
+
+
+    fn render_redo_button(&mut self, ui: &mut egui::Ui) {
         if ui
             .add_enabled(self.workbench.can_redo(), egui::Button::new("Redo").small())
             .on_hover_text("Redo step (Cmd/Ctrl+Shift+Z)")
@@ -216,7 +229,9 @@ impl ClipboardApp {
         {
             self.workbench.redo();
         }
+    }
 
+    fn render_undo_button(&mut self, ui: &mut egui::Ui) {
         if ui
             .add_enabled(self.workbench.can_undo(), egui::Button::new("Undo").small())
             .on_hover_text("Undo step (Cmd/Ctrl+Z)")
@@ -225,7 +240,6 @@ impl ClipboardApp {
             self.workbench.undo();
         }
     }
-
     fn render_workbench_source_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let frame = egui::Frame::new()
             .fill(crate::theme::card_fill(is_dark, false))
