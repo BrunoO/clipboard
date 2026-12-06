@@ -113,7 +113,7 @@ egui_material_icons = { version = "0.9", features = ["filled", "outline"] }
 arboard = "3.4"
 
 # Global OS shortcut manager (Cmd+Shift+V / Ctrl+Shift+V)
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 
 # SQLite with bundled SQLCipher (full database encryption)
 rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "backup"] }
