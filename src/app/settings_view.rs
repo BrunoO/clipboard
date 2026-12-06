@@ -1432,6 +1432,7 @@ impl ClipboardApp {
             ui.separator();
             self.render_auto_clear_secret_selector(ui, is_dark);
             self.render_image_index_settings(ui, is_dark);
+            self.render_source_app_settings(ui, is_dark);
         });
 
         ui.add_space(10.0);
@@ -1452,6 +1453,67 @@ impl ClipboardApp {
             self.render_vault_storage_limit_selector(ui, is_dark);
             ui.separator();
             self.render_backup_restore_group(ui, is_dark);
+        });
+    }
+
+    fn render_source_app_settings(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        ui.separator();
+        ui.label(
+            egui::RichText::new("Source Application")
+                .strong()
+                .color(crate::theme::text_primary(is_dark)),
+        );
+        ui.label(
+            egui::RichText::new(
+                "Record which application each item was copied from and show it on cards as `via <app>`. The app name is stored encrypted in the vault, never leaves your device, and cannot be detected on Wayland.",
+            )
+            .size(10.5)
+            .color(crate::theme::text_secondary(is_dark)),
+        );
+
+        let mut record = self.settings.record_source_app;
+        let mut record_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Record source application",
+            Some("Detect the app that owned the clipboard when an item was copied"),
+            48.0,
+            |ui| {
+                record_changed = Self::toggle_switch(ui, &mut record, is_dark).changed();
+            },
+        );
+        if record_changed {
+            self.settings.record_source_app = record;
+            self.db.set_record_source_app(record);
+            self.persist_settings();
+        }
+
+        let mut show = self.settings.show_source_app;
+        let mut show_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Show source app on cards",
+            Some("Append `via <app>` to the card metadata line (hidden in Minimal mode)"),
+            48.0,
+            |ui| {
+                show_changed = Self::toggle_switch(ui, &mut show, is_dark).changed();
+            },
+        );
+        if show_changed {
+            self.settings.show_source_app = show;
+            self.persist_settings();
+        }
+
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("{} Clear stored source apps", icons::TRASH))
+                .on_hover_text("Remove the recorded source app from every history entry")
+                .clicked()
+            {
+                self.dialogs.show_clear_source_apps_confirm = true;
+            }
         });
     }
 

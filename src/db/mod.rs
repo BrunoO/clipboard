@@ -50,6 +50,10 @@ pub(crate) struct ClipboardItem {
     pub(crate) ocr_looks_secret: bool,
     /// Derived QR payloads for image entries (decoded from the `qr_payloads` JSON column).
     pub(crate) qr_payloads: Vec<String>,
+    /// Best-effort application that produced this entry (display name). Metadata, not content.
+    pub(crate) source_app: Option<String>,
+    /// Stable source identifier (bundle id / exe basename / `WM_CLASS`).
+    pub(crate) source_app_id: Option<String>,
 }
 
 impl fmt::Debug for ClipboardItem {
@@ -78,6 +82,8 @@ impl fmt::Debug for ClipboardItem {
             .field("ocr_text", &ocr_summary)
             .field("ocr_looks_secret", &self.ocr_looks_secret)
             .field("qr_payloads", &qr_summary)
+            .field("source_app", &self.source_app)
+            .field("source_app_id", &self.source_app_id)
             .finish()
     }
 }
@@ -271,6 +277,7 @@ struct DatabaseInner {
     ignore_concealed: AtomicBool,
     allow_rdp_concealed: AtomicBool,
     auto_detect_secrets: AtomicBool,
+    record_source_app: AtomicBool,
     skip_capture: Mutex<Option<SkipCaptureTarget>>,
 }
 
@@ -359,6 +366,8 @@ struct ExistingImageMeta {
     index_version: i64,
     index_failures: i64,
     indexed_at: Option<String>,
+    source_app: Option<String>,
+    source_app_id: Option<String>,
 }
 
 fn normalize_annotation_field(value: Option<&str>) -> Option<String> {
@@ -479,6 +488,8 @@ impl Database {
             "ALTER TABLE clipboard_history ADD COLUMN index_version INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE clipboard_history ADD COLUMN index_failures INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE clipboard_history ADD COLUMN indexed_at TEXT",
+            "ALTER TABLE clipboard_history ADD COLUMN source_app TEXT",
+            "ALTER TABLE clipboard_history ADD COLUMN source_app_id TEXT",
         ] {
             if let Err(e) = conn.execute(sql, []) {
                 if !is_duplicate_column_error(&e) {
@@ -500,6 +511,7 @@ impl Database {
             ignore_concealed: AtomicBool::new(true),
             allow_rdp_concealed: AtomicBool::new(true),
             auto_detect_secrets: AtomicBool::new(true),
+            record_source_app: AtomicBool::new(true),
             skip_capture: Mutex::new(None),
         })))
     }
@@ -566,12 +578,24 @@ impl Database {
         self.0.auto_detect_secrets.load(Ordering::Relaxed)
     }
 
+    /// Sets whether the clipboard monitor records the source application of new captures.
+    pub(crate) fn set_record_source_app(&self, enabled: bool) {
+        self.0.record_source_app.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Checks whether the clipboard monitor records the source application of new captures.
+    #[must_use]
+    pub(crate) fn record_source_app(&self) -> bool {
+        self.0.record_source_app.load(Ordering::Relaxed)
+    }
+
     /// Synchronizes runtime atomic settings flags from persistent application settings.
     pub(crate) fn apply_settings(&self, settings: &crate::settings::AppSettings) {
         self.set_max_db_bytes(settings.max_db_bytes());
         self.set_ignore_concealed(settings.ignore_concealed);
         self.set_allow_rdp_concealed(settings.allow_rdp_concealed);
         self.set_auto_detect_secrets(settings.auto_detect_secrets);
+        self.set_record_source_app(settings.record_source_app);
     }
 
     /// Marks the given payload target to be ignored once by the background clipboard monitor.
@@ -785,7 +809,8 @@ impl Database {
     ) -> Result<Option<ExistingImageMeta>> {
         let mut stmt = tx.prepare(
             "SELECT label, notes, is_pinned, ocr_text, qr_payloads,
-                    index_state, index_version, index_failures, indexed_at
+                    index_state, index_version, index_failures, indexed_at,
+                    source_app, source_app_id
              FROM clipboard_history
              WHERE kind = 'image' AND width = ?1 AND height = ?2 AND image_data = ?3
              ORDER BY id DESC LIMIT 1",
@@ -802,6 +827,8 @@ impl Database {
                 index_version: row.get::<_, i64>(6).unwrap_or(0),
                 index_failures: row.get::<_, i64>(7).unwrap_or(0),
                 indexed_at: row.get(8)?,
+                source_app: row.get(9)?,
+                source_app_id: row.get(10)?,
             })),
             None => Ok(None),
         }
@@ -829,6 +856,22 @@ impl Database {
         &self,
         content: &str,
         is_excel: bool,
+    ) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_with_excel_source(content, is_excel, None)
+    }
+
+    /// Inserts a new text clipboard entry, recording the best-effort source application.
+    ///
+    /// Behaves like [`Self::insert_with_excel`]; `source` is stored in the same transaction
+    /// so a re-copied item attributes the latest source ("latest source wins" on promotion).
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_with_excel_source(
+        &self,
+        content: &str,
+        is_excel: bool,
+        source: Option<&crate::platform::SourceApp>,
     ) -> Result<Option<i64>, rusqlite::Error> {
         // Run CPU-bound classification (secret/URL/color/code heuristics) before
         // acquiring the database mutex so UI reads are not blocked.
@@ -860,8 +903,9 @@ impl Database {
 
         let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
         tx.execute(
-            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned, is_excel)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned, is_excel,
+                                            source_app, source_app_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 kind_str,
                 content,
@@ -869,7 +913,9 @@ impl Database {
                 label,
                 notes,
                 i64::from(is_pinned),
-                i64::from(is_excel)
+                i64::from(is_excel),
+                source.map(|s| s.name.as_str()),
+                source.map(|s| s.id.as_str())
             ],
         )?;
 
@@ -1055,6 +1101,18 @@ impl Database {
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
     pub(crate) fn insert_secret(&self, content: &str) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_secret_source(content, None)
+    }
+
+    /// Inserts a secret entry, optionally recording the source application.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_secret_source(
+        &self,
+        content: &str,
+        source: Option<&crate::platform::SourceApp>,
+    ) -> Result<Option<i64>, rusqlite::Error> {
         let (now, max_limit) = self.insert_context();
 
         let mut conn = self.lock_conn();
@@ -1074,9 +1132,18 @@ impl Database {
 
         let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
         tx.execute(
-            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned)
-             VALUES ('secret', ?1, ?2, ?3, ?4, ?5)",
-            params![content, now, label, notes, i64::from(is_pinned)],
+            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned,
+                                            source_app, source_app_id)
+             VALUES ('secret', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                content,
+                now,
+                label,
+                notes,
+                i64::from(is_pinned),
+                source.map(|s| s.name.as_str()),
+                source.map(|s| s.id.as_str())
+            ],
         )?;
 
         let new_id = tx.last_insert_rowid();
@@ -1108,9 +1175,24 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    #[cfg(test)]
     pub(crate) fn insert_files(
         &self,
         serialized_urls: &str,
+    ) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_files_source(serialized_urls, None)
+    }
+
+    /// Inserts a file-reference entry, optionally recording the source application.
+    ///
+    /// Returns `Ok(None)` if the payload is invalid/oversized or already the most recent entry.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_files_source(
+        &self,
+        serialized_urls: &str,
+        source: Option<&crate::platform::SourceApp>,
     ) -> Result<Option<i64>, rusqlite::Error> {
         if crate::files::parse_file_list(serialized_urls).is_none() {
             return Ok(None);
@@ -1135,9 +1217,18 @@ impl Database {
 
         let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
         tx.execute(
-            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned)
-             VALUES ('files', ?1, ?2, ?3, ?4, ?5)",
-            params![serialized_urls, now, label, notes, i64::from(is_pinned)],
+            "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned,
+                                            source_app, source_app_id)
+             VALUES ('files', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                serialized_urls,
+                now,
+                label,
+                notes,
+                i64::from(is_pinned),
+                source.map(|s| s.name.as_str()),
+                source.map(|s| s.id.as_str())
+            ],
         )?;
 
         let new_id = tx.last_insert_rowid();
@@ -1156,11 +1247,29 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    #[cfg(test)]
     pub(crate) fn insert_image(
         &self,
         width: u32,
         height: u32,
         png_bytes: &[u8],
+    ) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_image_source(width, height, png_bytes, None)
+    }
+
+    /// Inserts an image entry, optionally recording the source application.
+    ///
+    /// Behaves like [`Self::insert_image`]; when `source` is `Some` it wins over any
+    /// carried-over value from an identical earlier image ("latest source wins").
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_image_source(
+        &self,
+        width: u32,
+        height: u32,
+        png_bytes: &[u8],
+        source: Option<&crate::platform::SourceApp>,
     ) -> Result<Option<i64>, rusqlite::Error> {
         let (now, max_limit) = self.insert_context();
         let content = format!("[Image {width}x{height}]");
@@ -1196,12 +1305,16 @@ impl Database {
         )?;
 
         let existing = existing.unwrap_or_default();
+        // Latest source wins; fall back to the carried-over value when unknown.
+        let source_app = source.map(|s| s.name.clone()).or(existing.source_app);
+        let source_app_id = source.map(|s| s.id.clone()).or(existing.source_app_id);
         tx.execute(
             "INSERT INTO clipboard_history (
                  kind, content, image_data, width, height, created_at, label, notes, is_pinned,
-                 ocr_text, qr_payloads, index_state, index_version, index_failures, indexed_at
+                 ocr_text, qr_payloads, index_state, index_version, index_failures, indexed_at,
+                 source_app, source_app_id
              )
-             VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 content,
                 png_bytes,
@@ -1216,7 +1329,9 @@ impl Database {
                 existing.index_state,
                 existing.index_version,
                 existing.index_failures,
-                existing.indexed_at
+                existing.indexed_at,
+                source_app,
+                source_app_id
             ],
         )?;
 
@@ -1243,6 +1358,8 @@ struct RawRecentRow {
     is_excel: bool,
     ocr_text: Option<String>,
     qr_payloads: Option<String>,
+    source_app: Option<String>,
+    source_app_id: Option<String>,
 }
 
 impl Database {
@@ -1282,17 +1399,21 @@ impl Database {
                 is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
                 ocr_text: row.get(10)?,
                 qr_payloads: row.get(11)?,
+                source_app: row.get(12)?,
+                source_app_id: row.get(13)?,
             })
         };
 
         if let Some(pattern) = search_pattern {
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads
+                        ocr_text, qr_payloads, source_app, source_app_id
                  FROM clipboard_history
                  WHERE (
                      CASE WHEN kind = 'secret' THEN
-                         (COALESCE(label, '') LIKE ?1 ESCAPE '\\' OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\')
+                         (COALESCE(label, '') LIKE ?1 ESCAPE '\\' OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(source_app, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(source_app_id, '') LIKE ?1 ESCAPE '\\')
                      WHEN kind = 'files' THEN
                          1
                      ELSE
@@ -1300,7 +1421,9 @@ impl Database {
                           OR COALESCE(ocr_text, '') LIKE ?1 ESCAPE '\\'
                           OR COALESCE(qr_payloads, '') LIKE ?1 ESCAPE '\\'
                           OR COALESCE(label, '') LIKE ?1 ESCAPE '\\'
-                          OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\')
+                          OR COALESCE(notes, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(source_app, '') LIKE ?1 ESCAPE '\\'
+                          OR COALESCE(source_app_id, '') LIKE ?1 ESCAPE '\\')
                      END
                  )
                  ORDER BY id DESC LIMIT ?2",
@@ -1312,7 +1435,7 @@ impl Database {
         } else {
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads
+                        ocr_text, qr_payloads, source_app, source_app_id
                  FROM clipboard_history
                  WHERE is_pinned = 1
                     OR id IN (
@@ -1410,6 +1533,8 @@ impl Database {
                     ocr_text,
                     ocr_looks_secret,
                     qr_payloads,
+                    source_app: r.source_app,
+                    source_app_id: r.source_app_id,
                 }
             })
             .collect()
@@ -1427,6 +1552,14 @@ impl Database {
                 .notes
                 .as_deref()
                 .is_some_and(|n| n.to_lowercase().contains(query_lower))
+            || item
+                .source_app
+                .as_deref()
+                .is_some_and(|s| s.to_lowercase().contains(query_lower))
+            || item
+                .source_app_id
+                .as_deref()
+                .is_some_and(|s| s.to_lowercase().contains(query_lower))
     }
 
     /// Fetches the most recent clipboard entries, optionally filtered by search text.
@@ -1492,7 +1625,7 @@ impl Database {
             let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads
+                        ocr_text, qr_payloads, source_app, source_app_id
                  FROM clipboard_history
                  WHERE id > ?1
                  ORDER BY id DESC LIMIT ?2",
@@ -1513,6 +1646,8 @@ impl Database {
                     is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
                     ocr_text: row.get(10)?,
                     qr_payloads: row.get(11)?,
+                    source_app: row.get(12)?,
+                    source_app_id: row.get(13)?,
                 });
             }
             out
@@ -1551,7 +1686,7 @@ impl Database {
             let conn = self.lock_conn();
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads
+                        ocr_text, qr_payloads, source_app, source_app_id
                  FROM clipboard_history
                  WHERE id = ?1",
             )?;
@@ -1570,6 +1705,8 @@ impl Database {
                     is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
                     ocr_text: row.get(10)?,
                     qr_payloads: row.get(11)?,
+                    source_app: row.get(12)?,
+                    source_app_id: row.get(13)?,
                 }),
                 None => None,
             }
@@ -1862,6 +1999,20 @@ impl Database {
              SET ocr_text = NULL, qr_payloads = NULL, index_state = 0,
                  index_failures = 0, indexed_at = NULL
              WHERE kind = 'image'",
+            [],
+        )?;
+        Ok(updated)
+    }
+
+    /// Clears the recorded source application on every row. Returns the number of rows touched.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the `UPDATE` fails.
+    pub(crate) fn clear_source_apps(&self) -> Result<usize, rusqlite::Error> {
+        let conn = self.lock_conn();
+        let updated = conn.execute(
+            "UPDATE clipboard_history
+             SET source_app = NULL, source_app_id = NULL",
             [],
         )?;
         Ok(updated)

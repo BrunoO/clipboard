@@ -11,7 +11,7 @@ use eframe::egui;
     clippy::struct_excessive_bools,
     reason = "orthogonal per-frame card rendering flags"
 )]
-pub(super) struct ItemRenderState {
+pub(super) struct ItemRenderState<'a> {
     pub(super) is_selected: bool,
     pub(super) shortcut_num: Option<usize>,
     pub(super) should_scroll: bool,
@@ -26,6 +26,12 @@ pub(super) struct ItemRenderState {
     pub(super) allow_drag: bool,
     pub(super) stack_mode: super::StackMode,
     pub(super) now: jiff::civil::DateTime,
+    /// Whether the source-app segment may be shown on cards (display toggle).
+    pub(super) show_source_app: bool,
+    /// Source id of the previous card in the list, used to deduplicate runs.
+    pub(super) prev_source_id: Option<&'a str>,
+    /// This app's own source id, used to hide self-copies.
+    pub(super) own_source_id: Option<&'a str>,
 }
 
 pub(super) struct CardRenderCtx<'a> {
@@ -44,7 +50,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         render_ctx: &mut CardRenderCtx<'_>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         let code_meta = (item.kind == ItemKind::Code).then(|| {
             *render_ctx
@@ -115,7 +121,7 @@ impl ClipboardApp {
     fn render_paste_next_menu_items(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         if !state.paste_next_enabled || item.kind == ItemKind::Files {
             return ItemAction::None;
@@ -156,7 +162,7 @@ impl ClipboardApp {
         response: &egui::Response,
         item: &ClipboardItem,
         scripts: Option<&crate::script::ScriptRegistry>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         let mut context_action = ItemAction::None;
         response.context_menu(|ui| {
@@ -176,7 +182,7 @@ impl ClipboardApp {
         ui: &egui::Ui,
         card_rect: egui::Rect,
         rounding: egui::CornerRadius,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) {
         if state.is_selected {
             // Crisp vertical accent indicator along the left edge of the selected card
@@ -211,7 +217,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         render_ctx: &mut CardRenderCtx<'_>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> (ItemAction, bool) {
         const DRAG_THRESHOLD_PX: f32 = 6.0;
 
@@ -301,7 +307,8 @@ impl ClipboardApp {
     fn render_badge_meta(
         ui: &mut egui::Ui,
         meta: Option<&str>,
-        created_at: &str,
+        item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -318,8 +325,15 @@ impl ClipboardApp {
             }
         }
 
-        let relative = super::history_view::format_relative_time_from(created_at, now);
-        let ts_text = egui::RichText::new(format!("• {relative}"))
+        let relative = super::history_view::format_relative_time_from(&item.created_at, now);
+        // The source app is merged into the same metadata line as the timestamp so it
+        // never adds a row or chip to the card.
+        let mut ts = format!("• {relative}");
+        if let Some(source) = source.filter(|s| !s.is_empty()) {
+            ts.push_str(" • ");
+            ts.push_str(source);
+        }
+        let ts_text = egui::RichText::new(ts)
             .size(10.0_f32)
             .color(crate::theme::text_secondary(is_dark));
         let galley = egui::WidgetText::from(ts_text).into_galley(
@@ -329,14 +343,47 @@ impl ClipboardApp {
             egui::TextStyle::Body,
         );
         if galley.size().x <= ui.available_width() {
+            let hover = match (&item.source_app, &item.source_app_id) {
+                (Some(name), Some(id)) => format!("{}\nvia {name} ({id})", item.created_at),
+                _ => item.created_at.clone(),
+            };
             ui.add(egui::Label::new(galley).selectable(false))
-                .on_hover_text(created_at);
+                .on_hover_text(hover);
         }
+    }
+
+    /// Computes the `via …` segment for the card metadata line, applying the decluttering
+    /// rules from `docs/FEATURE_SOURCE_APP.md`: hidden in Minimal mode and when the
+    /// display toggle is off, hidden for self-copies, truncated, and shown only on the
+    /// first card of a consecutive run sharing the same source.
+    fn source_segment(item: &ClipboardItem, state: &ItemRenderState<'_>) -> Option<String> {
+        if !state.show_source_app || state.is_minimal {
+            return None;
+        }
+        let name = item.source_app.as_deref()?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        // Hide self-copies (copied from CipherClipboard itself).
+        if item.source_app_id.as_deref() == state.own_source_id {
+            return None;
+        }
+        // Deduplicate runs: the previous card already showed this source.
+        if state.prev_source_id == item.source_app_id.as_deref() {
+            return None;
+        }
+        let short: String = name.chars().take(24).collect();
+        let short = short.trim_end();
+        if short.is_empty() {
+            return None;
+        }
+        Some(format!("via {short}"))
     }
 
     fn render_text_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -348,12 +395,13 @@ impl ClipboardApp {
         };
         let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Text);
         crate::theme::render_pill_tag(ui, icons::FILE_TEXT, "Text", text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, color_hint.as_deref(), &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, color_hint.as_deref(), item, source, is_dark, now);
     }
 
     fn render_url_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -361,13 +409,14 @@ impl ClipboardApp {
         let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Url);
         crate::theme::render_pill_tag(ui, icons::LINK, "Link", text_c, bg_c, stroke_c);
         let meta = format!("• {host}");
-        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
     }
 
     fn render_code_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -385,12 +434,13 @@ impl ClipboardApp {
         let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Code);
         crate::theme::render_pill_tag(ui, icon, lang_name, text_c, bg_c, stroke_c);
         let meta = format!("• {line_count} lines{color_hint}");
-        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
     }
 
     fn render_color_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -400,24 +450,26 @@ impl ClipboardApp {
         let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Color);
         crate::theme::render_pill_tag(ui, icons::PALETTE, "Color", text_c, bg_c, stroke_c);
         let meta = format!("• {hex}");
-        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
     }
 
     fn render_secret_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
         let (text_c, bg_c, stroke_c) =
             crate::theme::category_pill_colors(is_dark, ItemKind::Secret);
         crate::theme::render_pill_tag(ui, icons::LOCK, "Secret", text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, None, &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, None, item, source, is_dark, now);
     }
 
     fn render_image_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -427,12 +479,13 @@ impl ClipboardApp {
         };
         let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Image);
         crate::theme::render_pill_tag(ui, icons::IMAGE, &dims, text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, None, &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, None, item, source, is_dark, now);
     }
 
     fn render_files_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        source: Option<&str>,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -444,24 +497,35 @@ impl ClipboardApp {
         };
         let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
         crate::theme::render_pill_tag(ui, icons::FOLDER, "Files", text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, Some(&meta), &item.created_at, is_dark, now);
+        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
     }
 
     fn render_item_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
+        state: ItemRenderState<'_>,
     ) {
+        let source = Self::source_segment(item, &state);
+        let source = source.as_deref();
         match item.kind {
-            ItemKind::Text => Self::render_text_badge(ui, item, is_dark, now),
-            ItemKind::Url => Self::render_url_badge(ui, item, is_dark, now),
-            ItemKind::Code => Self::render_code_badge(ui, item, code_meta, is_dark, now),
-            ItemKind::Color => Self::render_color_badge(ui, item, is_dark, now),
-            ItemKind::Files => Self::render_files_badge(ui, item, is_dark, now),
-            ItemKind::Secret => Self::render_secret_badge(ui, item, is_dark, now),
-            ItemKind::Image => Self::render_image_badge(ui, item, is_dark, now),
+            ItemKind::Text => Self::render_text_badge(ui, item, source, state.is_dark, state.now),
+            ItemKind::Url => Self::render_url_badge(ui, item, source, state.is_dark, state.now),
+            ItemKind::Code => {
+                Self::render_code_badge(ui, item, code_meta, source, state.is_dark, state.now);
+            }
+            ItemKind::Color => {
+                Self::render_color_badge(ui, item, source, state.is_dark, state.now);
+            }
+            ItemKind::Files => {
+                Self::render_files_badge(ui, item, source, state.is_dark, state.now);
+            }
+            ItemKind::Secret => {
+                Self::render_secret_badge(ui, item, source, state.is_dark, state.now);
+            }
+            ItemKind::Image => {
+                Self::render_image_badge(ui, item, source, state.is_dark, state.now);
+            }
         }
     }
 
@@ -496,6 +560,9 @@ impl ClipboardApp {
                 allow_drag: false,
                 stack_mode: super::StackMode::Lifo,
                 now,
+                show_source_app: false,
+                prev_source_id: None,
+                own_source_id: None,
             },
         )
     }
@@ -570,7 +637,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) {
         if item.is_pinned {
             ui.label(
@@ -604,7 +671,7 @@ impl ClipboardApp {
         }
 
         if !state.is_minimal || state.is_selected {
-            Self::render_item_badge(ui, item, code_meta, state.is_dark, state.now);
+            Self::render_item_badge(ui, item, code_meta, state);
         }
     }
 
@@ -614,7 +681,7 @@ impl ClipboardApp {
         paste_next_badge: &str,
         scripts: Option<&crate::script::ScriptRegistry>,
         code_meta: Option<super::CodeCardMeta>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         let mut action = ItemAction::None;
 
@@ -680,7 +747,7 @@ impl ClipboardApp {
         item: &ClipboardItem,
         scripts: Option<&crate::script::ScriptRegistry>,
         code_meta: Option<super::CodeCardMeta>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         let mut action = ItemAction::None;
 
@@ -773,7 +840,7 @@ impl ClipboardApp {
     fn render_paste_next_hover_button(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         let show_quick_actions = state.is_selected || ui.rect_contains_pointer(ui.max_rect());
         if item.kind == ItemKind::Files
@@ -1649,7 +1716,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         render_ctx: &mut CardRenderCtx<'_>,
-        state: ItemRenderState,
+        state: ItemRenderState<'_>,
     ) -> ItemAction {
         let mut action = ItemAction::None;
         let preview_size = Self::image_preview_size(item.width, item.height);

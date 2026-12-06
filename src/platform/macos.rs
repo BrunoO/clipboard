@@ -328,6 +328,40 @@ pub(super) fn capture_frontmost() {
     });
 }
 
+/// Best-effort source application for the current clipboard content.
+///
+/// macOS exposes no clipboard-owner API on `NSPasteboard`, so the frontmost
+/// application at detection time is the proxy. Called from the monitor thread
+/// before the app shows its own window.
+pub(super) fn clipboard_source_app() -> Option<super::SourceApp> {
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let frontmost = workspace.frontmostApplication()?;
+        let pid = frontmost.processIdentifier();
+        if pid <= 0 {
+            return None;
+        }
+        let id = frontmost
+            .bundleIdentifier()
+            .map_or_else(|| format!("pid:{pid}"), |s| s.to_string());
+        let name = frontmost
+            .localizedName()
+            .map(|s| s.to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.clone());
+        Some(super::SourceApp { name, id })
+    })
+}
+
+/// This app's own bundle identifier, used to recognize self-copies.
+pub(super) fn own_source_app_id() -> Option<String> {
+    autoreleasepool(|_| {
+        NSRunningApplication::currentApplication()
+            .bundleIdentifier()
+            .map(|s| s.to_string())
+    })
+}
+
 pub(super) fn restore_focus() {
     // Note: hide_app() is already called on the main thread before spawning
     // the restore/paste worker thread. Calling [NSApplication sharedApplication]

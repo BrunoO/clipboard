@@ -16,7 +16,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
-use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+};
 
 const CF_TEXT: u32 = 1;
 const CF_DIB: u32 = 8;
@@ -596,6 +598,103 @@ fn clipboard_owner_exe_name() -> Option<String> {
         let full_path = String::from_utf16_lossy(&buf[..count]);
         crate::platform::extract_exe_basename(&full_path).map(str::to_string)
     }
+}
+
+/// Returns the full image path of `pid`, or `None` if the process cannot be queried.
+fn process_image_path(pid: u32) -> Option<String> {
+    // SAFETY: `OpenProcess` returns a handle that is null-checked, `buf` is a valid
+    // out-buffer of `len` wide chars, and `CloseHandle` always runs on a non-null handle.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len: u32 = 1024;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &raw mut len);
+        let _ = CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let count = usize::try_from(len).ok()?.min(buf.len());
+        Some(String::from_utf16_lossy(&buf[..count]))
+    }
+}
+
+/// Returns the title of `hwnd`, or `None` when empty/unavailable.
+fn window_title(hwnd: HWND) -> Option<String> {
+    // SAFETY: `buf` is a valid out-buffer of 512 wide chars; the returned length is
+    // clamped to the buffer before slicing.
+    unsafe {
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len <= 0 {
+            return None;
+        }
+        let count = usize::try_from(len).ok()?.min(buf.len());
+        let title = String::from_utf16_lossy(&buf[..count]);
+        (!title.trim().is_empty()).then_some(title)
+    }
+}
+
+/// Host processes that stand in for UWP apps; their window title is the better name.
+fn is_uwp_host_exe(exe_lower: &str) -> bool {
+    matches!(
+        exe_lower,
+        "applicationframehost.exe"
+            | "shellexperiencehost.exe"
+            | "systemsettings.exe"
+            | "searchui.exe"
+            | "startmenuexperiencehost.exe"
+    )
+}
+
+/// Builds a [`crate::platform::SourceApp`] from a process id and the window to use
+/// for a title fallback.
+fn source_app_from_pid(pid: u32, title_hwnd: HWND) -> Option<crate::platform::SourceApp> {
+    if pid == 0 {
+        return None;
+    }
+    let path = process_image_path(pid)?;
+    let base = crate::platform::extract_exe_basename(&path)?.to_string();
+    let id = base.to_ascii_lowercase();
+    let name = if is_uwp_host_exe(&id) {
+        window_title(title_hwnd).unwrap_or_else(|| base.clone())
+    } else {
+        base
+    };
+    Some(crate::platform::SourceApp { name, id })
+}
+
+/// Best-effort source application for the current clipboard content.
+///
+/// Prefers the Win32 clipboard owner (`GetClipboardOwner`), which is accurate even
+/// if the user already switched apps; falls back to the foreground window. Returns
+/// `None` when neither can be resolved.
+pub(in crate::platform) fn clipboard_source_app() -> Option<crate::platform::SourceApp> {
+    // SAFETY: `GetClipboardOwner`/`GetForegroundWindow` results are null-checked and
+    // `GetWindowThreadProcessId` writes to a live local out-pointer.
+    unsafe {
+        let owner = GetClipboardOwner();
+        if !owner.is_null() {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(owner, &raw mut pid);
+            if pid != 0 {
+                if let Some(app) = source_app_from_pid(pid, owner) {
+                    return Some(app);
+                }
+            }
+        }
+        let fg = GetForegroundWindow();
+        if !fg.is_null() {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, &raw mut pid);
+            if pid != 0 {
+                return source_app_from_pid(pid, fg);
+            }
+        }
+    }
+    None
 }
 
 pub(in crate::platform) fn check_clipboard_concealed(

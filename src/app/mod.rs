@@ -2626,7 +2626,15 @@ fn item_matches_search_query(item: &ClipboardItem, query_lower: &str) -> bool {
         || item
             .notes
             .as_deref()
-            .is_some_and(|n| contains_case_insensitive(n, query_lower));
+            .is_some_and(|n| contains_case_insensitive(n, query_lower))
+        || item
+            .source_app
+            .as_deref()
+            .is_some_and(|s| contains_case_insensitive(s, query_lower))
+        || item
+            .source_app_id
+            .as_deref()
+            .is_some_and(|s| contains_case_insensitive(s, query_lower));
     if meta_matches {
         return true;
     }
@@ -2842,6 +2850,7 @@ impl eframe::App for ClipboardApp {
 
         self.render_clear_confirm_modal(&ctx, is_dark);
         self.render_clear_image_index_confirm_modal(&ctx, is_dark);
+        self.render_clear_source_apps_confirm_modal(&ctx, is_dark);
         self.render_keyring_explanation_modal(&ctx, is_dark);
         self.render_annotation_edit_modal(&ctx, is_dark);
         self.render_new_secret_modal(&ctx, is_dark);

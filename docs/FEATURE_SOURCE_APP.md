@@ -1,6 +1,6 @@
 # Feature Document: Remembering the Source Application of a Copied Item
 
-> **Status:** Design proposal (not implemented)
+> **Status:** Implemented (2026-12-06)
 > **Date:** 2026-12-05
 > **Related:** [SECURITY_LESSONS.md](SECURITY_LESSONS.md), [MULTIPLATFORM_LESSONS.md](MULTIPLATFORM_LESSONS.md), [FEATURE_IMAGE_TEXT_SEARCH.md](FEATURE_IMAGE_TEXT_SEARCH.md), [CONCURRENCY_AND_PERF_LESSONS.md](CONCURRENCY_AND_PERF_LESSONS.md)
 >
@@ -10,6 +10,8 @@
 > - The source is captured **once per new capture**, in the monitor, and stored encrypted in the existing SQLCipher vault.
 > - Recording is **opt-out** via settings (default ON) and never logged in release builds; a separate **display** toggle controls the on-card segment so clutter and privacy are independent.
 > - When the same content is copied again from another app, the **latest source wins**.
+
+> **Implementation note (2026-12-06):** Implemented as specified. `SourceApp` + `clipboard_source_app()` live in `src/platform/` (macOS `NSWorkspace.frontmostApplication`, Windows clipboard-owner → exe with foreground fallback and UWP title fallback, X11 active-window → `WM_CLASS`/`_NET_WM_PID` with selection-owner fallback, Wayland `None`). The monitor captures the source once per new capture via `capture_source_app()` and writes it in the insert transaction (`insert_*_source`); text/files/secret promotion keeps the latest source, image dedupe carries or replaces it. Cards append `• via <app>` inside the existing `render_badge_meta` line with the decluttering rules from §7; search matches `source_app`/`source_app_id` in SQL and in memory. Settings add `record_source_app` (synced to the monitor through `Database::apply_settings`) and `show_source_app`, plus a confirmed **Clear stored source apps** modal. One deviation: consecutive-duplicate copies (same content as the newest entry) are still ignored entirely, so their source is not updated until the item is re-promoted.
 
 ---
 

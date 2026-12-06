@@ -411,6 +411,50 @@ pub(crate) fn extract_text_from_png(png_bytes: &[u8]) -> Result<String, String> 
     }
 }
 
+/// Best-effort identity of the application that produced the current clipboard content.
+///
+/// `name` is a short human-readable label (bundle display name, exe basename, or `WM_CLASS`);
+/// `id` is a stable identifier (bundle id, exe basename, `WM_CLASS`) used for self-detection
+/// and search. Persisted in the encrypted vault; never logged in release builds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceApp {
+    pub(crate) name: String,
+    pub(crate) id: String,
+}
+
+/// Returns the application that owns the current clipboard content, or that was frontmost
+/// when the change was observed. Best-effort: returns `None` when the OS cannot tell
+/// (e.g. Wayland, missing clipboard owner, query denied). Never blocks on errors.
+#[must_use]
+pub(crate) fn clipboard_source_app() -> Option<SourceApp> {
+    backend::clipboard_source_app()
+}
+
+/// Returns this app's own stable source id, used to recognize (and hide) self-copies.
+#[must_use]
+pub(crate) fn own_source_app_id() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        backend::own_source_app_id()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::current_exe()
+            .ok()?
+            .file_name()?
+            .to_str()
+            .map(|name| name.to_ascii_lowercase())
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        std::env::current_exe()
+            .ok()?
+            .file_stem()?
+            .to_str()
+            .map(str::to_string)
+    }
+}
+
 /// Prompts the user for OS Accessibility permission required by auto-paste (macOS).
 pub(crate) fn prompt_auto_paste_permission() {
     #[cfg(target_os = "macos")]

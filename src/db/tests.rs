@@ -1805,3 +1805,153 @@ fn test_clipboard_item_debug_redacts_secret_and_derived_text() {
     assert!(!rendered.contains("private.example/token"));
     assert!(rendered.contains("[redacted]"));
 }
+
+fn slack() -> crate::platform::SourceApp {
+    crate::platform::SourceApp {
+        name: "Slack".to_string(),
+        id: "com.tinyspeck.slackmacgap".to_string(),
+    }
+}
+
+fn firefox() -> crate::platform::SourceApp {
+    crate::platform::SourceApp {
+        name: "Firefox".to_string(),
+        id: "org.mozilla.firefox".to_string(),
+    }
+}
+
+#[test]
+fn test_source_app_roundtrip_and_search() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("source_app_roundtrip.db");
+    let db = Database::open(&db_path, &test_hex_key(2)).unwrap();
+
+    let id = db
+        .insert_with_excel_source("deploy to prod", false, Some(&slack()))
+        .unwrap()
+        .unwrap();
+
+    let item = db.get_item(id).unwrap().expect("item should exist");
+    assert_eq!(item.source_app.as_deref(), Some("Slack"));
+    assert_eq!(
+        item.source_app_id.as_deref(),
+        Some("com.tinyspeck.slackmacgap")
+    );
+
+    // Source app is searchable like a label.
+    let matches = db.get_recent(10, Some("slack")).unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].id, id);
+    let by_id = db.get_recent(10, Some("TINYSPECK")).unwrap();
+    assert_eq!(by_id.len(), 1);
+
+    // Non-matching query still works via content.
+    assert_eq!(db.get_recent(10, Some("deploy")).unwrap().len(), 1);
+    assert!(db.get_recent(10, Some("chrome")).unwrap().is_empty());
+}
+
+#[test]
+fn test_source_app_latest_wins_on_text_promotion() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("source_app_latest_text.db");
+    let db = Database::open(&db_path, &test_hex_key(3)).unwrap();
+
+    let first = db
+        .insert_with_excel_source("same content", false, Some(&slack()))
+        .unwrap()
+        .unwrap();
+    db.insert("unrelated").unwrap().unwrap();
+    // Re-copy the same text from another app: the promoted row gets the latest source.
+    let promoted = db
+        .insert_with_excel_source("same content", false, Some(&firefox()))
+        .unwrap()
+        .unwrap();
+    assert_ne!(promoted, first);
+
+    let item = db.get_item(promoted).unwrap().unwrap();
+    assert_eq!(item.source_app.as_deref(), Some("Firefox"));
+    assert_eq!(item.source_app_id.as_deref(), Some("org.mozilla.firefox"));
+}
+
+#[test]
+fn test_source_app_image_dedupe_carries_and_updates() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("source_app_image.db");
+    let db = Database::open(&db_path, &test_hex_key(4)).unwrap();
+
+    let png_a = vec![0x89, b'P', b'N', b'G', 1];
+    let png_b = vec![0x89, b'P', b'N', b'G', 2];
+    db.insert_image_source(2, 2, &png_a, Some(&slack()))
+        .unwrap()
+        .unwrap();
+    db.insert_image(2, 2, &png_b).unwrap().unwrap();
+    let promoted = db
+        .insert_image_source(2, 2, &png_a, Some(&firefox()))
+        .unwrap()
+        .unwrap();
+
+    let item = db.get_item(promoted).unwrap().unwrap();
+    assert_eq!(item.source_app.as_deref(), Some("Firefox"));
+    assert_eq!(item.source_app_id.as_deref(), Some("org.mozilla.firefox"));
+
+    // Without a new source, the carried-over value survives the promotion.
+    db.insert_image(2, 2, &png_b).unwrap().unwrap();
+    let again = db.insert_image_source(2, 2, &png_a, None).unwrap().unwrap();
+    let item = db.get_item(again).unwrap().unwrap();
+    assert_eq!(item.source_app.as_deref(), Some("Firefox"));
+}
+
+#[test]
+fn test_source_app_insert_without_source_stays_null() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("source_app_null.db");
+    let db = Database::open(&db_path, &test_hex_key(5)).unwrap();
+
+    let id = db.insert("plain").unwrap().unwrap();
+    let item = db.get_item(id).unwrap().unwrap();
+    assert_eq!(item.source_app, None);
+    assert_eq!(item.source_app_id, None);
+}
+
+#[test]
+fn test_clear_source_apps() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("source_app_clear.db");
+    let db = Database::open(&db_path, &test_hex_key(6)).unwrap();
+
+    let a = db
+        .insert_with_excel_source("one", false, Some(&slack()))
+        .unwrap()
+        .unwrap();
+    let b = db
+        .insert_with_excel_source("two", false, Some(&firefox()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(db.clear_source_apps().unwrap(), 2);
+
+    for id in [a, b] {
+        let item = db.get_item(id).unwrap().unwrap();
+        assert_eq!(item.source_app, None);
+        assert_eq!(item.source_app_id, None);
+        assert!(!item.content.is_empty(), "content must survive the clear");
+    }
+    assert!(db.get_recent(10, Some("slack")).unwrap().is_empty());
+}
+
+#[test]
+fn test_record_source_app_flag_and_apply_settings() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("record_source_app.db");
+    let db = Database::open(&db_path, &test_hex_key(7)).unwrap();
+
+    assert!(db.record_source_app(), "recording defaults to enabled");
+    db.set_record_source_app(false);
+    assert!(!db.record_source_app());
+
+    let settings = crate::settings::AppSettings {
+        record_source_app: true,
+        ..Default::default()
+    };
+    db.apply_settings(&settings);
+    assert!(db.record_source_app());
+}

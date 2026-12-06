@@ -188,6 +188,18 @@ enum PollOutcome {
     Occupied,
 }
 
+/// Detects the source application for a new capture, honoring the record toggle.
+///
+/// Best-effort: returns `None` when the toggle is off or the OS cannot tell, and never
+/// fails the capture. The value is persisted (encrypted) but never logged.
+fn capture_source_app(db: &Database) -> Option<crate::platform::SourceApp> {
+    if db.record_source_app() {
+        crate::platform::clipboard_source_app()
+    } else {
+        None
+    }
+}
+
 /// On Windows the clipboard can be briefly unavailable (e.g. at session logon
 /// with auto-start, while disconnected from an RDP session, or during session
 /// switches). Retry instead of silently disabling clipboard capture.
@@ -252,7 +264,7 @@ fn handle_clipboard_files_read(
         return PollOutcome::Handled;
     }
 
-    match db.insert_files(&serialized) {
+    match db.insert_files_source(&serialized, capture_source_app(db).as_ref()) {
         Ok(Some(id)) => {
             log_captured_files(id, urls.len());
             let _ = notify_tx.try_send(());
@@ -315,7 +327,8 @@ fn poll_clipboard_text(
     }
 
     let is_excel = crate::platform::is_clipboard_excel();
-    match db.insert_with_excel(&text, is_excel) {
+    let source = capture_source_app(db);
+    match db.insert_with_excel_source(&text, is_excel, source.as_ref()) {
         Ok(Some(id)) => {
             log_captured_text(id, &text);
             // Best-effort coalesced wakeup; a full or closed channel needs no action.
@@ -378,7 +391,8 @@ fn poll_clipboard_image(
 
     let width_u32 = u32::try_from(width).unwrap_or(0);
     let height_u32 = u32::try_from(height).unwrap_or(0);
-    match db.insert_image(width_u32, height_u32, &png_bytes) {
+    let source = capture_source_app(db);
+    match db.insert_image_source(width_u32, height_u32, &png_bytes, source.as_ref()) {
         Ok(Some(id)) => {
             #[cfg(debug_assertions)]
             println!("🖼️ Captured new image clipboard entry [id: {id}] ({width}x{height})");

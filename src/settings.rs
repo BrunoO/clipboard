@@ -502,6 +502,12 @@ pub(crate) struct AppSettings {
     /// Backfill the whole image history instead of only the newest N images.
     #[serde(default = "default_index_all_images")]
     pub(crate) index_all_images: bool,
+    /// Record the source application of each new clipboard capture (best effort, per OS).
+    #[serde(default = "default_record_source_app")]
+    pub(crate) record_source_app: bool,
+    /// Show the recorded source application on history cards (display only).
+    #[serde(default = "default_show_source_app")]
+    pub(crate) show_source_app: bool,
     #[serde(default = "default_auto_clear_secret_secs")]
     pub(crate) auto_clear_secret_secs: u64,
     #[serde(default = "default_auto_paste_delay_ms")]
@@ -569,6 +575,14 @@ const fn default_index_all_images() -> bool {
     false
 }
 
+const fn default_record_source_app() -> bool {
+    true
+}
+
+const fn default_show_source_app() -> bool {
+    true
+}
+
 const fn default_auto_clear_secret_secs() -> u64 {
     30
 }
@@ -609,6 +623,8 @@ impl Default for AppSettings {
             index_images_qr: true,
             index_images_ocr: true,
             index_all_images: false,
+            record_source_app: true,
+            show_source_app: true,
             auto_clear_secret_secs: 30,
             password_config: PasswordConfig::default(),
             generator_skip_history: true,

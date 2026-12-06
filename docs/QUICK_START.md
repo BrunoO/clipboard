@@ -33,6 +33,9 @@ when you no longer need it; it will not be added again.
 ## 3. Use the handy tools
 
 - **Links:** Copy a web address to save it, then use its open button to visit it.
+- **Source app:** Cards show `via <app>` when the app you copied from is known
+  (macOS, Windows, X11 — not Wayland). Type the app name in search to filter,
+  or toggle it in **Settings → Vault & Security**.
 - **Images:** Open an image card’s `⋯` menu and choose **Scan QR** to display
   detected contents. Web links include explicit **Open** and **Copy** buttons.
   Image text and QR payloads are also indexed in the background so search can
@@ -71,9 +74,10 @@ item with the **Next** control on a card. You can change this shortcut in
 - **Workbench** lets you transform text in steps and run on-device OCR on
   supported platforms.
 - **Settings → Vault & Security** lets you adjust the unpinned storage limit,
-  choose whether images are indexed for search (QR and OCR), clear the image
-  index, and export or restore an encrypted backup. Keep the encryption key safe:
-  without it, a backup cannot be opened.
+  choose whether images are indexed for search (QR and OCR), record or display
+  the source application of copied items, clear the image index or the stored
+  source apps, and export or restore an encrypted backup. Keep the encryption
+  key safe: without it, a backup cannot be opened.
 
 ### A small privacy reminder
 

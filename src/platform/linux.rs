@@ -18,6 +18,7 @@ struct X11Session {
     root: Window,
     net_active_window: u32,
     net_wm_pid: u32,
+    wm_class: u32,
     clipboard: u32,
     targets: u32,
     password_manager_hint: u32,
@@ -32,6 +33,7 @@ impl X11Session {
         // Pipeline all atom interning requests in a single flush/round-trip batch.
         let c_active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok()?;
         let c_pid = conn.intern_atom(true, b"_NET_WM_PID").ok()?;
+        let c_class = conn.intern_atom(true, b"WM_CLASS").ok()?;
         let c_clipboard = conn.intern_atom(false, b"CLIPBOARD").ok()?;
         let c_targets = conn.intern_atom(false, b"TARGETS").ok()?;
         let c_hint = conn.intern_atom(false, b"x-kde-passwordManagerHint").ok()?;
@@ -39,6 +41,7 @@ impl X11Session {
 
         let net_active_window = c_active.reply().ok().map_or(0, |r| r.atom);
         let net_wm_pid = c_pid.reply().ok().map_or(0, |r| r.atom);
+        let wm_class = c_class.reply().ok().map_or(0, |r| r.atom);
         let clipboard = c_clipboard.reply().ok().map_or(0, |r| r.atom);
         let targets = c_targets.reply().ok().map_or(0, |r| r.atom);
         let password_manager_hint = c_hint.reply().ok().map_or(0, |r| r.atom);
@@ -49,6 +52,7 @@ impl X11Session {
             root,
             net_active_window,
             net_wm_pid,
+            wm_class,
             clipboard,
             targets,
             password_manager_hint,
@@ -96,34 +100,116 @@ fn with_x11<T>(f: impl FnOnce(&X11Session) -> Option<T>) -> Option<T> {
     })
 }
 
+fn active_window_and_pid_in(s: &X11Session) -> Option<(Window, Option<u32>)> {
+    if s.net_active_window == 0 {
+        return None;
+    }
+
+    let active_reply = s
+        .conn
+        .get_property(false, s.root, s.net_active_window, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?;
+    let win = active_reply.value32()?.next()?;
+    if win == 0 {
+        return None;
+    }
+
+    let pid = window_pid(s, win);
+
+    Some((win, pid))
+}
+
+/// Reads `_NET_WM_PID` from `win`, if the atom and property are available.
+fn window_pid(s: &X11Session, win: Window) -> Option<u32> {
+    if s.net_wm_pid == 0 {
+        return None;
+    }
+    s.conn
+        .get_property(false, win, s.net_wm_pid, AtomEnum::CARDINAL, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?
+        .value32()?
+        .next()
+}
+
 fn active_window_and_pid() -> Option<(Window, Option<u32>)> {
+    with_x11(active_window_and_pid_in)
+}
+
+/// Reads `/proc/<pid>/comm` for a short process name (Linux).
+fn proc_comm(pid: u32) -> Option<String> {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let trimmed = comm.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Builds a [`super::SourceApp`] from an X11 window and its optional pid.
+fn window_source_app(s: &X11Session, win: Window, pid: Option<u32>) -> Option<super::SourceApp> {
+    if win == 0 {
+        return None;
+    }
+    // Self-copies: pin the id to our own executable so the UI can hide them.
+    if pid == Some(std::process::id()) {
+        let id = super::own_source_app_id()?;
+        return Some(super::SourceApp {
+            name: "CipherClipboard".to_string(),
+            id,
+        });
+    }
+    // WM_CLASS holds two NUL-separated strings: res_name, then res_class.
+    let class = s
+        .conn
+        .get_property(false, win, s.wm_class, AtomEnum::STRING, 0, 1024)
+        .ok()?
+        .reply()
+        .ok()?;
+    let mut parts = class
+        .value
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty());
+    let res_name = parts
+        .next()
+        .map(|part| String::from_utf8_lossy(part).into_owned());
+    let res_class = parts
+        .next()
+        .map(|part| String::from_utf8_lossy(part).into_owned());
+    let id = res_class.or(res_name)?;
+    let name = pid.and_then(proc_comm).unwrap_or_else(|| id.clone());
+    Some(super::SourceApp { name, id })
+}
+
+/// Best-effort source application for the current clipboard content on X11.
+///
+/// Prefers the active window (clipboard managers often own the `CLIPBOARD`
+/// selection, which would misattribute copies to the manager); falls back to
+/// the selection owner. Returns `None` on pure Wayland, where no global
+/// clipboard owner is exposed.
+pub(super) fn clipboard_source_app() -> Option<super::SourceApp> {
     with_x11(|s| {
-        if s.net_active_window == 0 {
-            return None;
+        // 1. Active window at detection time.
+        if let Some((win, pid)) = active_window_and_pid_in(s) {
+            if let Some(app) = window_source_app(s, win, pid) {
+                return Some(app);
+            }
         }
-
-        let active_reply = s
-            .conn
-            .get_property(false, s.root, s.net_active_window, AtomEnum::WINDOW, 0, 1)
-            .ok()?
-            .reply()
-            .ok()?;
-        let win = active_reply.value32()?.next()?;
-        if win == 0 {
-            return None;
+        // 2. Fallback: the CLIPBOARD selection owner.
+        if s.clipboard != 0 {
+            let owner = s
+                .conn
+                .get_selection_owner(s.clipboard)
+                .ok()?
+                .reply()
+                .ok()?
+                .owner;
+            if owner != 0 && owner != s.root {
+                let pid = window_pid(s, owner);
+                return window_source_app(s, owner, pid);
+            }
         }
-
-        let pid = if s.net_wm_pid == 0 {
-            None
-        } else {
-            s.conn
-                .get_property(false, win, s.net_wm_pid, AtomEnum::CARDINAL, 0, 1)
-                .ok()
-                .and_then(|c| c.reply().ok())
-                .and_then(|r| r.value32()?.next())
-        };
-
-        Some((win, pid))
+        None
     })
 }
 

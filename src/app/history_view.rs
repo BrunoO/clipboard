@@ -410,6 +410,60 @@ impl ClipboardApp {
         ui.add_space(8.0);
     }
 
+    /// Builds the per-frame render state for one history card, including the source-app
+    /// run-segment inputs (`show_source_app`, previous card's source id, own source id).
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "single per-card render-state assembly point"
+    )]
+    fn build_item_render_state<'a>(
+        &self,
+        item: &crate::db::ClipboardItem,
+        slot: usize,
+        is_selected: bool,
+        is_next_marker: bool,
+        should_scroll_selected: bool,
+        should_scroll_marker: bool,
+        form_progress: Option<(usize, usize)>,
+        newest_item_id: Option<i64>,
+        paste_next_enabled: bool,
+        is_minimal: bool,
+        is_dark: bool,
+        allow_drag: bool,
+        stack_mode: super::StackMode,
+        now: jiff::civil::DateTime,
+        show_source_app: bool,
+        prev_source_id: Option<&'a str>,
+        own_source_id: Option<&'a str>,
+    ) -> ItemRenderState<'a> {
+        let pulse_remaining = self.copied_item_pulse.as_ref().and_then(|(id, at)| {
+            (*id == item.id)
+                .then(|| Duration::from_millis(600).checked_sub(at.elapsed()))
+                .flatten()
+        });
+        ItemRenderState {
+            is_selected,
+            shortcut_num: (slot < 9).then_some(slot + 1),
+            should_scroll: (is_selected && should_scroll_selected)
+                || (is_next_marker && should_scroll_marker),
+            is_revealed: self.revealed_secrets.contains(&item.id),
+            is_dark,
+            pulse_remaining,
+            paste_next_enabled,
+            is_next_marker,
+            form_progress,
+            is_newest_item: newest_item_id == Some(item.id),
+            is_minimal,
+            allow_drag,
+            stack_mode,
+            now,
+            show_source_app,
+            prev_source_id,
+            own_source_id,
+        }
+    }
+
     fn render_items_scroll_area(
         &mut self,
         ui: &mut egui::Ui,
@@ -435,6 +489,10 @@ impl ClipboardApp {
         let mut image_decode_budget: usize = 2;
 
         let is_minimal = self.is_minimal_ui();
+        let (show_source_app, own_source_id) = (
+            self.settings.show_source_app,
+            crate::platform::own_source_app_id(),
+        );
         let visible_limit = self.resolve_visible_history_limit(
             filtered_indices,
             next_marker_id,
@@ -448,6 +506,9 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 let mut action = ItemAction::None;
                 let mut clicked_slot: Option<usize> = None;
+                // Source-app run deduplication: only the first card of a consecutive run
+                // sharing the same source shows the `via …` segment.
+                let mut prev_source_id: Option<String> = None;
 
                 for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
                     let Some(item) = self.items.get(idx) else {
@@ -461,28 +522,25 @@ impl ClipboardApp {
                     let allow_drag = crate::platform::native_drag_supported()
                         && !self.window_state.drag_dispatched_for_press
                         && !crate::platform::is_native_drag_active();
-                    let pulse_remaining = self.copied_item_pulse.as_ref().and_then(|(id, at)| {
-                        (*id == item.id)
-                            .then(|| Duration::from_millis(600).checked_sub(at.elapsed()))
-                            .flatten()
-                    });
-                    let state = ItemRenderState {
+                    let state = self.build_item_render_state(
+                        item,
+                        slot,
                         is_selected,
-                        shortcut_num: (slot < 9).then_some(slot + 1),
-                        should_scroll: (is_selected && should_scroll_selected)
-                            || (is_next_marker && should_scroll_marker),
-                        is_revealed: self.revealed_secrets.contains(&item.id),
-                        is_dark,
-                        pulse_remaining,
-                        paste_next_enabled,
                         is_next_marker,
+                        should_scroll_selected,
+                        should_scroll_marker,
                         form_progress,
-                        is_newest_item: newest_item_id == Some(item.id),
+                        newest_item_id,
+                        paste_next_enabled,
                         is_minimal,
+                        is_dark,
                         allow_drag,
                         stack_mode,
                         now,
-                    };
+                        show_source_app,
+                        prev_source_id.as_deref(),
+                        own_source_id.as_deref(),
+                    );
 
                     let mut render_ctx = CardRenderCtx {
                         db: &self.db,
@@ -496,6 +554,7 @@ impl ClipboardApp {
                     };
                     let (item_action, clicked) =
                         Self::render_clipboard_item(ui, item, &mut render_ctx, state);
+                    prev_source_id.clone_from(&item.source_app_id);
 
                     if clicked {
                         clicked_slot = Some(slot);
