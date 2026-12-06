@@ -597,32 +597,29 @@ unsafe extern "system" fn enum_instance_window_proc(hwnd: HWND, lparam: LPARAM) 
     1
 }
 
-/// Checks whether a reopen event has been signalled for the given process PID.
-/// Returns `true` if the event was handled and the caller should return early.
-fn try_signal_reopen_event(pid: u32) -> bool {
-    if signal_reopen_event(pid) {
-        return true;
-    }
-    false
-}
-
-/// Restores and activates a found window, returning whether the operation succeeded.
-fn activate_found_window(ctx: &mut InstanceSearchCtx) -> bool {
+/// Restores and activates a found window.
+fn activate_found_window(ctx: &InstanceSearchCtx) {
     if ctx.found_pid != 0 {
-        let _ = AllowSetForegroundWindow(ctx.found_pid);
-        if try_signal_reopen_event(ctx.found_pid) {
-            return true;
+        // SAFETY: `AllowSetForegroundWindow` safely accepts any PID.
+        unsafe {
+            let _ = AllowSetForegroundWindow(ctx.found_pid);
+        }
+        if signal_reopen_event(ctx.found_pid) {
+            return;
         }
     }
     // Fallback only when reopen IPC could not be signaled.
-    if IsIconic(ctx.found) != 0 {
-        ShowWindow(ctx.found, SW_RESTORE);
-    } else {
-        ShowWindow(ctx.found, SW_SHOW);
+    // SAFETY: `ctx.found` is a non-null HWND returned by `EnumWindows`; stale HWNDs fail safely
+    // in User32 calls.
+    unsafe {
+        if IsIconic(ctx.found) != 0 {
+            ShowWindow(ctx.found, SW_RESTORE);
+        } else {
+            ShowWindow(ctx.found, SW_SHOW);
+        }
+        BringWindowToTop(ctx.found);
+        SetForegroundWindow(ctx.found);
     }
-    BringWindowToTop(ctx.found);
-    SetForegroundWindow(ctx.found);
-    true
 }
 
 pub(crate) fn activate_existing_instance(expected_pid: Option<u32>) -> bool {
@@ -633,7 +630,7 @@ pub(crate) fn activate_existing_instance(expected_pid: Option<u32>) -> bool {
         unsafe {
             let _ = AllowSetForegroundWindow(pid);
         }
-        if try_signal_reopen_event(pid) {
+        if signal_reopen_event(pid) {
             return true;
         }
     }
@@ -648,17 +645,18 @@ pub(crate) fn activate_existing_instance(expected_pid: Option<u32>) -> bool {
     };
     // SAFETY: `enum_instance_window_proc` is a valid callback whose `lparam` uniquely borrows
     // this stack-local `ctx` for the synchronous `EnumWindows` call; `addr_of_mut!` forms the raw
-    // pointer without creating an aliasing reference. Stale HWNDs fail safely in User32 calls.
+    // pointer without creating an aliasing reference.
     unsafe {
         EnumWindows(
             Some(enum_instance_window_proc),
             std::ptr::addr_of_mut!(ctx) as LPARAM,
         );
-        if ctx.found.is_null() {
-            return false;
-        }
-        activate_found_window(&mut ctx)
     }
+    if ctx.found.is_null() {
+        return false;
+    }
+    activate_found_window(&ctx);
+    true
 }
 
 pub(crate) fn show_error_dialog(message: &str) {
