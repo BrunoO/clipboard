@@ -547,6 +547,7 @@ impl ClipboardApp {
                         ctx,
                         paste_next_badge: &paste_next_badge,
                         scripts: Some(&self.script_registry),
+                        search_query: &self.search_query,
                     };
                     let (item_action, clicked) =
                         Self::render_clipboard_item(ui, item, &mut render_ctx, state);

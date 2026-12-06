@@ -41,6 +41,7 @@ pub(super) struct CardRenderCtx<'a> {
     pub(super) ctx: &'a egui::Context,
     pub(super) paste_next_badge: &'a str,
     pub(super) scripts: Option<&'a crate::script::ScriptRegistry>,
+    pub(super) search_query: &'a str,
 }
 
 impl ClipboardApp {
@@ -1766,7 +1767,7 @@ impl ClipboardApp {
             );
         }
 
-        Self::render_image_index_badge(ui, item, state.is_dark);
+        Self::render_image_index_badge(ui, item, render_ctx.search_query, state.is_dark);
 
         if let Some(status) = render_ctx.qr_scan_results.get(&item.id) {
             match status {
@@ -1790,30 +1791,124 @@ impl ClipboardApp {
         action
     }
 
-    /// Shows whether this image has derived text, with a disclosure when OCR text
-    /// looks like a credential.
-    fn render_image_index_badge(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) {
-        if item.ocr_text.is_none() && item.qr_payloads.is_empty() {
-            return;
+    /// Collapses OCR text into a single-line preview capped at `max_chars` characters.
+    /// When `search_query` matches inside the text, centers the snippet around the match.
+    pub(super) fn format_ocr_snippet(
+        ocr_text: &str,
+        search_query: &str,
+        max_chars: usize,
+    ) -> Option<String> {
+        if max_chars == 0 {
+            return None;
         }
-        let looks_secret = item.ocr_looks_secret;
-        let (icon, label, color) = if looks_secret {
-            (
-                icons::WARNING,
-                "Possible secret in extracted text",
-                crate::theme::warning_color(is_dark),
-            )
+        let mut normalized = String::with_capacity(ocr_text.len().min(512));
+        let mut prev_space = true;
+        for ch in ocr_text.chars() {
+            if matches!(
+                ch,
+                '\u{FE0E}' | '\u{FE0F}' | '\u{200B}' | '\u{200D}' | '\u{FEFF}'
+            ) {
+                continue;
+            }
+            if ch.is_whitespace() {
+                if !prev_space {
+                    normalized.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                normalized.push(ch);
+                prev_space = false;
+            }
+        }
+        if normalized.ends_with(' ') {
+            normalized.pop();
+        }
+        if normalized.is_empty() {
+            return None;
+        }
+
+        let chars: Vec<char> = normalized.chars().collect();
+        if chars.len() <= max_chars {
+            return Some(normalized);
+        }
+
+        let query = search_query.trim();
+        let start_char = if query.is_empty() {
+            0
         } else {
-            (
-                icons::MAGNIFYING_GLASS,
-                "Searchable text",
-                crate::theme::text_secondary(is_dark),
-            )
+            let lower = normalized.to_lowercase();
+            let query_lower = query.to_lowercase();
+            lower.find(&query_lower).map_or(0, |byte_idx| {
+                let match_char = lower[..byte_idx].chars().count().min(chars.len());
+                let max_start = chars.len().saturating_sub(max_chars);
+                match_char.saturating_sub(max_chars / 3).min(max_start)
+            })
         };
-        ui.label(
-            egui::RichText::new(format!("{icon} {label}"))
-                .size(10.5)
-                .color(color),
+
+        let end_char = (start_char + max_chars).min(chars.len());
+        let mut out = String::with_capacity(max_chars * 4 + 6);
+        if start_char > 0 {
+            out.push('…');
+        }
+        for &ch in &chars[start_char..end_char] {
+            out.push(ch);
+        }
+        if end_char < chars.len() {
+            out.push('…');
+        }
+        Some(out)
+    }
+
+    /// Computes the `(icon, label, is_warning)` tuple for an image card's derived-text badge.
+    /// Suppresses any OCR snippet when `item.ocr_looks_secret` is set.
+    pub(super) fn image_index_badge_parts(
+        item: &ClipboardItem,
+        search_query: &str,
+    ) -> Option<(&'static str, String, bool)> {
+        const MAX_OCR_SNIPPET_CHARS: usize = 60;
+
+        if item.ocr_text.is_none() && item.qr_payloads.is_empty() {
+            return None;
+        }
+        if item.ocr_looks_secret {
+            return Some((
+                icons::WARNING,
+                "Possible secret in extracted text".to_string(),
+                true,
+            ));
+        }
+        let label = item
+            .ocr_text
+            .as_deref()
+            .and_then(|text| Self::format_ocr_snippet(text, search_query, MAX_OCR_SNIPPET_CHARS))
+            .unwrap_or_else(|| "Searchable text".to_string());
+        Some((icons::MAGNIFYING_GLASS, label, false))
+    }
+
+    /// Shows a single-line OCR preview (or fallback badge) when this image has derived text,
+    /// with a warning disclosure and no snippet when OCR text looks like a credential.
+    fn render_image_index_badge(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        search_query: &str,
+        is_dark: bool,
+    ) {
+        let Some((icon, label, is_warning)) = Self::image_index_badge_parts(item, search_query)
+        else {
+            return;
+        };
+        let color = if is_warning {
+            crate::theme::warning_color(is_dark)
+        } else {
+            crate::theme::text_secondary(is_dark)
+        };
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{icon} {label}"))
+                    .size(10.5)
+                    .color(color),
+            )
+            .truncate(),
         );
     }
 
@@ -1915,4 +2010,80 @@ impl ClipboardApp {
 const fn themed_rgba(is_dark: bool, dark: [u8; 4], light: [u8; 4]) -> egui::Color32 {
     let [r, g, b, a] = if is_dark { dark } else { light };
     egui::Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_image_item(
+        ocr_text: Option<&str>,
+        ocr_looks_secret: bool,
+        qr_payloads: Vec<String>,
+    ) -> ClipboardItem {
+        ClipboardItem {
+            id: 1,
+            kind: ItemKind::Image,
+            content: String::new(),
+            width: Some(100),
+            height: Some(100),
+            created_at: String::new(),
+            embedded_colors: Vec::new(),
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel: false,
+            ocr_text: ocr_text.map(str::to_string),
+            ocr_looks_secret,
+            qr_payloads,
+            source_app: None,
+            source_app_id: None,
+        }
+    }
+
+    #[test]
+    fn test_format_ocr_snippet_collapses_whitespace_and_truncates() {
+        let raw = "  Line 1\n\tLine   2\r\nLine 3\u{FE0F}  ";
+        assert_eq!(
+            ClipboardApp::format_ocr_snippet(raw, "", 60).as_deref(),
+            Some("Line 1 Line 2 Line 3")
+        );
+
+        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+        let truncated = ClipboardApp::format_ocr_snippet(long, "", 20).unwrap();
+        assert!(truncated.ends_with('…'));
+        assert_eq!(truncated.chars().count(), 21);
+        assert!(truncated.starts_with("alpha beta gamma del"));
+    }
+
+    #[test]
+    fn test_format_ocr_snippet_centers_around_search_match() {
+        let text = "File Edit View Go Run Terminal Help — Error: connection refused on port 5432";
+        let snippet = ClipboardApp::format_ocr_snippet(text, "connection", 30).unwrap();
+        assert!(snippet.starts_with('…'));
+        assert!(snippet.contains("connection"));
+    }
+
+    #[test]
+    fn test_image_index_badge_suppresses_snippet_for_secrets_and_falls_back_for_qr() {
+        let secret_img = sample_image_item(Some("super sensitive token text"), true, Vec::new());
+        let (_, label, is_warning) =
+            ClipboardApp::image_index_badge_parts(&secret_img, "token").unwrap();
+        assert!(is_warning);
+        assert_eq!(label, "Possible secret in extracted text");
+        assert!(!label.contains("sensitive"));
+
+        let qr_only = sample_image_item(None, false, vec!["https://example.com".to_string()]);
+        let (_, qr_label, qr_warning) =
+            ClipboardApp::image_index_badge_parts(&qr_only, "").unwrap();
+        assert!(!qr_warning);
+        assert_eq!(qr_label, "Searchable text");
+
+        let plain_ocr = sample_image_item(Some("Build succeeded in 1.2s"), false, Vec::new());
+        let (_, ocr_label, ocr_warning) =
+            ClipboardApp::image_index_badge_parts(&plain_ocr, "").unwrap();
+        assert!(!ocr_warning);
+        assert_eq!(ocr_label, "Build succeeded in 1.2s");
+    }
 }

@@ -44,7 +44,8 @@ pub(crate) struct ClipboardItem {
     pub(crate) notes: Option<String>,
     pub(crate) is_pinned: bool,
     pub(crate) is_excel: bool,
-    /// Derived OCR text for image entries. Sensitive: never rendered inline by default.
+    /// Derived OCR text for image entries. Sensitive: inline preview is capped to a single line
+    /// and suppressed whenever `ocr_looks_secret` is true.
     pub(crate) ocr_text: Option<String>,
     /// Precomputed secret-heuristic disclosure flag for `ocr_text` to avoid per-frame scans.
     pub(crate) ocr_looks_secret: bool,

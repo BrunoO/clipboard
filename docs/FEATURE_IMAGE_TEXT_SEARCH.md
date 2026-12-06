@@ -432,13 +432,13 @@ Surface in **Settings → Vault & Security**:
 
 ### 7.2 Image card
 
-- Subtle badge when derived text is present: `🔍 Searchable text` in the secondary text colour.
-- If `ocr_text` matches `crate::secret::is_likely_secret`, show a warning badge (e.g. `⚠ Possible secret`) instead of the plain badge. This is a disclosure, not a classification: the kind stays `Image` and normal search still works.
+- Subtle single-line badge when derived text is present: shows `🔍 <OCR snippet…>` (collapsed whitespace, capped at ~60 characters and truncated to one line; centered around the match when a search query is active), falling back to `🔍 Searchable text` when only QR payloads are present.
+- If `ocr_text` matches `crate::secret::is_likely_secret`, suppress the OCR snippet and show a warning badge (`⚠ Possible secret in extracted text`) instead. This is a disclosure, not a classification: the kind stays `Image` and normal search still works.
 - Context menu adds:
   - **Re-index image** (`ItemAction::ReindexImage(id)`) → clear the settled bits, reset `index_failures`, bump/keep the version, and wake the worker.
   - **Forget extracted text** (`ItemAction::ForgetImageText(id)`) → clear derived columns and refresh the item.
 - Existing **Scan QR** and **Extract Text** remain foreground actions.
-- Optional: a user-initiated **Show extracted text** popover with Copy. Never render OCR text inline by default.
+- Optional: a user-initiated **Show extracted text** popover with Copy. Full OCR text is never rendered inline by default, and inline previews are always suppressed when `ocr_looks_secret` is true.
 
 ### 7.3 QR Open/Copy
 
