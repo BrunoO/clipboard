@@ -434,7 +434,6 @@ impl ClipboardApp {
         stack_mode: super::StackMode,
         now: jiff::civil::DateTime,
         show_source_app: bool,
-        prev_source_id: Option<&'a str>,
         own_source_id: Option<&'a str>,
     ) -> ItemRenderState<'a> {
         let pulse_remaining = self.copied_item_pulse.as_ref().and_then(|(id, at)| {
@@ -459,7 +458,6 @@ impl ClipboardApp {
             stack_mode,
             now,
             show_source_app,
-            prev_source_id,
             own_source_id,
         }
     }
@@ -508,7 +506,6 @@ impl ClipboardApp {
                 let mut clicked_slot: Option<usize> = None;
                 // Source-app run deduplication: only the first card of a consecutive run
                 // sharing the same source shows the `via …` segment.
-                let mut prev_source_id: Option<String> = None;
 
                 for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
                     let Some(item) = self.items.get(idx) else {
@@ -538,7 +535,6 @@ impl ClipboardApp {
                         stack_mode,
                         now,
                         show_source_app,
-                        prev_source_id.as_deref(),
                         own_source_id.as_deref(),
                     );
 
@@ -554,7 +550,6 @@ impl ClipboardApp {
                     };
                     let (item_action, clicked) =
                         Self::render_clipboard_item(ui, item, &mut render_ctx, state);
-                    prev_source_id.clone_from(&item.source_app_id);
 
                     if clicked {
                         clicked_slot = Some(slot);

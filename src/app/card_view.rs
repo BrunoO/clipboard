@@ -28,8 +28,6 @@ pub(super) struct ItemRenderState<'a> {
     pub(super) now: jiff::civil::DateTime,
     /// Whether the source-app segment may be shown on cards (display toggle).
     pub(super) show_source_app: bool,
-    /// Source id of the previous card in the list, used to deduplicate runs.
-    pub(super) prev_source_id: Option<&'a str>,
     /// This app's own source id, used to hide self-copies.
     pub(super) own_source_id: Option<&'a str>,
 }
@@ -368,10 +366,6 @@ impl ClipboardApp {
         if item.source_app_id.as_deref() == state.own_source_id {
             return None;
         }
-        // Deduplicate runs: the previous card already showed this source.
-        if state.prev_source_id == item.source_app_id.as_deref() {
-            return None;
-        }
         let short: String = name.chars().take(24).collect();
         let short = short.trim_end();
         if short.is_empty() {
@@ -561,7 +555,6 @@ impl ClipboardApp {
                 stack_mode: super::StackMode::Lifo,
                 now,
                 show_source_app: false,
-                prev_source_id: None,
                 own_source_id: None,
             },
         )
