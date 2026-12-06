@@ -183,6 +183,85 @@ jobs:
             dist/*.sha256
             dist/SHA256SUMS-windows-x64.txt
 
+  release-macos:
+    name: Build & Package macOS (arm64)
+    runs-on: macos-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
+        with:
+          cache: true
+
+      - name: Resolve release version and tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          input_tag="$INPUT_TAG"
+          if [ -n "$input_tag" ]; then
+            tag="$input_tag"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          else
+            version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+            tag="v$version"
+          fi
+          version="${tag#v}"
+          echo "Resolved Version: $version"
+          echo "Resolved Tag: $tag"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG_NAME=$tag" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Verify release executable exists
+        run: |
+          if [ ! -f "target/release/CipherClipboard" ]; then
+            echo "target/release/CipherClipboard was not found after compilation!"
+            exit 1
+          fi
+          echo "CipherClipboard built successfully."
+
+      - name: Package macOS app bundle, DMG, and ZIP
+        run: bash ./scripts/package-macos.sh --version "$VERSION" --arch arm64
+
+      - name: Compute SHA-256 checksums
+        run: |
+          set -e
+          cd dist
+          for file in *.dmg *.zip; do
+            shasum -a 256 -- "$file" > "$file.sha256"
+          done
+          shasum -a 256 -- *.dmg *.zip > SHA256SUMS-macos-arm64.txt
+
+      - name: Attest macOS build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.dmg
+            dist/*.zip
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: CipherClipboard ${{ env.TAG_NAME }}
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.sha256
+            dist/SHA256SUMS-macos-arm64.txt
+
   release-linux:
     name: Build & Package Linux (x64)
     runs-on: ubuntu-22.04
