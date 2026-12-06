@@ -197,6 +197,16 @@ In your terminal:
 cargo run
 ```
 
+### macOS release downloads
+
+macOS releases (`arm64` `.dmg` and `.zip`) are ad-hoc signed and not notarized with an Apple Developer ID. After verifying the `.sha256` checksum and moving `CipherClipboard.app` into `/Applications`, clear the browser quarantine attribute before first launch (otherwise Gatekeeper may report the app as unverified or "damaged"):
+
+```bash
+xattr -dr com.apple.quarantine /Applications/CipherClipboard.app
+```
+
+**Upgrading on macOS:** Because ad-hoc signatures change with each build, macOS may prompt once for Keychain access (choose **Always Allow**) and require re-enabling `CipherClipboard` in **System Settings → Privacy & Security → Accessibility** if you use auto-paste. (Optional: re-signing `/Applications/CipherClipboard.app` locally with your own self-signed Keychain certificate avoids re-prompting across upgrades.)
+
 ### Windows release downloads
 
 The installer runs the bundled **Visual C++ redistributable (x64)** when the runtime is missing (a no-op when it is already installed). The portable ZIP contains `vc_redist.x64.exe` too — run it once before launching `CipherClipboard.exe` on a fresh Windows install. The executable is MSVC-linked (SQLCipher + OpenSSL), so it cannot start without the Universal CRT.
