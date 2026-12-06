@@ -41,8 +41,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, MessageBoxW, PeekMessageW, SetForegroundWindow,
-    ShowWindow, MB_ICONERROR, MB_OK, MSG, PM_NOREMOVE, SW_RESTORE, SW_SHOW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MessageBoxW, PeekMessageW,
+    SetForegroundWindow, ShowWindow, ShowWindowAsync, MB_ICONERROR, MB_OK, MSG, PM_NOREMOVE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
 };
 
 #[derive(Clone, Copy)]
@@ -265,6 +266,34 @@ pub(super) fn order_front_main_window() {
 
         if attached {
             let _ = AttachThreadInput(cur_thread, fg_thread, 0);
+        }
+    }
+}
+
+/// Makes the main window visible at the OS level as soon as the Toggle Window hotkey fires,
+/// before `eframe` processes the wake-up repaint.
+///
+/// On Windows, `eframe` throttles repaints for invisible or minimized windows to 100 ms
+/// (`INVISIBLE_WINDOW_REPAINT_INTERVAL`) because such windows do not receive
+/// `RedrawRequested` events. Restoring/showing the window here flips `IsIconic` /
+/// `IsWindowVisible` before the `UserEvent::RequestRepaint` is handled, so the summon is
+/// painted without that artificial delay. `order_front_main_window()` on the UI thread
+/// still performs the actual foreground activation.
+pub(super) fn wake_hidden_window_for_hotkey() {
+    let Some(target_hwnd) = cached_main_window() else {
+        return;
+    };
+
+    // SAFETY: The HWND was cached from our own viewport and revalidated with `IsWindow`;
+    // `ShowWindowAsync` only posts the visibility change to the owning thread, so it never
+    // blocks the hotkey listener.
+    unsafe {
+        if IsIconic(target_hwnd) != 0 {
+            ShowWindowAsync(target_hwnd, SW_RESTORE);
+        } else if IsWindowVisible(target_hwnd) == 0 {
+            // Do not steal focus here: `capture_active_window()` already ran and the UI
+            // thread performs the guarded `SetForegroundWindow`.
+            ShowWindowAsync(target_hwnd, SW_SHOWNOACTIVATE);
         }
     }
 }

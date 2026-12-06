@@ -507,9 +507,14 @@ const fn default_wgpu_backends() -> eframe::wgpu::Backends {
 /// Prefers `LowPower` (the integrated GPU driving the display) across platforms to avoid
 /// hybrid-GPU cross-adapter DWM presentation flicker and unnecessary discrete GPU wakeups,
 /// and prefers `DX12` on Windows unless overridden via `WGPU_BACKEND` / `WGPU_POWER_PREF`.
+///
+/// Uses `SurfaceConfig::LOW_LATENCY` (`desired_maximum_frame_latency = 1`) because this app
+/// does almost no extra GPU work; the default high-throughput config queues two frames, which
+/// adds a frame of input-to-photon latency to every hotkey summon and keypress.
 #[must_use]
 pub(crate) fn configure_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
-    let mut config = eframe::egui_wgpu::WgpuConfiguration::default();
+    let mut config = eframe::egui_wgpu::WgpuConfiguration::default()
+        .with_surface_config(eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY);
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut create_new) = config.wgpu_setup {
         create_new.instance_descriptor.backends =
             eframe::wgpu::Backends::from_env().unwrap_or_else(default_wgpu_backends);
@@ -1246,11 +1251,15 @@ pub(crate) fn hide_window_viewport(
     }
 }
 
-/// Wakes a hidden window immediately on the OS main thread when the Toggle Window hotkey
-/// fires, bypassing `eframe`'s 100 ms `INVISIBLE_WINDOW_REPAINT_INTERVAL` throttle on macOS.
+/// Wakes a hidden window immediately at the OS level when the Toggle Window hotkey fires,
+/// before `eframe` processes `UserEvent::RequestRepaint`, bypassing its 100 ms
+/// `INVISIBLE_WINDOW_REPAINT_INTERVAL` throttle for invisible/minimized windows (macOS and
+/// Windows).
 pub(crate) fn wake_hidden_window_for_hotkey() {
     #[cfg(target_os = "macos")]
     macos::wake_hidden_window_for_hotkey();
+    #[cfg(target_os = "windows")]
+    windows::wake_hidden_window_for_hotkey();
 }
 
 /// Whether `App::ui()` should avoid early-returning a blank frame when `hide_window()` runs
@@ -2489,6 +2498,11 @@ mod tests {
         assert!(backends.contains(eframe::wgpu::Backends::PRIMARY));
 
         let config = super::configure_wgpu_options();
+        assert_eq!(
+            config.surface,
+            eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+            "lightweight GUI should use one queued frame to minimize summon latency"
+        );
         match config.wgpu_setup {
             eframe::egui_wgpu::WgpuSetup::CreateNew(create_new) => {
                 if std::env::var_os("WGPU_POWER_PREF").is_none() {

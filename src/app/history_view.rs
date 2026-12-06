@@ -602,7 +602,13 @@ impl ClipboardApp {
                     self.report_db_write_failure("delete entry", &error);
                     return;
                 }
-                let ids_after = self.full_history_ids();
+                // Derive the post-delete snapshot from the in-memory list instead of a second
+                // full `SQLCipher` query; `refresh_items()` below reloads the authoritative rows.
+                let ids_after: Vec<i64> = ids_before
+                    .iter()
+                    .copied()
+                    .filter(|&existing| existing != id)
+                    .collect();
                 self.paste_stack
                     .on_entry_deleted(id, &ids_before, &ids_after);
                 self.revealed_secrets.remove(&id);

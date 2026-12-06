@@ -789,10 +789,6 @@ impl ClipboardApp {
             self.refresh_items();
             return;
         };
-        if self.items.len() >= MAX_LOADED_HISTORY_ROWS {
-            self.refresh_items();
-            return;
-        }
 
         let Ok(new_items) = self.db.get_since_id(max_id, INCREMENTAL_BATCH_CAP) else {
             self.refresh_items();
@@ -807,13 +803,22 @@ impl ClipboardApp {
             self.refresh_items();
             return;
         };
-        if self.items.len().saturating_add(new_items.len()) != db_total {
+        // `self.items` is intentionally truncated to the newest `MAX_LOADED_HISTORY_ROWS`, so
+        // once the table grows past that cap the raw row count can never match. Compare the
+        // expected *loaded window* instead; otherwise every clipboard copy would force a full
+        // 25k-row `SQLCipher` decrypt while the app is idle or being summoned.
+        let (expected_loaded, merged_loaded) =
+            incremental_loaded_window(db_total, self.items.len(), new_items.len());
+        if merged_loaded != expected_loaded {
             // A deduplication promotion, deletion, or storage-budget prune altered older rows.
             self.refresh_items();
             return;
         }
 
         self.items.splice(0..0, new_items);
+        if self.items.len() > MAX_LOADED_HISTORY_ROWS {
+            self.items.truncate(MAX_LOADED_HISTORY_ROWS);
+        }
         self.newest_stackable_item_id = self
             .items
             .iter()
@@ -2084,7 +2089,13 @@ impl ClipboardApp {
                     self.report_db_write_failure("delete entry", &error);
                     return;
                 }
-                let ids_after = self.full_history_ids();
+                // Derive the post-delete snapshot from the in-memory list instead of a second
+                // full `SQLCipher` query; `refresh_items()` below reloads the authoritative rows.
+                let ids_after: Vec<i64> = ids_before
+                    .iter()
+                    .copied()
+                    .filter(|&existing| existing != id)
+                    .collect();
                 self.paste_stack
                     .on_entry_deleted(id, &ids_before, &ids_after);
                 self.texture_cache.remove(id);
@@ -2270,17 +2281,19 @@ impl ClipboardApp {
         }
     }
 
+    /// Returns the ids of the currently loaded stackable history entries (newest first,
+    /// `Files` excluded across all kinds).
+    ///
+    /// Reads the in-memory list instead of re-decrypting every row through `SQLCipher`:
+    /// `self.items` is refreshed by `handle_monitor_updates` on every logic pass and is capped
+    /// at the same `MAX_LOADED_HISTORY_ROWS` as the previous `get_recent` query, so this is
+    /// equivalent for all paste-stack reconciliation paths without the summon-time DB spike.
     pub(super) fn full_history_ids(&self) -> Vec<i64> {
-        self.db
-            .get_recent(MAX_LOADED_HISTORY_ROWS, None)
-            .map(|items| {
-                items
-                    .into_iter()
-                    .filter(|i| i.kind != ItemKind::Files)
-                    .map(|i| i.id)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.items
+            .iter()
+            .filter(|i| i.kind != ItemKind::Files)
+            .map(|i| i.id)
+            .collect()
     }
 
     pub(super) fn reset_paste_stack_to_newest(&mut self) {
@@ -2547,14 +2560,13 @@ impl ClipboardApp {
             new_items_detected = true;
         }
 
-        if new_items_detected {
-            self.reset_paste_stack_to_newest();
-        }
-
         let query_changed = self.search_query != self.last_query_cached;
         if monitor_update_needs_refresh(new_items_detected, query_changed) {
             if new_items_detected {
                 self.refresh_items_incremental();
+                // Reset after the refresh so the in-memory id list already includes the newly
+                // detected rows, without a full `SQLCipher` decrypt on the summon frame.
+                self.reset_paste_stack_to_newest();
                 self.wake_image_indexer(ctx);
             } else {
                 // Search-only update: filter the in-memory items without touching SQLCipher.
@@ -2672,6 +2684,20 @@ fn compute_filtered_indices(
 /// Pure dispatch decision for monitor notifications and search-query changes.
 const fn monitor_update_needs_refresh(new_items_detected: bool, query_changed: bool) -> bool {
     new_items_detected || query_changed
+}
+
+/// Returns `(expected_loaded, merged_loaded)` for the incremental refresh consistency check.
+///
+/// `loaded` rows are intentionally truncated to the newest `MAX_LOADED_HISTORY_ROWS`, so the
+/// raw table count can exceed the in-memory window. Comparing the capped window instead of the
+/// raw count avoids forcing a full `SQLCipher` decrypt on every copy once a user's history grows
+/// past the load cap.
+fn incremental_loaded_window(db_total: usize, loaded: usize, new_count: usize) -> (usize, usize) {
+    let expected_loaded = db_total.min(MAX_LOADED_HISTORY_ROWS);
+    let merged_loaded = loaded
+        .saturating_add(new_count)
+        .min(MAX_LOADED_HISTORY_ROWS);
+    (expected_loaded, merged_loaded)
 }
 
 /// Pure deadline decision for pending secret clipboard clears.
@@ -2866,8 +2892,9 @@ impl Drop for ClipboardApp {
 #[cfg(test)]
 mod tests {
     use super::{
-        clipboard_clear_is_due, monitor_update_needs_refresh, AppServices, ClipboardApp,
-        DialogState, PasteStackState, ToastSeverity, WindowFocusState,
+        clipboard_clear_is_due, incremental_loaded_window, monitor_update_needs_refresh,
+        AppServices, ClipboardApp, DialogState, PasteStackState, ToastSeverity, WindowFocusState,
+        MAX_LOADED_HISTORY_ROWS,
     };
     use eframe::egui;
     use std::time::{Duration, Instant};
@@ -3183,6 +3210,24 @@ mod tests {
         assert!(monitor_update_needs_refresh(true, false));
         assert!(monitor_update_needs_refresh(false, true));
         assert!(monitor_update_needs_refresh(true, true));
+    }
+
+    #[test]
+    fn test_incremental_loaded_window_accounts_for_row_cap() {
+        // Below the cap the raw row count must match the merged in-memory list exactly, so a
+        // deletion/dedup still triggers the full-refresh fallback.
+        assert_eq!(incremental_loaded_window(10, 9, 1), (10, 10));
+        assert_eq!(incremental_loaded_window(10, 9, 2), (10, 11));
+
+        // At/above the cap the window stays full instead of forcing a full decrypt per copy.
+        assert_eq!(
+            incremental_loaded_window(MAX_LOADED_HISTORY_ROWS, MAX_LOADED_HISTORY_ROWS - 1, 1),
+            (MAX_LOADED_HISTORY_ROWS, MAX_LOADED_HISTORY_ROWS)
+        );
+        assert_eq!(
+            incremental_loaded_window(MAX_LOADED_HISTORY_ROWS + 5, MAX_LOADED_HISTORY_ROWS, 1),
+            (MAX_LOADED_HISTORY_ROWS, MAX_LOADED_HISTORY_ROWS)
+        );
     }
 
     #[test]
