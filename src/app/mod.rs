@@ -1288,13 +1288,8 @@ impl ClipboardApp {
             let msg = format!("{} Copied & saved password as Secret!", icons::LOCK);
             self.finish_copy(ctx, &msg, dismiss);
         } else {
-            crate::logging::log_message(
-                "ERROR",
-                "Failed to save generated password to database",
-            );
-            self.show_error_toast(
-                "Copied password, but failed to save it to history.",
-            );
+            crate::logging::log_message("ERROR", "Failed to save generated password to database");
+            self.show_error_toast("Copied password, but failed to save it to history.");
         }
     }
 

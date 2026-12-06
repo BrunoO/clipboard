@@ -105,7 +105,12 @@ impl ClipboardApp {
         });
     }
 
-    fn render_workbench_header_right_column(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+    fn render_workbench_header_right_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        is_dark: bool,
+    ) {
         let can_finalize =
             !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
         self.render_workbench_finalize_controls(ui, ctx, is_dark, can_finalize);
@@ -219,7 +224,6 @@ impl ClipboardApp {
             self.render_undo_button(ui);
         }
     }
-
 
     fn render_redo_button(&mut self, ui: &mut egui::Ui) {
         if ui
