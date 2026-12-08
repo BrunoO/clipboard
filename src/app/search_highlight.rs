@@ -1,0 +1,562 @@
+//! Search match highlighting and context-windowing helpers for history cards.
+
+use eframe::egui;
+use std::borrow::Cow;
+
+/// Invisible Unicode variation selectors and zero-width characters that egui's font
+/// rasterizer renders as missing-glyph tofu boxes (`□`).
+const fn is_invisible_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{FE0E}' | '\u{FE0F}' | '\u{200B}' | '\u{200D}' | '\u{FEFF}'
+    )
+}
+
+/// Strips invisible format characters, borrowing `content` without allocating in the
+/// common case where none are present.
+fn strip_invisible_chars(content: &str) -> Cow<'_, str> {
+    if content.chars().any(is_invisible_format_char) {
+        Cow::Owned(
+            content
+                .chars()
+                .filter(|&ch| !is_invisible_format_char(ch))
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(content)
+    }
+}
+
+/// Returns whether `text` contains `query` case-insensitively (after trimming `query`).
+#[must_use]
+pub(super) fn has_case_insensitive_match(text: &str, query: &str) -> bool {
+    let query = query.trim();
+    if query.is_empty() {
+        return false;
+    }
+    if query.is_ascii() {
+        let needle = query.as_bytes();
+        return text
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle));
+    }
+    text.to_lowercase().contains(&query.to_lowercase())
+}
+
+/// Finds all non-overlapping case-insensitive match byte ranges `(start, end)` in `text`.
+///
+/// Returned byte offsets are guaranteed to lie on valid UTF-8 character boundaries of `text`,
+/// including for Unicode case-folding expansions such as `İ` or `ß`.
+#[must_use]
+pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
+    let query = query.trim();
+    if query.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+
+    if query.is_ascii() {
+        let needle = query.as_bytes();
+        let hay = text.as_bytes();
+        if needle.len() > hay.len() {
+            return Vec::new();
+        }
+        let mut ranges = Vec::new();
+        let mut i = 0;
+        let limit = hay.len() - needle.len();
+        while i <= limit {
+            if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+                ranges.push((i, i + needle.len()));
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+        return ranges;
+    }
+
+    let query_lower = query.to_lowercase();
+    if query_lower.is_empty() {
+        return Vec::new();
+    }
+
+    let mut lower = String::with_capacity(text.len());
+    let mut byte_to_orig: Vec<(usize, usize)> = Vec::with_capacity(text.len());
+    for (orig_start, ch) in text.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for lc in ch.to_lowercase() {
+            let start_len = lower.len();
+            lower.push(lc);
+            let added = lower.len() - start_len;
+            for _ in 0..added {
+                byte_to_orig.push((orig_start, orig_end));
+            }
+        }
+    }
+
+    let mut ranges = Vec::new();
+    let mut search_from = 0;
+    let mut last_orig_end = 0;
+    while search_from < lower.len() {
+        let Some(rel) = lower[search_from..].find(&query_lower) else {
+            break;
+        };
+        let match_start = search_from + rel;
+        let match_end = match_start + query_lower.len();
+        let orig_start = byte_to_orig[match_start].0;
+        let orig_end = byte_to_orig[match_end - 1].1;
+        if orig_start >= last_orig_end && orig_start < orig_end {
+            ranges.push((orig_start, orig_end));
+            last_orig_end = orig_end;
+        }
+        search_from = match_end;
+    }
+    ranges
+}
+
+/// Finds the first case-insensitive match byte range `(start, end)` in `text`.
+fn find_first_case_insensitive_range(text: &str, query: &str) -> Option<(usize, usize)> {
+    let query = query.trim();
+    if query.is_empty() || text.is_empty() {
+        return None;
+    }
+
+    if query.is_ascii() {
+        let needle = query.as_bytes();
+        let hay = text.as_bytes();
+        if needle.len() > hay.len() {
+            return None;
+        }
+        for i in 0..=hay.len() - needle.len() {
+            if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+                return Some((i, i + needle.len()));
+            }
+        }
+        return None;
+    }
+
+    find_case_insensitive_ranges(text, query).into_iter().next()
+}
+
+/// Truncates `content` to at most `max_chars` visible characters, stripping invisible format chars.
+///
+/// When `search_query` is non-empty and matches past the initial `max_chars` prefix, shifts the
+/// preview window around the first match (with leading/trailing `…`) so the matching text is
+/// immediately visible inside long entries.
+#[must_use]
+pub(super) fn format_preview_for_search(
+    content: &str,
+    search_query: &str,
+    max_chars: usize,
+) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+
+    let query = search_query.trim();
+    if query.is_empty() {
+        return format_plain_prefix(content, max_chars);
+    }
+
+    let cleaned = strip_invisible_chars(content);
+    let Some((match_start_byte, match_end_byte)) =
+        find_first_case_insensitive_range(&cleaned, query)
+    else {
+        return format_plain_prefix(&cleaned, max_chars);
+    };
+
+    let match_start_char = cleaned[..match_start_byte].chars().count();
+    let match_end_char = cleaned[..match_end_byte].chars().count();
+
+    // If the first match is already completely visible in the normal prefix, keep the
+    // unshifted prefix so cards don't jump unnecessarily.
+    if match_end_char <= max_chars {
+        return format_plain_prefix(&cleaned, max_chars);
+    }
+
+    let chars: Vec<char> = cleaned.chars().collect();
+    let total_chars = chars.len();
+    if total_chars <= max_chars {
+        return cleaned.into_owned();
+    }
+
+    let match_len_chars = match_end_char.saturating_sub(match_start_char);
+    let context_before = max_chars.saturating_sub(match_len_chars) / 3;
+    let max_start = total_chars.saturating_sub(max_chars);
+    let mut start_char = match_start_char
+        .saturating_sub(context_before)
+        .min(max_start);
+
+    // Gently snap forward to a word boundary when shifting into prose so the preview
+    // doesn't start mid-word, while keeping the match comfortably in view.
+    if start_char > 0 && start_char < match_start_char {
+        let max_snap = (match_start_char - start_char).min(12);
+        for offset in 0..max_snap {
+            if chars[start_char + offset].is_whitespace() {
+                let next_non_ws = (start_char + offset + 1..match_start_char)
+                    .find(|&idx| !chars[idx].is_whitespace());
+                if let Some(snapped) = next_non_ws {
+                    start_char = snapped;
+                }
+                break;
+            }
+        }
+    }
+
+    let end_char = (start_char + max_chars).min(total_chars);
+    let mut out = String::with_capacity(max_chars * 4 + 6);
+    if start_char > 0 {
+        out.push('…');
+    }
+    for &ch in &chars[start_char..end_char] {
+        out.push(ch);
+    }
+    if end_char < total_chars {
+        out.push('…');
+    }
+    out
+}
+
+/// Strips invisible format characters and takes the first `max_chars` characters,
+/// appending `"..."` if truncated.
+#[must_use]
+pub(super) fn format_plain_prefix(content: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(content.len().min(max_chars * 4));
+    let mut count = 0;
+    let mut truncated = false;
+    for ch in content.chars() {
+        if is_invisible_format_char(ch) {
+            continue;
+        }
+        if count >= max_chars {
+            truncated = true;
+            break;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    if truncated {
+        out.push_str("...");
+    }
+    out
+}
+
+/// Builds a bounded code preview of up to `max_lines` lines.
+///
+/// When `search_query` is non-empty and the first match appears beyond `max_lines`,
+/// shifts the line window around the matching line (adding `// ... (earlier lines)`).
+/// Also windows unusually long matching lines (e.g., minified JSON) horizontally around the match.
+#[must_use]
+pub(super) fn build_code_preview_for_search(
+    content: &str,
+    search_query: &str,
+    max_lines: usize,
+) -> String {
+    const MAX_CODE_LINE_CHARS_FOR_SEARCH: usize = 240;
+
+    let query = search_query.trim();
+    if query.is_empty() {
+        let mut lines = content.lines();
+        let preview_lines: Vec<&str> = lines.by_ref().take(max_lines).collect();
+        let has_more = lines.next().is_some();
+        let preview = preview_lines.join("\n");
+        return if has_more {
+            format!("{preview}\n// ... (more lines)")
+        } else {
+            preview
+        };
+    }
+
+    let all_lines: Vec<&str> = content.lines().collect();
+    if all_lines.is_empty() {
+        return String::new();
+    }
+
+    let first_match_line = all_lines
+        .iter()
+        .position(|line| has_case_insensitive_match(line, query));
+
+    let start_line = match first_match_line {
+        Some(idx) if idx >= max_lines => {
+            let max_start = all_lines.len().saturating_sub(max_lines);
+            idx.saturating_sub(max_lines / 3).min(max_start)
+        }
+        _ => 0,
+    };
+    let end_line = (start_line + max_lines).min(all_lines.len());
+
+    let mut out_lines: Vec<Cow<'_, str>> = Vec::with_capacity(end_line - start_line + 2);
+    if start_line > 0 {
+        out_lines.push(Cow::Borrowed("// ... (earlier lines)"));
+    }
+    for &line in &all_lines[start_line..end_line] {
+        if line.chars().count() > MAX_CODE_LINE_CHARS_FOR_SEARCH
+            && has_case_insensitive_match(line, query)
+        {
+            out_lines.push(Cow::Owned(format_preview_for_search(
+                line,
+                query,
+                MAX_CODE_LINE_CHARS_FOR_SEARCH,
+            )));
+        } else {
+            out_lines.push(Cow::Borrowed(line));
+        }
+    }
+    if end_line < all_lines.len() {
+        out_lines.push(Cow::Borrowed("// ... (more lines)"));
+    }
+
+    out_lines.join("\n")
+}
+
+/// Builds an `egui::text::LayoutJob` with all case-insensitive occurrences of `query`
+/// highlighted using the theme's search-highlight colors.
+#[must_use]
+pub(super) fn build_highlighted_job(
+    text: &str,
+    query: &str,
+    base_format: egui::TextFormat,
+    is_dark: bool,
+) -> egui::text::LayoutJob {
+    let ranges = find_case_insensitive_ranges(text, query);
+    let mut job = egui::text::LayoutJob::default();
+    if ranges.is_empty() {
+        job.append(text, 0.0, base_format);
+        return job;
+    }
+
+    let (text_color, bg_color) = crate::theme::search_highlight_colors(is_dark);
+    let mut hl_format = base_format.clone();
+    hl_format.color = text_color;
+    hl_format.background = bg_color;
+
+    let mut cursor = 0;
+    for (start, end) in ranges {
+        if start > cursor {
+            job.append(&text[cursor..start], 0.0, base_format.clone());
+        }
+        job.append(&text[start..end], 0.0, hl_format.clone());
+        cursor = end;
+    }
+    if cursor < text.len() {
+        job.append(&text[cursor..], 0.0, base_format);
+    }
+    job
+}
+
+/// Overlays search-match highlights onto an existing `LayoutJob` (such as a syntax-highlighted
+/// code block) while preserving all original section fonts, colors, and layout settings.
+pub(super) fn apply_highlights_to_job(job: &mut egui::text::LayoutJob, query: &str, is_dark: bool) {
+    let ranges = find_case_insensitive_ranges(&job.text, query);
+    if ranges.is_empty() {
+        return;
+    }
+
+    let (text_color, bg_color) = crate::theme::search_highlight_colors(is_dark);
+    let orig_text = std::mem::take(&mut job.text);
+    let orig_sections = std::mem::take(&mut job.sections);
+
+    let mut match_idx = 0;
+    for section in orig_sections {
+        let sec_start = section.byte_range.start.0;
+        let sec_end = section.byte_range.end.0;
+        if sec_start >= sec_end || sec_end > orig_text.len() {
+            continue;
+        }
+
+        let mut pos = sec_start;
+        let mut leading = section.leading_space;
+        while pos < sec_end {
+            while match_idx < ranges.len() && ranges[match_idx].1 <= pos {
+                match_idx += 1;
+            }
+
+            if match_idx >= ranges.len() || ranges[match_idx].0 >= sec_end {
+                job.append(&orig_text[pos..sec_end], leading, section.format);
+                break;
+            }
+
+            let (m_start, m_end) = ranges[match_idx];
+            if m_start > pos {
+                job.append(&orig_text[pos..m_start], leading, section.format.clone());
+                leading = 0.0;
+                pos = m_start;
+            } else {
+                let end = m_end.min(sec_end);
+                let mut hl_fmt = section.format.clone();
+                hl_fmt.color = text_color;
+                hl_fmt.background = bg_color;
+                job.append(&orig_text[pos..end], leading, hl_fmt);
+                leading = 0.0;
+                pos = end;
+            }
+        }
+    }
+}
+
+/// Computes the starting index into a `files` slice so that at least one matching file
+/// is visible inside a preview window of size `max_visible`.
+#[must_use]
+pub(super) fn files_preview_start_index<T, F>(
+    files: &[T],
+    max_visible: usize,
+    query: &str,
+    mut name_of: F,
+) -> usize
+where
+    F: FnMut(&T) -> &str,
+{
+    let query = query.trim();
+    if query.is_empty() || files.len() <= max_visible || max_visible == 0 {
+        return 0;
+    }
+    if files
+        .iter()
+        .take(max_visible)
+        .any(|f| has_case_insensitive_match(name_of(f), query))
+    {
+        return 0;
+    }
+    let Some(first_match) = files
+        .iter()
+        .position(|f| has_case_insensitive_match(name_of(f), query))
+    else {
+        return 0;
+    };
+    first_match.min(files.len().saturating_sub(max_visible))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_find_ranges_ascii_case_insensitive_multiple() {
+        let text = "Hello world, hello RUST, hElLo!";
+        let ranges = find_case_insensitive_ranges(text, "hello");
+        assert_eq!(ranges, vec![(0, 5), (13, 18), (25, 30)]);
+        assert_eq!(&text[ranges[0].0..ranges[0].1], "Hello");
+        assert_eq!(&text[ranges[1].0..ranges[1].1], "hello");
+        assert_eq!(&text[ranges[2].0..ranges[2].1], "hElLo");
+    }
+
+    #[test]
+    fn test_find_ranges_unicode_safe() {
+        let text = "Café résumé CAFÉ";
+        let ranges = find_case_insensitive_ranges(text, "café");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&text[ranges[0].0..ranges[0].1], "Café");
+        assert_eq!(&text[ranges[1].0..ranges[1].1], "CAFÉ");
+
+        // Turkish dotted capital I expands in to_lowercase(); must never panic.
+        let turkish = "İstanbul is great";
+        let t_ranges = find_case_insensitive_ranges(turkish, "İst");
+        assert_eq!(t_ranges.len(), 1);
+        assert_eq!(&turkish[t_ranges[0].0..t_ranges[0].1], "İst");
+    }
+
+    #[test]
+    fn test_format_preview_for_search_keeps_prefix_when_match_already_visible() {
+        let text = format!("needle at start {}", "x".repeat(250));
+        let preview = format_preview_for_search(&text, "needle", 180);
+        assert!(preview.starts_with("needle at start"));
+        assert!(preview.ends_with("..."));
+    }
+
+    #[test]
+    fn test_format_preview_for_search_shifts_long_text_to_reveal_match() {
+        let prefix = "alpha beta gamma ".repeat(20); // 340 chars
+        let suffix = " delta epsilon zeta".repeat(20);
+        let text = format!("{prefix}TARGET_TOKEN{suffix}");
+        let preview = format_preview_for_search(&text, "target_token", 120);
+        assert!(
+            preview.starts_with('…'),
+            "expected leading ellipsis, got: {preview:?}"
+        );
+        assert!(
+            preview.ends_with('…'),
+            "expected trailing ellipsis, got: {preview:?}"
+        );
+        assert!(
+            preview.contains("TARGET_TOKEN"),
+            "expected match to be visible in shifted preview: {preview:?}"
+        );
+        assert!(preview.chars().count() <= 122);
+    }
+
+    #[test]
+    fn test_format_preview_for_search_handles_match_at_very_end() {
+        let text = format!("{}FINAL_NEEDLE", "a".repeat(300));
+        let preview = format_preview_for_search(&text, "final_needle", 100);
+        assert!(preview.starts_with('…'));
+        assert!(!preview.ends_with('…'));
+        assert!(preview.ends_with("FINAL_NEEDLE"));
+    }
+
+    #[test]
+    fn test_build_code_preview_shifts_lines_around_match() {
+        let mut lines = Vec::new();
+        for i in 1..=30 {
+            if i == 22 {
+                lines.push("    let target_secret_fn = compute();".to_string());
+            } else {
+                lines.push(format!("    let var_{i} = {i};"));
+            }
+        }
+        let code = lines.join("\n");
+        let preview = build_code_preview_for_search(&code, "target_secret_fn", 8);
+        assert!(preview.starts_with("// ... (earlier lines)\n"));
+        assert!(preview.contains("target_secret_fn"));
+        assert!(preview.ends_with("\n// ... (more lines)"));
+    }
+
+    #[test]
+    fn test_build_code_preview_windows_long_single_line() {
+        let minified = format!(
+            "{{\"pad\":\"{}\",\"needle\":\"found_me\",\"tail\":\"{}\"}}",
+            "x".repeat(400),
+            "y".repeat(400)
+        );
+        let preview = build_code_preview_for_search(&minified, "found_me", 8);
+        assert!(preview.contains("found_me"));
+        assert!(preview.starts_with('…'));
+        assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn test_apply_highlights_to_job_splits_sections_preserving_text() {
+        let mut job = egui::text::LayoutJob::default();
+        let base_a = egui::TextFormat::simple(
+            egui::FontId::monospace(12.0),
+            egui::Color32::from_rgb(200, 200, 200),
+        );
+        let base_b = egui::TextFormat::simple(
+            egui::FontId::monospace(12.0),
+            egui::Color32::from_rgb(100, 180, 255),
+        );
+        // Match "foo_bar" spans across two syntax-highlighted sections!
+        job.append("let foo", 0.0, base_a);
+        job.append("_bar = 1;", 0.0, base_b);
+
+        apply_highlights_to_job(&mut job, "foo_bar", true);
+        assert_eq!(job.text, "let foo_bar = 1;");
+
+        let (text_color, bg_color) = crate::theme::search_highlight_colors(true);
+        let highlighted: String = job
+            .sections
+            .iter()
+            .filter(|s| s.format.background == bg_color && s.format.color == text_color)
+            .map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0])
+            .collect();
+        assert_eq!(highlighted, "foo_bar");
+    }
+
+    #[test]
+    fn test_files_preview_start_index_shifts_to_matching_file() {
+        let files = ["a.txt", "b.txt", "c.txt", "d.txt", "target.rs", "z.txt"];
+        assert_eq!(files_preview_start_index(&files, 3, "", |s| s), 0);
+        assert_eq!(files_preview_start_index(&files, 3, "b.txt", |s| s), 0);
+        assert_eq!(files_preview_start_index(&files, 3, "target", |s| s), 3);
+        assert_eq!(files_preview_start_index(&files, 1, "target", |s| s), 4);
+    }
+}

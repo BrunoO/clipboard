@@ -67,6 +67,7 @@ impl ClipboardApp {
             render_ctx.paste_next_badge,
             render_ctx.scripts,
             code_meta,
+            render_ctx.search_query,
             state,
         );
 
@@ -74,19 +75,40 @@ impl ClipboardApp {
 
         let content_action = match item.kind {
             ItemKind::Text => {
-                Self::render_text_content(ui, &item.content, state.is_dark);
+                Self::render_text_content(
+                    ui,
+                    &item.content,
+                    render_ctx.search_query,
+                    state.is_dark,
+                );
                 ItemAction::None
             }
-            ItemKind::Url => Self::render_url_content(ui, &item.content, state.is_dark),
-            ItemKind::Code => Self::render_code_content(ui, item, code_meta, state.is_dark),
-            ItemKind::Color => Self::render_color_content(ui, item, state.is_dark),
+            ItemKind::Url => {
+                Self::render_url_content(ui, &item.content, render_ctx.search_query, state.is_dark)
+            }
+            ItemKind::Code => Self::render_code_content(
+                ui,
+                item,
+                code_meta,
+                render_ctx.search_query,
+                state.is_dark,
+            ),
+            ItemKind::Color => {
+                Self::render_color_content(ui, item, render_ctx.search_query, state.is_dark)
+            }
             ItemKind::Secret => {
                 Self::render_secret_content(ui, &item.content, state.is_revealed, state.is_dark);
                 ItemAction::None
             }
             ItemKind::Image => Self::render_image_content(ui, item, render_ctx, state),
             ItemKind::Files => {
-                Self::render_files_content(ui, item, state.is_dark, state.is_minimal);
+                Self::render_files_content(
+                    ui,
+                    item,
+                    render_ctx.search_query,
+                    state.is_dark,
+                    state.is_minimal,
+                );
                 ItemAction::None
             }
         };
@@ -107,10 +129,15 @@ impl ClipboardApp {
 
         if let Some(notes) = item.notes.as_deref() {
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(notes)
-                    .size(11.0)
-                    .color(crate::theme::text_secondary(state.is_dark)),
+            Self::render_highlighted_label(
+                ui,
+                notes,
+                render_ctx.search_query,
+                egui::FontId::proportional(11.0),
+                crate::theme::text_secondary(state.is_dark),
+                None,
+                state.is_dark,
+                egui::TextWrapMode::Wrap,
             );
         }
 
@@ -540,6 +567,7 @@ impl ClipboardApp {
             "",
             None,
             None,
+            "",
             ItemRenderState {
                 is_selected,
                 shortcut_num,
@@ -631,6 +659,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
+        search_query: &str,
         state: ItemRenderState<'_>,
     ) {
         if item.is_pinned {
@@ -652,14 +681,15 @@ impl ClipboardApp {
         }
 
         if let Some(label) = item.label.as_deref() {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(label)
-                        .size(if state.is_minimal { 12.0 } else { 13.5 })
-                        .strong()
-                        .color(crate::theme::text_primary(state.is_dark)),
-                )
-                .truncate(),
+            Self::render_highlighted_label(
+                ui,
+                label,
+                search_query,
+                egui::FontId::proportional(if state.is_minimal { 12.0 } else { 13.5 }),
+                crate::theme::text_primary(state.is_dark),
+                None,
+                state.is_dark,
+                egui::TextWrapMode::Truncate,
             );
             ui.add_space(4.0);
         }
@@ -675,6 +705,7 @@ impl ClipboardApp {
         paste_next_badge: &str,
         scripts: Option<&crate::script::ScriptRegistry>,
         code_meta: Option<super::CodeCardMeta>,
+        search_query: &str,
         state: ItemRenderState<'_>,
     ) -> ItemAction {
         let mut action = ItemAction::None;
@@ -708,7 +739,7 @@ impl ClipboardApp {
                 action = Self::render_item_header_actions(ui, item, scripts, code_meta, state);
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    Self::render_item_header_left_meta(ui, item, code_meta, state);
+                    Self::render_item_header_left_meta(ui, item, code_meta, search_query, state);
                 });
             });
         });
@@ -1154,6 +1185,7 @@ impl ClipboardApp {
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
+        search_query: &str,
         is_dark: bool,
     ) -> ItemAction {
         let lang = code_meta
@@ -1200,15 +1232,11 @@ impl ClipboardApp {
                 ui.painter().rect_filled(sep_rect, 0, sep_color);
                 ui.add_space(4.0);
 
-                let mut lines = item.content.lines();
-                let preview_lines: Vec<&str> = lines.by_ref().take(8).collect();
-                let has_more = lines.next().is_some();
-                let preview = preview_lines.join("\n");
-                let display_text = if has_more {
-                    format!("{preview}\n// ... (more lines)")
-                } else {
-                    preview
-                };
+                let display_text = super::search_highlight::build_code_preview_for_search(
+                    &item.content,
+                    search_query,
+                    8,
+                );
 
                 // Skip syntax highlighting for offscreen code cards so summoning a large history
                 // stays fast; plain monospace preserves identical line height for scrolling.
@@ -1217,8 +1245,13 @@ impl ClipboardApp {
                     egui::vec2(ui.available_width().max(1.0), 140.0),
                 );
                 if ui.is_rect_visible(approx_rect) {
-                    let job =
+                    let mut job =
                         crate::code::highlight_code(ui.ctx(), ui.style(), &display_text, lang);
+                    super::search_highlight::apply_highlights_to_job(
+                        &mut job,
+                        search_query,
+                        is_dark,
+                    );
                     ui.add(egui::Label::new(job));
                 } else {
                     ui.add(egui::Label::new(
@@ -1230,9 +1263,14 @@ impl ClipboardApp {
         action
     }
 
-    fn render_color_content(ui: &mut egui::Ui, item: &ClipboardItem, is_dark: bool) -> ItemAction {
+    fn render_color_content(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        search_query: &str,
+        is_dark: bool,
+    ) -> ItemAction {
         let Some(parsed) = item.parsed_color() else {
-            Self::render_text_content(ui, &item.content, is_dark);
+            Self::render_text_content(ui, &item.content, search_query, is_dark);
             return ItemAction::None;
         };
 
@@ -1242,7 +1280,7 @@ impl ClipboardApp {
             Self::render_color_swatch(ui, parsed);
 
             ui.vertical(|ui| {
-                Self::render_color_hex_row(ui, parsed, is_dark);
+                Self::render_color_hex_row(ui, parsed, search_query, is_dark);
 
                 let btn_action = Self::render_color_format_buttons(ui, parsed, &item.content);
                 if !matches!(btn_action, ItemAction::None) {
@@ -1254,13 +1292,23 @@ impl ClipboardApp {
         action
     }
 
-    fn render_color_hex_row(ui: &mut egui::Ui, parsed: crate::color::ParsedColor, is_dark: bool) {
+    fn render_color_hex_row(
+        ui: &mut egui::Ui,
+        parsed: crate::color::ParsedColor,
+        search_query: &str,
+        is_dark: bool,
+    ) {
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(parsed.to_hex())
-                    .monospace()
-                    .strong()
-                    .color(crate::theme::text_primary(is_dark)),
+            let hex = parsed.to_hex();
+            Self::render_highlighted_label(
+                ui,
+                &hex,
+                search_query,
+                egui::FontId::monospace(13.0),
+                crate::theme::text_primary(is_dark),
+                None,
+                is_dark,
+                egui::TextWrapMode::Extend,
             );
 
             let opacity_pct = u32::from(parsed.a) * 100 / 255;
@@ -1581,32 +1629,40 @@ impl ClipboardApp {
     }
 
     pub(super) fn format_display_preview(content: &str, max_chars: usize) -> String {
-        let mut out = String::with_capacity(content.len().min(max_chars * 4));
-        let mut count = 0;
-        let mut truncated = false;
-        for ch in content.chars() {
-            // Strip invisible Unicode variation selectors and zero-width chars that
-            // egui's font rasterizer renders as missing-glyph tofu boxes (□).
-            if matches!(
-                ch,
-                '\u{FE0E}' | '\u{FE0F}' | '\u{200B}' | '\u{200D}' | '\u{FEFF}'
-            ) {
-                continue;
-            }
-            if count >= max_chars {
-                truncated = true;
-                break;
-            }
-            out.push(ch);
-            count += 1;
-        }
-        if truncated {
-            out.push_str("...");
-        }
-        out
+        super::search_highlight::format_plain_prefix(content, max_chars)
     }
 
-    fn render_url_content(ui: &mut egui::Ui, content: &str, is_dark: bool) -> ItemAction {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared label helper encapsulating font, color, wrapping, and search highlight"
+    )]
+    fn render_highlighted_label(
+        ui: &mut egui::Ui,
+        text: &str,
+        search_query: &str,
+        font_id: egui::FontId,
+        color: egui::Color32,
+        line_height: Option<f32>,
+        is_dark: bool,
+        wrap_mode: egui::TextWrapMode,
+    ) {
+        let mut base_format = egui::TextFormat::simple(font_id, color);
+        base_format.line_height = line_height;
+        let job = super::search_highlight::build_highlighted_job(
+            text,
+            search_query,
+            base_format,
+            is_dark,
+        );
+        ui.add(egui::Label::new(job).wrap_mode(wrap_mode));
+    }
+
+    fn render_url_content(
+        ui: &mut egui::Ui,
+        content: &str,
+        search_query: &str,
+        is_dark: bool,
+    ) -> ItemAction {
         let trimmed = content.trim();
         let (host, path_display) = url::Url::parse(trimmed).map_or_else(
             |_| ("link".to_string(), trimmed.to_string()),
@@ -1642,12 +1698,16 @@ impl ClipboardApp {
                 ui.horizontal(|ui| {
                     ui.label(icons::outlined(icons::LINK).size(13.0).color(link_color));
 
-                    ui.add(egui::Label::new(
-                        egui::RichText::new(&host)
-                            .size(12.5)
-                            .strong()
-                            .color(link_color),
-                    ));
+                    Self::render_highlighted_label(
+                        ui,
+                        &host,
+                        search_query,
+                        egui::FontId::proportional(12.5),
+                        link_color,
+                        None,
+                        is_dark,
+                        egui::TextWrapMode::Extend,
+                    );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -1662,15 +1722,20 @@ impl ClipboardApp {
 
                 if !path_display.is_empty() {
                     ui.add_space(2.0);
-                    let display_path = Self::format_display_preview(&path_display, 120);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(display_path)
-                                .size(11.0)
-                                .line_height(Some(15.0))
-                                .color(crate::theme::text_secondary(is_dark)),
-                        )
-                        .wrap(),
+                    let display_path = super::search_highlight::format_preview_for_search(
+                        &path_display,
+                        search_query,
+                        120,
+                    );
+                    Self::render_highlighted_label(
+                        ui,
+                        &display_path,
+                        search_query,
+                        egui::FontId::proportional(11.0),
+                        crate::theme::text_secondary(is_dark),
+                        Some(15.0),
+                        is_dark,
+                        egui::TextWrapMode::Wrap,
                     );
                 }
             });
@@ -1678,17 +1743,19 @@ impl ClipboardApp {
         action
     }
 
-    fn render_text_content(ui: &mut egui::Ui, content: &str, is_dark: bool) {
-        let preview = Self::format_display_preview(content, 180);
+    fn render_text_content(ui: &mut egui::Ui, content: &str, search_query: &str, is_dark: bool) {
+        let preview =
+            super::search_highlight::format_preview_for_search(content, search_query, 180);
 
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(preview)
-                    .size(12.5)
-                    .line_height(Some(17.0))
-                    .color(crate::theme::text_primary(is_dark)),
-            )
-            .wrap(),
+        Self::render_highlighted_label(
+            ui,
+            &preview,
+            search_query,
+            egui::FontId::proportional(12.5),
+            crate::theme::text_primary(is_dark),
+            Some(17.0),
+            is_dark,
+            egui::TextWrapMode::Wrap,
         );
     }
 
@@ -1778,14 +1845,24 @@ impl ClipboardApp {
                     ui.label("No QR code found.");
                 }
                 super::QrScanStatus::Complete(payloads) => {
-                    action = Self::render_qr_payloads(ui, payloads);
+                    action = Self::render_qr_payloads(
+                        ui,
+                        payloads,
+                        render_ctx.search_query,
+                        state.is_dark,
+                    );
                 }
                 super::QrScanStatus::Failed => {
                     ui.label("QR scan failed. Select Scan QR to try again.");
                 }
             }
         } else if !item.qr_payloads.is_empty() {
-            action = Self::render_qr_payloads(ui, &item.qr_payloads);
+            action = Self::render_qr_payloads(
+                ui,
+                &item.qr_payloads,
+                render_ctx.search_query,
+                state.is_dark,
+            );
         }
 
         action
@@ -1902,21 +1979,42 @@ impl ClipboardApp {
         } else {
             crate::theme::text_secondary(is_dark)
         };
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(format!("{icon} {label}"))
-                    .size(10.5)
-                    .color(color),
-            )
-            .truncate(),
+        let text = format!("{icon} {label}");
+        let highlight_query = if is_warning { "" } else { search_query };
+        Self::render_highlighted_label(
+            ui,
+            &text,
+            highlight_query,
+            egui::FontId::proportional(10.5),
+            color,
+            None,
+            is_dark,
+            egui::TextWrapMode::Truncate,
         );
     }
 
-    fn render_qr_payloads(ui: &mut egui::Ui, payloads: &[String]) -> ItemAction {
+    fn render_qr_payloads(
+        ui: &mut egui::Ui,
+        payloads: &[String],
+        search_query: &str,
+        is_dark: bool,
+    ) -> ItemAction {
         let mut action = ItemAction::None;
+        let text_color = crate::theme::text_primary(is_dark);
         for payload in payloads {
             ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(payload).small());
+                let display =
+                    super::search_highlight::format_preview_for_search(payload, search_query, 120);
+                Self::render_highlighted_label(
+                    ui,
+                    &display,
+                    search_query,
+                    egui::FontId::proportional(10.5),
+                    text_color,
+                    None,
+                    is_dark,
+                    egui::TextWrapMode::Wrap,
+                );
                 if super::history_view::sanitize_browser_url(payload).is_some()
                     && ui.small_button("Open").clicked()
                 {
@@ -1933,6 +2031,7 @@ impl ClipboardApp {
     fn render_files_content(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
+        search_query: &str,
         is_dark: bool,
         is_minimal: bool,
     ) {
@@ -1953,30 +2052,48 @@ impl ClipboardApp {
         let text_secondary = crate::theme::text_secondary(is_dark);
 
         if is_minimal {
-            let first = &files[0];
-            let icon = if first.is_dir_hint {
+            let start = super::search_highlight::files_preview_start_index(
+                files,
+                1,
+                search_query,
+                |entry| entry.display_name.as_str(),
+            );
+            let shown = &files[start];
+            let icon = if shown.is_dir_hint {
                 icons::FOLDER
             } else {
                 icons::FILE_GENERIC
             };
             let summary = if files.len() > 1 {
-                format!("{}  (+{} more)", first.display_name, files.len() - 1)
+                format!("{}  (+{} more)", shown.display_name, files.len() - 1)
             } else {
-                first.display_name.clone()
+                shown.display_name.clone()
             };
             ui.horizontal(|ui| {
                 ui.label(icons::outlined(icon).size(12.5).color(accent_c));
-                ui.add(
-                    egui::Label::new(egui::RichText::new(summary).size(12.0).color(text_primary))
-                        .truncate(),
+                Self::render_highlighted_label(
+                    ui,
+                    &summary,
+                    search_query,
+                    egui::FontId::proportional(12.0),
+                    text_primary,
+                    None,
+                    is_dark,
+                    egui::TextWrapMode::Truncate,
                 );
             });
             return;
         }
 
+        let start = super::search_highlight::files_preview_start_index(
+            files,
+            MAX_PREVIEW_FILES,
+            search_query,
+            |entry| entry.display_name.as_str(),
+        );
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            for entry in files.iter().take(MAX_PREVIEW_FILES) {
+            for entry in files.iter().skip(start).take(MAX_PREVIEW_FILES) {
                 let icon = if entry.is_dir_hint {
                     icons::FOLDER
                 } else {
@@ -1984,13 +2101,15 @@ impl ClipboardApp {
                 };
                 ui.horizontal(|ui| {
                     ui.label(icons::outlined(icon).size(13.0).color(accent_c));
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&entry.display_name)
-                                .size(12.0)
-                                .color(text_primary),
-                        )
-                        .truncate(),
+                    Self::render_highlighted_label(
+                        ui,
+                        &entry.display_name,
+                        search_query,
+                        egui::FontId::proportional(12.0),
+                        text_primary,
+                        None,
+                        is_dark,
+                        egui::TextWrapMode::Truncate,
                     );
                 });
             }

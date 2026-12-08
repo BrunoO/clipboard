@@ -448,6 +448,23 @@ pub(crate) const fn link_color(is_dark: bool) -> Color32 {
     }
 }
 
+/// High-contrast `(foreground, background)` pair for highlighting search matches in history cards
+/// (WCAG AAA compliant: >= 7.0:1 contrast in both Dark and Light modes).
+#[must_use]
+pub(crate) const fn search_highlight_colors(is_dark: bool) -> (Color32, Color32) {
+    if is_dark {
+        (
+            Color32::from_rgb(20, 20, 24),
+            Color32::from_rgb(235, 194, 82),
+        )
+    } else {
+        (
+            Color32::from_rgb(24, 24, 28),
+            Color32::from_rgb(255, 232, 130),
+        )
+    }
+}
+
 /// Stroke color for bottom status bar.
 #[must_use]
 pub(crate) const fn bottom_panel_stroke(is_dark: bool) -> Color32 {
@@ -1034,6 +1051,14 @@ mod tests {
             assert!(
                 link_sel_cr >= 4.5,
                 "Link blue on selected card must meet WCAG AA"
+            );
+
+            let (hl_fg, hl_bg) = search_highlight_colors(is_dark);
+            let hl_cr = contrast_ratio(hl_fg, hl_bg);
+            println!("Search highlight text on bg: {hl_cr:.2}:1");
+            assert!(
+                hl_cr >= 7.0,
+                "Search highlight text on background must meet WCAG AAA"
             );
         }
     }

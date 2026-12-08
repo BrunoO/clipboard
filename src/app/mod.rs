@@ -7,6 +7,7 @@ mod history_view;
 mod image_index;
 mod keyboard;
 mod paste_stack;
+mod search_highlight;
 mod settings_view;
 mod shell_history_import;
 mod window_state;
