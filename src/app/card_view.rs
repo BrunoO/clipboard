@@ -342,6 +342,7 @@ impl ClipboardApp {
         meta: Option<&str>,
         item: &ClipboardItem,
         source: Option<&str>,
+        search_query: &str,
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) {
@@ -361,15 +362,24 @@ impl ClipboardApp {
         let relative = super::history_view::format_relative_time_from(&item.created_at, now);
         // The source app is merged into the same metadata line as the timestamp so it
         // never adds a row or chip to the card.
-        let mut ts = format!("• {relative}");
+        let base_format = egui::TextFormat::simple(
+            egui::FontId::proportional(10.0_f32),
+            crate::theme::text_secondary(is_dark),
+        );
+        let mut ts_job = egui::text::LayoutJob::default();
         if let Some(source) = source.filter(|s| !s.is_empty()) {
-            ts.push_str(" • ");
-            ts.push_str(source);
+            ts_job.append(&format!("• {relative} • "), 0.0, base_format.clone());
+            super::search_highlight::append_highlighted_segment(
+                &mut ts_job,
+                source,
+                search_query,
+                base_format,
+                is_dark,
+            );
+        } else {
+            ts_job.append(&format!("• {relative}"), 0.0, base_format);
         }
-        let ts_text = egui::RichText::new(ts)
-            .size(10.0_f32)
-            .color(crate::theme::text_secondary(is_dark));
-        let galley = egui::WidgetText::from(ts_text).into_galley(
+        let galley = egui::WidgetText::from(ts_job).into_galley(
             ui,
             Some(egui::TextWrapMode::Extend),
             f32::INFINITY,
@@ -409,151 +419,106 @@ impl ClipboardApp {
         Some(format!("via {short}"))
     }
 
-    fn render_text_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let embedded = item.embedded_colors();
-        let color_hint = match embedded.len() {
-            0 => None,
-            1 => Some(format!("• {} 1 color", icons::PALETTE)),
-            n => Some(format!("• {} {n} colors", icons::PALETTE)),
-        };
-        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Text);
-        crate::theme::render_pill_tag(ui, icons::FILE_TEXT, "Text", text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, color_hint.as_deref(), item, source, is_dark, now);
-    }
-
-    fn render_url_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let host = item.url_host().unwrap_or_else(|| "link".to_string());
-        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Url);
-        crate::theme::render_pill_tag(ui, icons::LINK, "Link", text_c, bg_c, stroke_c);
-        let meta = format!("• {host}");
-        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
-    }
-
-    fn render_code_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        code_meta: Option<super::CodeCardMeta>,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let (lang, line_count) = code_meta.map_or_else(
-            || (item.code_language(), item.content.lines().count()),
-            |meta| (meta.lang, meta.line_count),
-        );
-        let (icon, lang_name) = lang.map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
-        let embedded = item.embedded_colors();
-        let color_hint = match embedded.len() {
-            0 => String::new(),
-            1 => format!(" • {} 1 color", icons::PALETTE),
-            n => format!(" • {} {n} colors", icons::PALETTE),
-        };
-        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Code);
-        crate::theme::render_pill_tag(ui, icon, lang_name, text_c, bg_c, stroke_c);
-        let meta = format!("• {line_count} lines{color_hint}");
-        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
-    }
-
-    fn render_color_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let hex = item
-            .parsed_color()
-            .map_or_else(|| item.content.clone(), crate::color::ParsedColor::to_hex);
-        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Color);
-        crate::theme::render_pill_tag(ui, icons::PALETTE, "Color", text_c, bg_c, stroke_c);
-        let meta = format!("• {hex}");
-        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
-    }
-
-    fn render_secret_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let (text_c, bg_c, stroke_c) =
-            crate::theme::category_pill_colors(is_dark, ItemKind::Secret);
-        crate::theme::render_pill_tag(ui, icons::LOCK, "Secret", text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, None, item, source, is_dark, now);
-    }
-
-    fn render_image_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let dims = match (item.width, item.height) {
-            (Some(w), Some(h)) => format!("Image ({w}x{h})"),
-            _ => "Image".to_string(),
-        };
-        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Image);
-        crate::theme::render_pill_tag(ui, icons::IMAGE, &dims, text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, None, item, source, is_dark, now);
-    }
-
-    fn render_files_badge(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) {
-        let count = item.file_refs().len();
-        let meta = if count == 1 {
-            "• 1 item".to_string()
-        } else {
-            format!("• {count} items")
-        };
-        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, ItemKind::Files);
-        crate::theme::render_pill_tag(ui, icons::FOLDER, "Files", text_c, bg_c, stroke_c);
-        Self::render_badge_meta(ui, Some(&meta), item, source, is_dark, now);
-    }
-
     fn render_item_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
+        search_query: &str,
         state: ItemRenderState<'_>,
     ) {
         let source = Self::source_segment(item, &state);
-        let source = source.as_deref();
+        let meta = Self::render_kind_pill_and_meta(ui, item, code_meta, state.is_dark);
+        Self::render_badge_meta(
+            ui,
+            meta.as_deref(),
+            item,
+            source.as_deref(),
+            search_query,
+            state.is_dark,
+            state.now,
+        );
+    }
+
+    fn render_kind_pill_and_meta(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
+        is_dark: bool,
+    ) -> Option<String> {
         match item.kind {
-            ItemKind::Text => Self::render_text_badge(ui, item, source, state.is_dark, state.now),
-            ItemKind::Url => Self::render_url_badge(ui, item, source, state.is_dark, state.now),
+            ItemKind::Text => {
+                let embedded = item.embedded_colors();
+                let color_hint = match embedded.len() {
+                    0 => None,
+                    1 => Some(format!("• {} 1 color", icons::PALETTE)),
+                    n => Some(format!("• {} {n} colors", icons::PALETTE)),
+                };
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Text);
+                crate::theme::render_pill_tag(ui, icons::FILE_TEXT, "Text", text_c, bg_c, stroke_c);
+                color_hint
+            }
+            ItemKind::Url => {
+                let host = item.url_host().unwrap_or_else(|| "link".to_string());
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Url);
+                crate::theme::render_pill_tag(ui, icons::LINK, "Link", text_c, bg_c, stroke_c);
+                Some(format!("• {host}"))
+            }
             ItemKind::Code => {
-                Self::render_code_badge(ui, item, code_meta, source, state.is_dark, state.now);
+                let (lang, line_count) = code_meta.map_or_else(
+                    || (item.code_language(), item.content.lines().count()),
+                    |meta| (meta.lang, meta.line_count),
+                );
+                let (icon, lang_name) =
+                    lang.map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
+                let embedded = item.embedded_colors();
+                let color_hint = match embedded.len() {
+                    0 => String::new(),
+                    1 => format!(" • {} 1 color", icons::PALETTE),
+                    n => format!(" • {} {n} colors", icons::PALETTE),
+                };
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Code);
+                crate::theme::render_pill_tag(ui, icon, lang_name, text_c, bg_c, stroke_c);
+                Some(format!("• {line_count} lines{color_hint}"))
             }
             ItemKind::Color => {
-                Self::render_color_badge(ui, item, source, state.is_dark, state.now);
+                let hex = item
+                    .parsed_color()
+                    .map_or_else(|| item.content.clone(), crate::color::ParsedColor::to_hex);
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Color);
+                crate::theme::render_pill_tag(ui, icons::PALETTE, "Color", text_c, bg_c, stroke_c);
+                Some(format!("• {hex}"))
             }
             ItemKind::Files => {
-                Self::render_files_badge(ui, item, source, state.is_dark, state.now);
+                let count = item.file_refs().len();
+                let meta = if count == 1 {
+                    "• 1 item".to_string()
+                } else {
+                    format!("• {count} items")
+                };
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Files);
+                crate::theme::render_pill_tag(ui, icons::FOLDER, "Files", text_c, bg_c, stroke_c);
+                Some(meta)
             }
             ItemKind::Secret => {
-                Self::render_secret_badge(ui, item, source, state.is_dark, state.now);
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Secret);
+                crate::theme::render_pill_tag(ui, icons::LOCK, "Secret", text_c, bg_c, stroke_c);
+                None
             }
             ItemKind::Image => {
-                Self::render_image_badge(ui, item, source, state.is_dark, state.now);
+                let dims = match (item.width, item.height) {
+                    (Some(w), Some(h)) => format!("Image ({w}x{h})"),
+                    _ => "Image".to_string(),
+                };
+                let (text_c, bg_c, stroke_c) =
+                    crate::theme::category_pill_colors(is_dark, ItemKind::Image);
+                crate::theme::render_pill_tag(ui, icons::IMAGE, &dims, text_c, bg_c, stroke_c);
+                None
             }
         }
     }
@@ -702,7 +667,7 @@ impl ClipboardApp {
         }
 
         if !state.is_minimal || state.is_selected {
-            Self::render_item_badge(ui, item, code_meta, state);
+            Self::render_item_badge(ui, item, code_meta, search_query, state);
         }
     }
 
@@ -1262,6 +1227,8 @@ impl ClipboardApp {
                         egui::RichText::new(&display_text).monospace().size(11.5),
                     ));
                 }
+
+                Self::render_match_count_hint(ui, &item.content, search_query, is_dark);
             });
 
         action
@@ -1744,6 +1711,26 @@ impl ClipboardApp {
         action
     }
 
+    fn render_match_count_hint(
+        ui: &mut egui::Ui,
+        content: &str,
+        search_query: &str,
+        is_dark: bool,
+    ) {
+        if search_query.trim().is_empty() {
+            return;
+        }
+        let count = super::search_highlight::count_case_insensitive_matches(content, search_query);
+        if count > 1 {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(format!("{count} matches"))
+                    .size(10.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+    }
+
     fn render_text_content(ui: &mut egui::Ui, content: &str, search_query: &str, is_dark: bool) {
         let preview =
             super::search_highlight::format_preview_for_search(content, search_query, 180);
@@ -1758,6 +1745,7 @@ impl ClipboardApp {
             is_dark,
             egui::TextWrapMode::Wrap,
         );
+        Self::render_match_count_hint(ui, content, search_query, is_dark);
     }
 
     fn image_preview_size(width: Option<u32>, height: Option<u32>) -> egui::Vec2 {

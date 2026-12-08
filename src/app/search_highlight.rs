@@ -27,6 +27,37 @@ fn strip_invisible_chars(content: &str) -> Cow<'_, str> {
     }
 }
 
+/// Counts all non-overlapping case-insensitive occurrences of `query` in `text`.
+///
+/// Uses a zero-allocation ASCII byte scan in the common case.
+#[must_use]
+pub(super) fn count_case_insensitive_matches(text: &str, query: &str) -> usize {
+    let query = query.trim();
+    if query.is_empty() || text.is_empty() {
+        return 0;
+    }
+    if query.is_ascii() {
+        let needle = query.as_bytes();
+        let hay = text.as_bytes();
+        if needle.len() > hay.len() {
+            return 0;
+        }
+        let mut count = 0;
+        let mut i = 0;
+        let limit = hay.len() - needle.len();
+        while i <= limit {
+            if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+                count += 1;
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+        return count;
+    }
+    find_case_insensitive_ranges(text, query).len()
+}
+
 /// Returns whether `text` contains `query` case-insensitively (after trimming `query`).
 #[must_use]
 pub(super) fn has_case_insensitive_match(text: &str, query: &str) -> bool {
@@ -166,56 +197,92 @@ pub(super) fn format_preview_for_search(
         return format_plain_prefix(&cleaned, max_chars);
     };
 
-    let match_start_char = cleaned[..match_start_byte].chars().count();
-    let match_end_char = cleaned[..match_end_byte].chars().count();
-
-    // If the first match is already completely visible in the normal prefix, keep the
-    // unshifted prefix so cards don't jump unnecessarily.
-    if match_end_char <= max_chars {
+    // If the first `max_chars` characters already cover the entire first match (or the whole
+    // string fits within `max_chars`), keep the unshifted prefix without scanning further.
+    let prefix_end_byte = cleaned
+        .char_indices()
+        .nth(max_chars)
+        .map_or(cleaned.len(), |(byte_idx, _)| byte_idx);
+    if match_end_byte <= prefix_end_byte {
         return format_plain_prefix(&cleaned, max_chars);
     }
 
-    let chars: Vec<char> = cleaned.chars().collect();
-    let total_chars = chars.len();
-    if total_chars <= max_chars {
-        return cleaned.into_owned();
-    }
-
-    let match_len_chars = match_end_char.saturating_sub(match_start_char);
+    // Shift in O(max_chars) without collecting the entire string into a Vec<char>.
+    let match_len_chars = cleaned[match_start_byte..match_end_byte].chars().count();
     let context_before = max_chars.saturating_sub(match_len_chars) / 3;
-    let max_start = total_chars.saturating_sub(max_chars);
-    let mut start_char = match_start_char
-        .saturating_sub(context_before)
-        .min(max_start);
+    let mut start_byte = walk_back_chars(&cleaned, match_start_byte, context_before);
 
     // Gently snap forward to a word boundary when shifting into prose so the preview
     // doesn't start mid-word, while keeping the match comfortably in view.
-    if start_char > 0 && start_char < match_start_char {
-        let max_snap = (match_start_char - start_char).min(12);
-        for offset in 0..max_snap {
-            if chars[start_char + offset].is_whitespace() {
-                let next_non_ws = (start_char + offset + 1..match_start_char)
-                    .find(|&idx| !chars[idx].is_whitespace());
-                if let Some(snapped) = next_non_ws {
-                    start_char = snapped;
-                }
-                break;
-            }
-        }
+    if start_byte > 0 && start_byte < match_start_byte {
+        start_byte = snap_forward_to_word_start(&cleaned, start_byte, match_start_byte, 12);
     }
 
-    let end_char = (start_char + max_chars).min(total_chars);
-    let mut out = String::with_capacity(max_chars * 4 + 6);
-    if start_char > 0 {
+    let (end_byte, taken_chars) = walk_forward_chars(&cleaned, start_byte, max_chars);
+    // If we hit the end of the string with spare room, pull `start_byte` back so the
+    // preview uses the full `max_chars` budget.
+    if end_byte == cleaned.len() && taken_chars < max_chars && start_byte > 0 {
+        start_byte = walk_back_chars(&cleaned, start_byte, max_chars - taken_chars);
+    }
+
+    let mut out = String::with_capacity(end_byte.saturating_sub(start_byte) + 6);
+    if start_byte > 0 {
         out.push('…');
     }
-    for &ch in &chars[start_char..end_char] {
-        out.push(ch);
-    }
-    if end_char < total_chars {
+    out.push_str(&cleaned[start_byte..end_byte]);
+    if end_byte < cleaned.len() {
         out.push('…');
     }
     out
+}
+
+/// Walks backwards up to `count` UTF-8 characters from `from_byte`, returning the resulting byte offset.
+fn walk_back_chars(text: &str, from_byte: usize, count: usize) -> usize {
+    if count == 0 || from_byte == 0 {
+        return from_byte;
+    }
+    let mut pos = from_byte;
+    for (idx, (byte_pos, _)) in text[..from_byte].char_indices().rev().enumerate() {
+        pos = byte_pos;
+        if idx + 1 >= count {
+            break;
+        }
+    }
+    pos
+}
+
+/// Walks forward up to `count` UTF-8 characters from `from_byte`, returning `(end_byte, chars_taken)`.
+fn walk_forward_chars(text: &str, from_byte: usize, count: usize) -> (usize, usize) {
+    let mut taken = 0;
+    for (rel_byte, ch) in text[from_byte..].char_indices() {
+        taken += 1;
+        if taken == count {
+            return (from_byte + rel_byte + ch.len_utf8(), taken);
+        }
+    }
+    (text.len(), taken)
+}
+
+/// Advances `start_byte` up to `max_lookahead` chars to the start of the next word before `limit_byte`.
+fn snap_forward_to_word_start(
+    text: &str,
+    start_byte: usize,
+    limit_byte: usize,
+    max_lookahead: usize,
+) -> usize {
+    let mut saw_ws = false;
+    for (idx, (rel_byte, ch)) in text[start_byte..limit_byte].char_indices().enumerate() {
+        if saw_ws {
+            if !ch.is_whitespace() {
+                return start_byte + rel_byte;
+            }
+        } else if idx >= max_lookahead {
+            break;
+        } else if ch.is_whitespace() {
+            saw_ws = true;
+        }
+    }
+    start_byte
 }
 
 /// Strips invisible format characters and takes the first `max_chars` characters,
@@ -288,7 +355,11 @@ pub(super) fn build_code_preview_for_search(
 
     let mut out_lines: Vec<Cow<'_, str>> = Vec::with_capacity(end_line - start_line + 2);
     if start_line > 0 {
-        out_lines.push(Cow::Borrowed("// ... (earlier lines)"));
+        if let Some(match_idx) = first_match_line {
+            out_lines.push(Cow::Owned(format!("// ... (line {})", match_idx + 1)));
+        } else {
+            out_lines.push(Cow::Borrowed("// ... (earlier lines)"));
+        }
     }
     for &line in &all_lines[start_line..end_line] {
         if line.chars().count() > MAX_CODE_LINE_CHARS_FOR_SEARCH
@@ -310,20 +381,19 @@ pub(super) fn build_code_preview_for_search(
     out_lines.join("\n")
 }
 
-/// Builds an `egui::text::LayoutJob` with all case-insensitive occurrences of `query`
-/// highlighted using the theme's search-highlight colors.
-#[must_use]
-pub(super) fn build_highlighted_job(
+/// Appends `text` onto an existing `LayoutJob`, highlighting all case-insensitive
+/// occurrences of `query` using the theme's search-highlight colors.
+pub(super) fn append_highlighted_segment(
+    job: &mut egui::text::LayoutJob,
     text: &str,
     query: &str,
     base_format: egui::TextFormat,
     is_dark: bool,
-) -> egui::text::LayoutJob {
+) {
     let ranges = find_case_insensitive_ranges(text, query);
-    let mut job = egui::text::LayoutJob::default();
     if ranges.is_empty() {
         job.append(text, 0.0, base_format);
-        return job;
+        return;
     }
 
     let (text_color, bg_color) = crate::theme::search_highlight_colors(is_dark);
@@ -342,6 +412,19 @@ pub(super) fn build_highlighted_job(
     if cursor < text.len() {
         job.append(&text[cursor..], 0.0, base_format);
     }
+}
+
+/// Builds an `egui::text::LayoutJob` with all case-insensitive occurrences of `query`
+/// highlighted using the theme's search-highlight colors.
+#[must_use]
+pub(super) fn build_highlighted_job(
+    text: &str,
+    query: &str,
+    base_format: egui::TextFormat,
+    is_dark: bool,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    append_highlighted_segment(&mut job, text, query, base_format, is_dark);
     job
 }
 
@@ -506,9 +589,17 @@ mod tests {
         }
         let code = lines.join("\n");
         let preview = build_code_preview_for_search(&code, "target_secret_fn", 8);
-        assert!(preview.starts_with("// ... (earlier lines)\n"));
+        assert!(preview.starts_with("// ... (line 22)\n"));
         assert!(preview.contains("target_secret_fn"));
         assert!(preview.ends_with("\n// ... (more lines)"));
+    }
+
+    #[test]
+    fn test_count_case_insensitive_matches_ascii_and_unicode() {
+        assert_eq!(count_case_insensitive_matches("foo FOO Foo", "foo"), 3);
+        assert_eq!(count_case_insensitive_matches("aaaa", "aa"), 2);
+        assert_eq!(count_case_insensitive_matches("Café and CAFÉ", "café"), 2);
+        assert_eq!(count_case_insensitive_matches("hello", ""), 0);
     }
 
     #[test]

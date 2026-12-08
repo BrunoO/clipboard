@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Quick Transform global hotkey:** Added an optional global shortcut in **Settings → Global Shortcuts** (disabled by default) to run a preferred transform on the latest clipboard entry (or the selected card when the window is open) and auto-paste the result without recording a duplicate in history. Supports separate pickers for **Text / code / URL** entries (default: **Prepare Code for AI**, selectable across all built-in transforms and custom text Rhai scripts) and **Image** entries (optional custom image Rhai script), while skipping masked secrets and file references.
 
+### Changed
+- **Search & highlight UX:** Highlighted matching `via <app>` source metadata on cards, added a live match count (`N matches`) in the search bar, added per-entry match counts on Text/Code cards and exact line numbers (`// ... (line N)`) on shifted code previews, and switched long-entry preview shifting to O(`max_chars`) UTF-8 slicing without full-string `Vec<char>` allocations.
+
 ## [0.7.1] - 2026-12-08
 
 ### Added

@@ -441,7 +441,18 @@ impl ClipboardApp {
                             .color(crate::theme::text_secondary(is_dark))
                             .size(13.0_f32),
                     );
-                    let trailing_width = 38.0_f32;
+                    let has_query = !self.search_query.trim().is_empty();
+                    let count_text = if has_query {
+                        let n = self.filtered_indices.len();
+                        if n == 1 {
+                            "1 match".to_string()
+                        } else {
+                            format!("{n} matches")
+                        }
+                    } else {
+                        String::new()
+                    };
+                    let trailing_width = if has_query { 96.0_f32 } else { 38.0_f32 };
                     let edit_width = (ui.available_width() - trailing_width).max(60.0);
                     let search_box = ui.add(
                         egui::TextEdit::singleline(&mut self.search_query)
@@ -480,16 +491,25 @@ impl ClipboardApp {
                                 )
                                 .on_hover_text("Press ESC to dismiss window");
                             });
-                    } else if ui
-                        .add(
-                            egui::Button::new(icons::button_icon(icons::X))
-                                .frame(false)
-                                .min_size(egui::vec2(20.0, 20.0)),
-                        )
-                        .on_hover_text("Clear search (ESC)")
-                        .clicked()
-                    {
-                        self.search_query.clear();
+                    } else {
+                        if has_query {
+                            ui.label(
+                                egui::RichText::new(count_text)
+                                    .size(10.0_f32)
+                                    .color(crate::theme::text_secondary(is_dark)),
+                            );
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(icons::button_icon(icons::X))
+                                    .frame(false)
+                                    .min_size(egui::vec2(20.0, 20.0)),
+                            )
+                            .on_hover_text("Clear search (ESC)")
+                            .clicked()
+                        {
+                            self.search_query.clear();
+                        }
                     }
 
                     if self.focus_search_input {
