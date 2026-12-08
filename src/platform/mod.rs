@@ -736,7 +736,22 @@ pub(crate) fn windows_font_candidates(windir: Option<&str>) -> Vec<std::path::Pa
         .filter(|s| !s.is_empty())
         .unwrap_or(r"C:\Windows");
     let fonts_dir = std::path::PathBuf::from(base).join("Fonts");
-    ["segoeui.ttf", "segoeuil.ttf", "arial.ttf"]
+    ["segoeui.ttf", "seguisb.ttf", "arial.ttf"]
+        .into_iter()
+        .map(|name| fonts_dir.join(name))
+        .collect()
+}
+
+/// Builds candidate symbol/emoji fallback font paths under the Windows `Fonts` directory.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) fn windows_symbol_font_candidates(windir: Option<&str>) -> Vec<std::path::PathBuf> {
+    let base = windir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(r"C:\Windows");
+    let fonts_dir = std::path::PathBuf::from(base).join("Fonts");
+    ["seguisym.ttf", "seguiemj.ttf"]
         .into_iter()
         .map(|name| fonts_dir.join(name))
         .collect()
@@ -777,6 +792,39 @@ pub(crate) fn system_font_candidates() -> Vec<std::path::PathBuf> {
         .into_iter()
         .map(std::path::PathBuf::from)
         .collect()
+    }
+}
+
+/// Returns secondary symbol/emoji fallback font paths for the current platform.
+#[must_use]
+pub(crate) fn system_symbol_font_candidates() -> Vec<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let windir = std::env::var("WINDIR")
+            .ok()
+            .or_else(|| std::env::var("SystemRoot").ok());
+        windows_symbol_font_candidates(windir.as_deref())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Platform-tuned scale factor applied to the primary system UI font.
+///
+/// On Windows, `egui`'s unhinted `ab_glyph` rasterizer renders `segoeui.ttf` slightly
+/// thinner than DirectWrite/ClearType at 100%–125% scaling; a modest 4% optical bump
+/// improves legibility without changing the overall layout geometry.
+#[must_use]
+pub(crate) const fn system_font_scale() -> f32 {
+    #[cfg(target_os = "windows")]
+    {
+        1.04
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        1.0
     }
 }
 

@@ -113,7 +113,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "CipherClipboard",
         native_options,
         Box::new(move |cc| {
-            setup_egui_context(&cc.egui_ctx, settings.theme);
+            let font_summary = setup_egui_context(&cc.egui_ctx, settings.theme);
+            log_font_and_display_diagnostics(&cc.egui_ctx, &font_summary);
 
             // Register root viewport native handle and OS activation / reopen observers
             platform::register_main_window(cc);
@@ -258,12 +259,15 @@ fn build_native_options() -> eframe::NativeOptions {
 }
 
 /// Configures fonts, icon packs, and platform-adaptive HIG theme for the egui context.
-fn setup_egui_context(ctx: &egui::Context, theme_mode: settings::AppThemeMode) {
+fn setup_egui_context(
+    ctx: &egui::Context,
+    theme_mode: settings::AppThemeMode,
+) -> theme::LoadedFontsSummary {
     // Probe native system fonts (San Francisco, Segoe UI) and register Material icons
     // Register outlined before filled so outline is the default fallback for inline icons,
     // while filled remains available explicitly (e.g. for selected/active states).
     let mut fonts = egui::FontDefinitions::default();
-    theme::setup_fonts(&mut fonts);
+    let font_summary = theme::setup_fonts(&mut fonts);
     ctx.set_fonts(fonts);
     let mut outlined = egui_material_icons::font_insert_outlined();
     outlined.data.tweak.scale = 1.20;
@@ -277,6 +281,41 @@ fn setup_egui_context(ctx: &egui::Context, theme_mode: settings::AppThemeMode) {
     // Apply platform-adaptive HIG visuals (Dark or Light)
     let is_dark = theme_mode.resolve(ctx);
     theme::setup_theme(ctx, is_dark);
+    font_summary
+}
+
+/// Logs the resolved system fonts and display DPI scaling metrics at startup.
+fn log_font_and_display_diagnostics(ctx: &egui::Context, font_summary: &theme::LoadedFontsSummary) {
+    let fallbacks_display: Vec<String> = font_summary
+        .fallbacks
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    if let Some(primary) = &font_summary.primary {
+        logging::log_message(
+            "INFO",
+            &format!(
+                "Fonts initialized: primary={}, scale={:.2}, fallbacks=[{}]",
+                primary.display(),
+                font_summary.scale,
+                fallbacks_display.join(", ")
+            ),
+        );
+    } else {
+        logging::log_message(
+            "WARN",
+            "Fonts initialized: no system UI font found; using bundled egui default font",
+        );
+    }
+    logging::log_message(
+        "INFO",
+        &format!(
+            "Display scaling: pixels_per_point={:.2}, native_pixels_per_point={:?}, zoom_factor={:.2}",
+            ctx.pixels_per_point(),
+            ctx.native_pixels_per_point(),
+            ctx.zoom_factor()
+        ),
+    );
 }
 
 /// CI smoke-test hook (active in debug builds only; a no-op in release builds).

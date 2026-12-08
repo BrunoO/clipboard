@@ -7,12 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-08
+
 ### Added
 - **Search match highlighting and long-entry preview shifting:** History search now highlights matching text in visible cards (plain text, URLs, syntax-highlighted code, colors, file lists, image OCR snippets, QR payloads, labels, and notes) using WCAG AAA contrast colors in both dark and light modes. When a match falls beyond the normal preview cutoff in long text, long URLs, multi-line or minified code, or multi-file entries, the card preview automatically shifts around the match so users can verify matches at a glance. Secret content, OCR secret warnings, and static fallback labels are never highlighted.
 - **Single-line OCR snippet on image cards:** Image cards with indexed OCR text now show a single-line preview (`🔍 <snippet…>`) centered around the active search match (suppressed whenever `ocr_looks_secret` is set, falling back to `Searchable text` for QR-only images).
 - **macOS arm64 release packaging:** Added macOS Apple Silicon `.dmg` and `.zip` release artifacts and documented Gatekeeper quarantine removal in the README.
 
 ### Fixed
+- **Windows font rendering and DPI scaling:** Embedded a `PerMonitorV2` DPI-awareness application manifest in Windows builds, replaced the `segoeuil.ttf` (Light) fallback with `seguisb.ttf` (Semibold), registered Windows symbol/emoji fallback fonts (`seguisym.ttf`, `seguiemj.ttf`), applied a 4% optical font scale adjustment on Windows for unhinted `egui` rasterization, and logged loaded fonts and display scaling metrics at startup.
 - **Windows FFI build:** Wrapped Win32 FFI calls inside `unsafe` blocks in `activate_found_window`.
 
 ## [0.7.0] - 2026-12-06
@@ -74,7 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/BrunoO/clipboard/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/BrunoO/clipboard/compare/v0.6.0...v0.6.2
 [0.6.0]: https://github.com/BrunoO/clipboard/compare/v0.5.0...v0.6.0

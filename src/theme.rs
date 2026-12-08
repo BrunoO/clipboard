@@ -71,26 +71,70 @@ pub(crate) fn setup_theme(ctx: &egui::Context, is_dark: bool) {
     ctx.set_visuals(visuals);
 }
 
+/// Summary of system fonts loaded during startup, used for diagnostics logging.
+#[derive(Debug)]
+pub(crate) struct LoadedFontsSummary {
+    pub(crate) primary: Option<std::path::PathBuf>,
+    pub(crate) scale: f32,
+    pub(crate) fallbacks: Vec<std::path::PathBuf>,
+}
+
 /// Probes for native system fonts (San Francisco on macOS, Segoe UI on Windows, `DejaVu` Sans on Linux)
 /// and registers them into `FontDefinitions` as the primary proportional font family,
-/// while keeping Material Symbols icon glyphs as fallbacks.
-pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) {
+/// along with platform symbol/emoji fallbacks, while keeping Material Symbols icon glyphs intact.
+pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
+    let scale = crate::platform::system_font_scale();
+    let mut primary = None;
+    let mut proportional_insert_idx = 0;
+
     for path in crate::platform::system_font_candidates() {
         if path.exists() {
             if let Ok(bytes) = std::fs::read(&path) {
                 let font_name = "system_ui".to_owned();
-                fonts
-                    .font_data
-                    .insert(font_name.clone(), FontData::from_owned(bytes).into());
+                let mut font_data = FontData::from_owned(bytes);
+                font_data.tweak.scale = scale;
+                fonts.font_data.insert(font_name.clone(), font_data.into());
                 if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
                     family.insert(0, font_name.clone());
+                    proportional_insert_idx = 1;
                 }
                 if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
                     mono.push(font_name);
                 }
+                primary = Some(path);
                 break;
             }
         }
+    }
+
+    let mut fallbacks = Vec::new();
+    for (idx, path) in crate::platform::system_symbol_font_candidates()
+        .into_iter()
+        .enumerate()
+    {
+        if path.exists() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                let font_name = format!("system_symbol_{idx}");
+                let mut font_data = FontData::from_owned(bytes);
+                font_data.tweak.scale = scale;
+                fonts.font_data.insert(font_name.clone(), font_data.into());
+                if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+                    let pos = proportional_insert_idx.min(family.len());
+                    family.insert(pos, font_name.clone());
+                    proportional_insert_idx += 1;
+                }
+                if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+                    mono.push(font_name);
+                }
+                fallbacks.push(path);
+            }
+        }
+    }
+
+    LoadedFontsSummary {
+        primary,
+        scale,
+        fallbacks,
     }
 }
 
@@ -1069,10 +1113,16 @@ mod tests {
         assert_eq!(custom.len(), 3);
         assert!(custom[0].to_string_lossy().starts_with(r"D:\WinOS"));
         assert!(custom[0].ends_with("segoeui.ttf"));
+        assert!(custom[1].ends_with("seguisb.ttf"));
 
         let fallback = crate::platform::windows_font_candidates(None);
         assert!(fallback[0].to_string_lossy().starts_with(r"C:\Windows"));
         assert!(fallback[2].ends_with("arial.ttf"));
+
+        let symbols = crate::platform::windows_symbol_font_candidates(Some(r"D:\WinOS"));
+        assert_eq!(symbols.len(), 2);
+        assert!(symbols[0].ends_with("seguisym.ttf"));
+        assert!(symbols[1].ends_with("seguiemj.ttf"));
     }
 
     #[test]
