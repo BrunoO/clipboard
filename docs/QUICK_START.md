@@ -7,8 +7,11 @@ and reuse them later. Your history is stored in an encrypted local vault.
 
 1. Copy some text, a link, a code snippet, a color, or an image in any app.
 2. Open CipherClipboard. The copied item should appear at the top of the list.
-3. Use the search box to find an older item. The tabs narrow the list to types
-   such as **Text**, **Links**, **Code**, **Colors**, **Images**, and **Pinned**.
+3. Use the search box to find an older item. Space-separated terms match
+   entries containing all terms across content, labels, notes, and source apps
+   (for example, `chrome invoice`), and `"quoted phrases"` match exact text.
+   The tabs narrow the list to types such as **Text**, **Links**, **Code**,
+   **Colors**, **Images**, and **Pinned**.
 4. Select an item or use its **Copy** button to put it back on the clipboard.
    Paste it into the app you are working in.
 

@@ -2840,12 +2840,18 @@ fn compute_filtered_indices(
     filter: ContentFilter,
     search_query: &str,
 ) -> std::sync::Arc<[usize]> {
-    let query_lower = search_query.trim().to_lowercase();
+    let terms_lower: Vec<String> = search_highlight::parse_search_terms(search_query)
+        .into_iter()
+        .map(|term| term.to_lowercase())
+        .collect();
     items
         .iter()
         .enumerate()
         .filter_map(|(idx, item)| {
-            if !query_lower.is_empty() && !item_matches_search_query(item, &query_lower) {
+            if !terms_lower
+                .iter()
+                .all(|term| item_matches_search_query(item, term))
+            {
                 return None;
             }
             let matches = match filter {
@@ -3854,5 +3860,55 @@ mod tests {
             app.resolve_quick_transform_target().map(|i| i.id),
             Some(newer_id)
         );
+    }
+
+    #[test]
+    fn test_multi_term_and_search_with_quoted_phrases_and_secret_privacy() {
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let chrome = crate::platform::SourceApp {
+            name: "Google Chrome".to_string(),
+            id: "com.google.Chrome".to_string(),
+        };
+        let safari = crate::platform::SourceApp {
+            name: "Safari".to_string(),
+            id: "com.apple.Safari".to_string(),
+        };
+        let id1 = app
+            .db
+            .insert_with_excel_source("Invoice #42 total due", false, Some(&chrome))
+            .unwrap()
+            .unwrap();
+        let _id2 = app
+            .db
+            .insert_with_excel_source("Invoice #99 paid", false, Some(&safari))
+            .unwrap()
+            .unwrap();
+        let secret_id = app.db.insert("ghp_secret_invoice_token").unwrap().unwrap();
+        app.db.set_item_secret(secret_id, true).unwrap();
+        app.db
+            .set_item_annotation(secret_id, Some("Chrome token"), None)
+            .unwrap();
+        app.refresh_items();
+
+        // Cross-field AND search: matches source_app ("Chrome") + content ("invoice").
+        // Must NOT match the secret entry even though its label has "Chrome" and its raw secret has "invoice".
+        app.search_query = "chrome invoice".to_string();
+        app.rebuild_filtered_indices();
+        let matched_ids: Vec<i64> = app
+            .filtered_indices
+            .iter()
+            .map(|&idx| app.items[idx].id)
+            .collect();
+        assert_eq!(matched_ids, vec![id1]);
+
+        // Quoted phrase requires exact contiguous substring.
+        app.search_query = r#""total due""#.to_string();
+        app.rebuild_filtered_indices();
+        assert_eq!(app.filtered_indices.len(), 1);
+        assert_eq!(app.items[app.filtered_indices[0]].id, id1);
+
+        app.search_query = r#""due total""#.to_string();
+        app.rebuild_filtered_indices();
+        assert!(app.filtered_indices.is_empty());
     }
 }

@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-08
+
 ### Added
+- **Multi-term (AND) search with quoted phrases:** History search now splits space-separated terms and requires every term to match across an entry's searchable fields (e.g., `chrome invoice` matches source app + content, while `"connection refused"` matches an exact contiguous phrase). All matched terms are highlighted, overlapping spans are merged cleanly, code previews center on the line matching the most terms, and masked secret values remain unsearchable.
 - **Quick Transform global hotkey:** Added an optional global shortcut in **Settings → Global Shortcuts** (disabled by default) to run a preferred transform on the latest clipboard entry (or the selected card when the window is open) and auto-paste the result without recording a duplicate in history. Supports separate pickers for **Text / code / URL** entries (default: **Prepare Code for AI**, selectable across all built-in transforms and custom text Rhai scripts) and **Image** entries (optional custom image Rhai script), while skipping masked secrets and file references.
 
 ### Changed
@@ -83,7 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/BrunoO/clipboard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/BrunoO/clipboard/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/BrunoO/clipboard/compare/v0.6.0...v0.6.2

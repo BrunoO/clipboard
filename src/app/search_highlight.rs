@@ -27,17 +27,55 @@ fn strip_invisible_chars(content: &str) -> Cow<'_, str> {
     }
 }
 
-/// Counts all non-overlapping case-insensitive occurrences of `query` in `text`.
-///
-/// Uses a zero-allocation ASCII byte scan in the common case.
+/// Splits a search query into terms on whitespace, preserving `"quoted phrases"`
+/// as single contiguous terms (an unclosed trailing quote still yields its phrase).
 #[must_use]
-pub(super) fn count_case_insensitive_matches(text: &str, query: &str) -> usize {
-    let query = query.trim();
-    if query.is_empty() || text.is_empty() {
+pub(super) fn parse_search_terms(query: &str) -> Vec<String> {
+    let mut terms = Vec::new();
+    let mut chars = query.trim().chars().peekable();
+
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        if ch == '"' {
+            chars.next();
+            let mut phrase = String::new();
+            for c in chars.by_ref() {
+                if c == '"' {
+                    break;
+                }
+                phrase.push(c);
+            }
+            let trimmed = phrase.trim();
+            if !trimmed.is_empty() {
+                terms.push(trimmed.to_string());
+            }
+        } else {
+            let mut word = String::new();
+            while let Some(&c) = chars.peek() {
+                if c.is_whitespace() || c == '"' {
+                    break;
+                }
+                word.push(c);
+                chars.next();
+            }
+            if !word.is_empty() {
+                terms.push(word);
+            }
+        }
+    }
+
+    terms
+}
+
+fn count_single_term_matches(text: &str, term: &str) -> usize {
+    if term.is_empty() || text.is_empty() {
         return 0;
     }
-    if query.is_ascii() {
-        let needle = query.as_bytes();
+    if term.is_ascii() {
+        let needle = term.as_bytes();
         let hay = text.as_bytes();
         if needle.len() > hay.len() {
             return 0;
@@ -55,39 +93,52 @@ pub(super) fn count_case_insensitive_matches(text: &str, query: &str) -> usize {
         }
         return count;
     }
+    find_single_term_ranges(text, term).len()
+}
+
+/// Counts all non-overlapping case-insensitive match spans for `query` (single or multi-term) in `text`.
+///
+/// Uses a zero-allocation ASCII byte scan in the common single-term case.
+#[must_use]
+pub(super) fn count_case_insensitive_matches(text: &str, query: &str) -> usize {
+    let terms = parse_search_terms(query);
+    if terms.is_empty() || text.is_empty() {
+        return 0;
+    }
+    if terms.len() == 1 {
+        return count_single_term_matches(text, &terms[0]);
+    }
     find_case_insensitive_ranges(text, query).len()
 }
 
-/// Returns whether `text` contains `query` case-insensitively (after trimming `query`).
-#[must_use]
-pub(super) fn has_case_insensitive_match(text: &str, query: &str) -> bool {
-    let query = query.trim();
-    if query.is_empty() {
+fn has_single_term_match(text: &str, term: &str) -> bool {
+    if term.is_empty() {
         return false;
     }
-    if query.is_ascii() {
-        let needle = query.as_bytes();
+    if term.is_ascii() {
+        let needle = term.as_bytes();
         return text
             .as_bytes()
             .windows(needle.len())
             .any(|w| w.eq_ignore_ascii_case(needle));
     }
-    text.to_lowercase().contains(&query.to_lowercase())
+    text.to_lowercase().contains(&term.to_lowercase())
 }
 
-/// Finds all non-overlapping case-insensitive match byte ranges `(start, end)` in `text`.
-///
-/// Returned byte offsets are guaranteed to lie on valid UTF-8 character boundaries of `text`,
-/// including for Unicode case-folding expansions such as `İ` or `ß`.
+/// Returns whether `text` contains any term of `query` case-insensitively.
 #[must_use]
-pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
-    let query = query.trim();
-    if query.is_empty() || text.is_empty() {
+pub(super) fn has_case_insensitive_match(text: &str, query: &str) -> bool {
+    let terms = parse_search_terms(query);
+    terms.iter().any(|term| has_single_term_match(text, term))
+}
+
+fn find_single_term_ranges(text: &str, term: &str) -> Vec<(usize, usize)> {
+    if term.is_empty() || text.is_empty() {
         return Vec::new();
     }
 
-    if query.is_ascii() {
-        let needle = query.as_bytes();
+    if term.is_ascii() {
+        let needle = term.as_bytes();
         let hay = text.as_bytes();
         if needle.len() > hay.len() {
             return Vec::new();
@@ -106,8 +157,8 @@ pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usiz
         return ranges;
     }
 
-    let query_lower = query.to_lowercase();
-    if query_lower.is_empty() {
+    let term_lower = term.to_lowercase();
+    if term_lower.is_empty() {
         return Vec::new();
     }
 
@@ -129,11 +180,11 @@ pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usiz
     let mut search_from = 0;
     let mut last_orig_end = 0;
     while search_from < lower.len() {
-        let Some(rel) = lower[search_from..].find(&query_lower) else {
+        let Some(rel) = lower[search_from..].find(&term_lower) else {
             break;
         };
         let match_start = search_from + rel;
-        let match_end = match_start + query_lower.len();
+        let match_end = match_start + term_lower.len();
         let orig_start = byte_to_orig[match_start].0;
         let orig_end = byte_to_orig[match_end - 1].1;
         if orig_start >= last_orig_end && orig_start < orig_end {
@@ -145,16 +196,50 @@ pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usiz
     ranges
 }
 
-/// Finds the first case-insensitive match byte range `(start, end)` in `text`.
+/// Finds all sorted, non-overlapping case-insensitive match byte ranges `(start, end)` in `text`
+/// across all parsed terms of `query` (merging overlapping term matches).
+///
+/// Returned byte offsets are guaranteed to lie on valid UTF-8 character boundaries of `text`,
+/// including for Unicode case-folding expansions such as `İ` or `ß`.
 #[must_use]
-pub(super) fn find_first_case_insensitive_range(text: &str, query: &str) -> Option<(usize, usize)> {
-    let query = query.trim();
-    if query.is_empty() || text.is_empty() {
+pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
+    let terms = parse_search_terms(query);
+    if terms.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    if terms.len() == 1 {
+        return find_single_term_ranges(text, &terms[0]);
+    }
+
+    let mut all = Vec::new();
+    for term in &terms {
+        all.extend(find_single_term_ranges(text, term));
+    }
+    if all.len() <= 1 {
+        return all;
+    }
+    all.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
+
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(all.len());
+    for (start, end) in all {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    merged
+}
+
+fn find_first_single_term_range(text: &str, term: &str) -> Option<(usize, usize)> {
+    if term.is_empty() || text.is_empty() {
         return None;
     }
 
-    if query.is_ascii() {
-        let needle = query.as_bytes();
+    if term.is_ascii() {
+        let needle = term.as_bytes();
         let hay = text.as_bytes();
         if needle.len() > hay.len() {
             return None;
@@ -167,7 +252,24 @@ pub(super) fn find_first_case_insensitive_range(text: &str, query: &str) -> Opti
         return None;
     }
 
-    find_case_insensitive_ranges(text, query).into_iter().next()
+    find_single_term_ranges(text, term).into_iter().next()
+}
+
+/// Finds the earliest case-insensitive match byte range `(start, end)` in `text`
+/// across all parsed terms of `query`.
+#[must_use]
+pub(super) fn find_first_case_insensitive_range(text: &str, query: &str) -> Option<(usize, usize)> {
+    let terms = parse_search_terms(query);
+    if terms.is_empty() || text.is_empty() {
+        return None;
+    }
+    if terms.len() == 1 {
+        return find_first_single_term_range(text, &terms[0]);
+    }
+    terms
+        .iter()
+        .filter_map(|term| find_first_single_term_range(text, term))
+        .min_by_key(|&(start, end)| (start, std::cmp::Reverse(end)))
 }
 
 /// Truncates `content` to at most `max_chars` visible characters, stripping invisible format chars.
@@ -340,9 +442,20 @@ pub(super) fn build_code_preview_for_search(
         return String::new();
     }
 
+    // Prefer the line matching the most distinct query terms (breaking ties by earliest line).
+    let terms = parse_search_terms(query);
     let first_match_line = all_lines
         .iter()
-        .position(|line| has_case_insensitive_match(line, query));
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            let matched = terms
+                .iter()
+                .filter(|term| has_single_term_match(line, term))
+                .count();
+            (matched > 0).then_some((idx, matched))
+        })
+        .max_by_key(|&(idx, matched)| (matched, std::cmp::Reverse(idx)))
+        .map(|(idx, _)| idx);
 
     let start_line = match first_match_line {
         Some(idx) if idx >= max_lines => {
@@ -600,6 +713,45 @@ mod tests {
         assert_eq!(count_case_insensitive_matches("aaaa", "aa"), 2);
         assert_eq!(count_case_insensitive_matches("Café and CAFÉ", "café"), 2);
         assert_eq!(count_case_insensitive_matches("hello", ""), 0);
+    }
+
+    #[test]
+    fn test_parse_search_terms_and_multi_term_highlighting() {
+        assert_eq!(
+            parse_search_terms(r#"  chrome "connection refused" 5432  "#),
+            vec!["chrome", "connection refused", "5432"]
+        );
+        assert_eq!(
+            parse_search_terms(r#""unclosed phrase"#),
+            vec!["unclosed phrase"]
+        );
+        assert_eq!(parse_search_terms(r#"  ""  "#), Vec::<String>::new());
+
+        let text = "Error: connection refused on port 5432";
+        let ranges = find_case_insensitive_ranges(text, "error 5432");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&text[ranges[0].0..ranges[0].1], "Error");
+        assert_eq!(&text[ranges[1].0..ranges[1].1], "5432");
+
+        // Overlapping terms merge into a single clean highlight span.
+        let overlap = find_case_insensitive_ranges("foobar", "foob obar");
+        assert_eq!(overlap, vec![(0, 6)]);
+    }
+
+    #[test]
+    fn test_build_code_preview_prefers_line_matching_most_terms() {
+        let mut lines = vec!["// error header".to_string()];
+        for i in 2..=25 {
+            if i == 20 {
+                lines.push("    log::error!(\"port 5432 refused\");".to_string());
+            } else {
+                lines.push(format!("    let x_{i} = {i};"));
+            }
+        }
+        let code = lines.join("\n");
+        let preview = build_code_preview_for_search(&code, "error 5432", 8);
+        assert!(preview.starts_with("// ... (line 20)\n"));
+        assert!(preview.contains("port 5432 refused"));
     }
 
     #[test]
