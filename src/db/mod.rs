@@ -1386,24 +1386,7 @@ impl Database {
 
         let conn = self.lock_conn();
         let mut raw_rows = Vec::new();
-        let extract_row = |row: &rusqlite::Row| -> Result<RawRecentRow, rusqlite::Error> {
-            Ok(RawRecentRow {
-                id: row.get(0)?,
-                kind_str: row.get(1).unwrap_or_else(|_| "text".to_string()),
-                content: row.get(2)?,
-                width: row.get(3)?,
-                height: row.get(4)?,
-                created_at: row.get(5)?,
-                label: row.get(6)?,
-                notes: row.get(7)?,
-                is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
-                is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
-                ocr_text: row.get(10)?,
-                qr_payloads: row.get(11)?,
-                source_app: row.get(12)?,
-                source_app_id: row.get(13)?,
-            })
-        };
+        let extract_row = Self::extract_raw_recent_row;
 
         if let Some(pattern) = search_pattern {
             let mut stmt = conn.prepare(
@@ -1634,22 +1617,7 @@ impl Database {
             let mut rows = stmt.query(params![after_id, limit_i64])?;
             let mut out = Vec::new();
             while let Some(row) = rows.next()? {
-                out.push(RawRecentRow {
-                    id: row.get(0)?,
-                    kind_str: row.get(1)?,
-                    content: row.get(2)?,
-                    width: row.get(3)?,
-                    height: row.get(4)?,
-                    created_at: row.get(5)?,
-                    label: row.get(6)?,
-                    notes: row.get(7)?,
-                    is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
-                    is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
-                    ocr_text: row.get(10)?,
-                    qr_payloads: row.get(11)?,
-                    source_app: row.get(12)?,
-                    source_app_id: row.get(13)?,
-                });
+                out.push(Self::extract_raw_recent_row(row)?);
             }
             out
         };
@@ -1693,26 +1661,30 @@ impl Database {
             )?;
             let mut rows = stmt.query(params![id])?;
             match rows.next()? {
-                Some(row) => Some(RawRecentRow {
-                    id: row.get(0)?,
-                    kind_str: row.get(1).unwrap_or_else(|_| "text".to_string()),
-                    content: row.get(2)?,
-                    width: row.get(3)?,
-                    height: row.get(4)?,
-                    created_at: row.get(5)?,
-                    label: row.get(6)?,
-                    notes: row.get(7)?,
-                    is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
-                    is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
-                    ocr_text: row.get(10)?,
-                    qr_payloads: row.get(11)?,
-                    source_app: row.get(12)?,
-                    source_app_id: row.get(13)?,
-                }),
+                Some(row) => Some(Self::extract_raw_recent_row(row)?),
                 None => None,
             }
         };
         Ok(raw.and_then(|row| Self::classify_raw_rows(vec![row]).pop()))
+    }
+
+    fn extract_raw_recent_row(row: &rusqlite::Row<'_>) -> Result<RawRecentRow, rusqlite::Error> {
+        Ok(RawRecentRow {
+            id: row.get(0)?,
+            kind_str: row.get(1).unwrap_or_else(|_| "text".to_string()),
+            content: row.get(2)?,
+            width: row.get(3)?,
+            height: row.get(4)?,
+            created_at: row.get(5)?,
+            label: row.get(6)?,
+            notes: row.get(7)?,
+            is_pinned: row.get::<_, i64>(8).unwrap_or(0) != 0,
+            is_excel: row.get::<_, i64>(9).unwrap_or(0) != 0,
+            ocr_text: row.get(10)?,
+            qr_payloads: row.get(11)?,
+            source_app: row.get(12)?,
+            source_app_id: row.get(13)?,
+        })
     }
 
     /// Loads the derived-index state for one image row used by the background worker.

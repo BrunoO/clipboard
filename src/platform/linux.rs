@@ -291,30 +291,34 @@ fn find_keycode<C: Connection>(conn: &C, target_keysym: u32) -> Option<u8> {
 pub(super) fn simulate_paste() {
     const XK_CONTROL_L: u32 = 0xffe3;
     const XK_V_LOWER: u32 = 0x0076;
-    const KEY_PRESS: u8 = 2;
-    const KEY_RELEASE: u8 = 3;
 
     let _ = with_x11(|s| {
         let ctrl_kc = find_keycode(&s.conn, XK_CONTROL_L)?;
         let v_kc = find_keycode(&s.conn, XK_V_LOWER)?;
-
-        let _ = s
-            .conn
-            .xtest_fake_input(KEY_PRESS, ctrl_kc, 0, s.root, 0, 0, 0);
-        let _ = s.conn.xtest_fake_input(KEY_PRESS, v_kc, 0, s.root, 0, 0, 0);
-        let _ = s.conn.flush();
-
-        std::thread::sleep(Duration::from_millis(15));
-
-        let _ = s
-            .conn
-            .xtest_fake_input(KEY_RELEASE, v_kc, 0, s.root, 0, 0, 0);
-        let _ = s
-            .conn
-            .xtest_fake_input(KEY_RELEASE, ctrl_kc, 0, s.root, 0, 0, 0);
-        let _ = s.conn.flush();
+        send_ctrl_v_xtest(s, ctrl_kc, v_kc);
         Some(())
     });
+}
+
+fn send_ctrl_v_xtest(s: &X11Session, ctrl_kc: u8, v_kc: u8) {
+    const KEY_PRESS: u8 = 2;
+    const KEY_RELEASE: u8 = 3;
+
+    let _ = s
+        .conn
+        .xtest_fake_input(KEY_PRESS, ctrl_kc, 0, s.root, 0, 0, 0);
+    let _ = s.conn.xtest_fake_input(KEY_PRESS, v_kc, 0, s.root, 0, 0, 0);
+    let _ = s.conn.flush();
+
+    std::thread::sleep(Duration::from_millis(15));
+
+    let _ = s
+        .conn
+        .xtest_fake_input(KEY_RELEASE, v_kc, 0, s.root, 0, 0, 0);
+    let _ = s
+        .conn
+        .xtest_fake_input(KEY_RELEASE, ctrl_kc, 0, s.root, 0, 0, 0);
+    let _ = s.conn.flush();
 }
 
 pub(super) const fn read_clipboard_files() -> super::ClipboardFilesRead {
@@ -377,7 +381,6 @@ pub(super) fn simulate_paste_foreground(
 ) -> Result<(), &'static str> {
     const XK_CONTROL_L: u32 = 0xffe3;
     const XK_V_LOWER: u32 = 0x0076;
-    const KEY_PRESS: u8 = 2;
     const KEY_RELEASE: u8 = 3;
 
     let syms = modifier_keysyms(release_modifiers);
@@ -397,21 +400,7 @@ pub(super) fn simulate_paste_foreground(
             }
         }
 
-        let _ = s
-            .conn
-            .xtest_fake_input(KEY_PRESS, ctrl_kc, 0, s.root, 0, 0, 0);
-        let _ = s.conn.xtest_fake_input(KEY_PRESS, v_kc, 0, s.root, 0, 0, 0);
-        let _ = s.conn.flush();
-
-        std::thread::sleep(Duration::from_millis(15));
-
-        let _ = s
-            .conn
-            .xtest_fake_input(KEY_RELEASE, v_kc, 0, s.root, 0, 0, 0);
-        let _ = s
-            .conn
-            .xtest_fake_input(KEY_RELEASE, ctrl_kc, 0, s.root, 0, 0, 0);
-        let _ = s.conn.flush();
+        send_ctrl_v_xtest(s, ctrl_kc, v_kc);
         Some(())
     });
 

@@ -672,7 +672,73 @@ impl ClipboardApp {
         self.render_quick_transform_image_picker(ui, is_dark);
     }
 
+    fn render_builtin_transform_category_items(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        cat: crate::transform::TransformCategory,
+        current_spec: &str,
+    ) -> Option<String> {
+        ui.label(
+            egui::RichText::new(cat.label())
+                .size(10.5)
+                .strong()
+                .color(crate::theme::text_secondary(is_dark)),
+        );
+        let mut selected = None;
+        for &t in crate::transform::TextTransform::ALL
+            .iter()
+            .filter(|t| t.category() == cat)
+        {
+            let spec = format!("builtin:{}", t.id());
+            let is_sel = current_spec == spec;
+            if ui.selectable_label(is_sel, t.label()).clicked() && !is_sel {
+                selected = Some(spec);
+            }
+        }
+        ui.separator();
+        selected
+    }
+
+    fn render_script_picker_items(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        heading: Option<&str>,
+        scripts: &[(String, String)],
+        current_spec: &str,
+    ) -> Option<String> {
+        if scripts.is_empty() {
+            return None;
+        }
+        if let Some(title) = heading {
+            ui.label(
+                egui::RichText::new(title)
+                    .size(10.5)
+                    .strong()
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+        let mut selected = None;
+        for (filename, name) in scripts {
+            let spec = format!("script:{filename}");
+            let is_sel = current_spec == spec;
+            if ui.selectable_label(is_sel, name).clicked() && !is_sel {
+                selected = Some(spec);
+            }
+        }
+        selected
+    }
+
     fn render_quick_transform_text_picker(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        const CATEGORIES: &[crate::transform::TransformCategory] = &[
+            crate::transform::TransformCategory::AiPrompt,
+            crate::transform::TransformCategory::Excel,
+            crate::transform::TransformCategory::Cleanup,
+            crate::transform::TransformCategory::Case,
+            crate::transform::TransformCategory::Lines,
+            crate::transform::TransformCategory::Developer,
+            crate::transform::TransformCategory::Url,
+        ];
+
         let (selected_label, is_missing) = self.quick_transform_text_display_label();
         let text_scripts: Vec<(String, String)> = self
             .script_registry
@@ -694,49 +760,24 @@ impl ClipboardApp {
                     .selected_text(&selected_label)
                     .width(210.0)
                     .show_ui(ui, |ui| {
-                        const CATEGORIES: &[crate::transform::TransformCategory] = &[
-                            crate::transform::TransformCategory::AiPrompt,
-                            crate::transform::TransformCategory::Excel,
-                            crate::transform::TransformCategory::Cleanup,
-                            crate::transform::TransformCategory::Case,
-                            crate::transform::TransformCategory::Lines,
-                            crate::transform::TransformCategory::Developer,
-                            crate::transform::TransformCategory::Url,
-                        ];
                         for &cat in CATEGORIES {
-                            ui.label(
-                                egui::RichText::new(cat.label())
-                                    .size(10.5)
-                                    .strong()
-                                    .color(crate::theme::text_secondary(is_dark)),
-                            );
-                            for &t in crate::transform::TextTransform::ALL {
-                                if t.category() != cat {
-                                    continue;
-                                }
-                                let spec = format!("builtin:{}", t.id());
-                                let is_sel = self.settings.quick_transform_text == spec;
-                                if ui.selectable_label(is_sel, t.label()).clicked() && !is_sel {
-                                    new_spec = Some(spec);
-                                }
+                            if let Some(spec) = Self::render_builtin_transform_category_items(
+                                ui,
+                                is_dark,
+                                cat,
+                                &self.settings.quick_transform_text,
+                            ) {
+                                new_spec = Some(spec);
                             }
-                            ui.separator();
                         }
-
-                        if !text_scripts.is_empty() {
-                            ui.label(
-                                egui::RichText::new("Custom Scripts (Rhai)")
-                                    .size(10.5)
-                                    .strong()
-                                    .color(crate::theme::text_secondary(is_dark)),
-                            );
-                            for (filename, name) in &text_scripts {
-                                let spec = format!("script:{filename}");
-                                let is_sel = self.settings.quick_transform_text == spec;
-                                if ui.selectable_label(is_sel, name).clicked() && !is_sel {
-                                    new_spec = Some(spec);
-                                }
-                            }
+                        if let Some(spec) = Self::render_script_picker_items(
+                            ui,
+                            is_dark,
+                            Some("Custom Scripts (Rhai)"),
+                            &text_scripts,
+                            &self.settings.quick_transform_text,
+                        ) {
+                            new_spec = Some(spec);
                         }
                     });
             },

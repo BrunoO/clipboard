@@ -1056,75 +1056,72 @@ impl ClipboardApp {
     fn render_secret_content(ui: &mut egui::Ui, content: &str, is_revealed: bool, is_dark: bool) {
         let warn_c = crate::theme::warning_color(is_dark);
 
-        let bg_fill = themed_rgba(is_dark, [36, 28, 16, 140], [254, 249, 238, 220]);
-        let stroke = egui::Stroke::new(
-            1.0,
-            themed_rgba(is_dark, [120, 90, 40, 140], [230, 200, 140, 200]),
-        );
-
-        egui::Frame::new()
-            .fill(bg_fill)
-            .stroke(stroke)
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(10, 8))
-            .show(ui, |ui| {
-                if is_revealed {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{} Sensitive", icons::WARNING))
-                                .size(10.5)
-                                .color(warn_c)
-                                .strong(),
-                        );
-                        ui.label(
-                            egui::RichText::new("• Double-click to copy")
-                                .size(10.0)
-                                .color(crate::theme::text_secondary(is_dark)),
-                        );
-                    });
-                    ui.add_space(4.0);
-
-                    let display = Self::format_display_preview(content, 180);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(display)
-                                .monospace()
-                                .size(12.0)
-                                .color(crate::theme::text_primary(is_dark)),
-                        )
-                        .wrap(),
-                    );
-                } else {
-                    let char_count = content.chars().take(24).count().max(8);
-                    let mut bullet_groups = Vec::new();
-                    let mut remaining = char_count;
-                    while remaining > 0 {
-                        let chunk = remaining.min(4);
-                        bullet_groups.push("•".repeat(chunk));
-                        remaining -= chunk;
-                    }
-                    let bullets_display = bullet_groups.join("  ");
-
-                    ui.horizontal(|ui| {
-                        ui.label(icons::outlined(icons::LOCK).size(14.0).color(warn_c));
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(bullets_display)
-                                .monospace()
-                                .size(13.0)
-                                .strong()
-                                .color(warn_c),
-                        );
-                    });
-
-                    ui.add_space(2.0);
+        tinted_card_frame(
+            is_dark,
+            [36, 28, 16, 140],
+            [254, 249, 238, 220],
+            [120, 90, 40, 140],
+            [230, 200, 140, 200],
+            egui::Margin::symmetric(10, 8),
+        )
+        .show(ui, |ui| {
+            if is_revealed {
+                ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("Encrypted vault entry • Double-click to copy")
+                        egui::RichText::new(format!("{} Sensitive", icons::WARNING))
+                            .size(10.5)
+                            .color(warn_c)
+                            .strong(),
+                    );
+                    ui.label(
+                        egui::RichText::new("• Double-click to copy")
                             .size(10.0)
                             .color(crate::theme::text_secondary(is_dark)),
                     );
+                });
+                ui.add_space(4.0);
+
+                let display = Self::format_display_preview(content, 180);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(display)
+                            .monospace()
+                            .size(12.0)
+                            .color(crate::theme::text_primary(is_dark)),
+                    )
+                    .wrap(),
+                );
+            } else {
+                let char_count = content.chars().take(24).count().max(8);
+                let mut bullet_groups = Vec::new();
+                let mut remaining = char_count;
+                while remaining > 0 {
+                    let chunk = remaining.min(4);
+                    bullet_groups.push("•".repeat(chunk));
+                    remaining -= chunk;
                 }
-            });
+                let bullets_display = bullet_groups.join("  ");
+
+                ui.horizontal(|ui| {
+                    ui.label(icons::outlined(icons::LOCK).size(14.0).color(warn_c));
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(bullets_display)
+                            .monospace()
+                            .size(13.0)
+                            .strong()
+                            .color(warn_c),
+                    );
+                });
+
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new("Encrypted vault entry • Double-click to copy")
+                        .size(10.0)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+            }
+        });
     }
 
     fn render_code_header_bar(
@@ -1690,62 +1687,59 @@ impl ClipboardApp {
         let mut action = ItemAction::None;
         let link_color = crate::theme::link_color(is_dark);
 
-        let bg_fill = themed_rgba(is_dark, [20, 35, 60, 60], [235, 243, 255, 180]);
-        let stroke = egui::Stroke::new(
-            1.0,
-            themed_rgba(is_dark, [40, 70, 120, 70], [180, 210, 250, 180]),
-        );
+        tinted_card_frame(
+            is_dark,
+            [20, 35, 60, 60],
+            [235, 243, 255, 180],
+            [40, 70, 120, 70],
+            [180, 210, 250, 180],
+            egui::Margin::symmetric(8, 6),
+        )
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(icons::outlined(icons::LINK).size(13.0).color(link_color));
 
-        egui::Frame::new()
-            .fill(bg_fill)
-            .stroke(stroke)
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(icons::outlined(icons::LINK).size(13.0).color(link_color));
+                Self::render_highlighted_label(
+                    ui,
+                    &host,
+                    search_query,
+                    egui::FontId::proportional(12.5),
+                    link_color,
+                    None,
+                    is_dark,
+                    egui::TextWrapMode::Extend,
+                );
 
-                    Self::render_highlighted_label(
-                        ui,
-                        &host,
-                        search_query,
-                        egui::FontId::proportional(12.5),
-                        link_color,
-                        None,
-                        is_dark,
-                        egui::TextWrapMode::Extend,
-                    );
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
-                            .on_hover_text("Open link in default browser")
-                            .clicked()
-                        {
-                            action = ItemAction::OpenBrowser(trimmed.to_string());
-                        }
-                    });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
+                        .on_hover_text("Open link in default browser")
+                        .clicked()
+                    {
+                        action = ItemAction::OpenBrowser(trimmed.to_string());
+                    }
                 });
-
-                if !path_display.is_empty() {
-                    ui.add_space(2.0);
-                    let display_path = super::search_highlight::format_preview_for_search(
-                        &path_display,
-                        search_query,
-                        120,
-                    );
-                    Self::render_highlighted_label(
-                        ui,
-                        &display_path,
-                        search_query,
-                        egui::FontId::proportional(11.0),
-                        crate::theme::text_secondary(is_dark),
-                        Some(15.0),
-                        is_dark,
-                        egui::TextWrapMode::Wrap,
-                    );
-                }
             });
+
+            if !path_display.is_empty() {
+                ui.add_space(2.0);
+                let display_path = super::search_highlight::format_preview_for_search(
+                    &path_display,
+                    search_query,
+                    120,
+                );
+                Self::render_highlighted_label(
+                    ui,
+                    &display_path,
+                    search_query,
+                    egui::FontId::proportional(11.0),
+                    crate::theme::text_secondary(is_dark),
+                    Some(15.0),
+                    is_dark,
+                    egui::TextWrapMode::Wrap,
+                );
+            }
+        });
 
         action
     }
@@ -2146,6 +2140,24 @@ impl ClipboardApp {
 const fn themed_rgba(is_dark: bool, dark: [u8; 4], light: [u8; 4]) -> egui::Color32 {
     let [r, g, b, a] = if is_dark { dark } else { light };
     egui::Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
+fn tinted_card_frame(
+    is_dark: bool,
+    dark_fill: [u8; 4],
+    light_fill: [u8; 4],
+    dark_stroke: [u8; 4],
+    light_stroke: [u8; 4],
+    inner_margin: egui::Margin,
+) -> egui::Frame {
+    egui::Frame::new()
+        .fill(themed_rgba(is_dark, dark_fill, light_fill))
+        .stroke(egui::Stroke::new(
+            1.0,
+            themed_rgba(is_dark, dark_stroke, light_stroke),
+        ))
+        .corner_radius(6)
+        .inner_margin(inner_margin)
 }
 
 #[cfg(test)]

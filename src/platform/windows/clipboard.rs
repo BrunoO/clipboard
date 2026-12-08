@@ -570,34 +570,22 @@ unsafe fn write_cf_hdrop_while_open(payload: &[u8]) -> Result<(), String> {
 /// Returns the executable basename (e.g. `mstsc.exe`) of the current Win32 clipboard owner,
 /// or `None` if there is no owner or the process image name cannot be queried.
 fn clipboard_owner_exe_name() -> Option<String> {
-    // SAFETY: `GetClipboardOwner`, `GetWindowThreadProcessId`, `OpenProcess`,
-    // `QueryFullProcessImageNameW`, and `CloseHandle` are called with valid pointers/handles,
-    // return values are checked, and `CloseHandle` always runs on a non-null handle.
-    unsafe {
+    // SAFETY: `GetClipboardOwner` returns a nullable HWND checked before passing to
+    // `GetWindowThreadProcessId` with a valid out-pointer to `pid`.
+    let pid = unsafe {
         let owner = GetClipboardOwner();
         if owner.is_null() {
             return None;
         }
         let mut pid = 0u32;
         let _ = GetWindowThreadProcessId(owner, &raw mut pid);
-        if pid == 0 {
-            return None;
-        }
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return None;
-        }
-        let mut buf = [0u16; 1024];
-        let mut len: u32 = 1024;
-        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &raw mut len);
-        let _ = CloseHandle(handle);
-        if ok == 0 || len == 0 {
-            return None;
-        }
-        let count = usize::try_from(len).ok()?.min(buf.len());
-        let full_path = String::from_utf16_lossy(&buf[..count]);
-        crate::platform::extract_exe_basename(&full_path).map(str::to_string)
+        pid
+    };
+    if pid == 0 {
+        return None;
     }
+    let full_path = process_image_path(pid)?;
+    crate::platform::extract_exe_basename(&full_path).map(str::to_string)
 }
 
 /// Returns the full image path of `pid`, or `None` if the process cannot be queried.

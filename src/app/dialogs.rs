@@ -40,6 +40,16 @@ pub(crate) struct DialogState {
     pub(crate) db_size_bytes: u64,
 }
 
+#[derive(Clone, Copy)]
+struct DestructiveConfirmSpec<'a> {
+    backdrop_id: &'static str,
+    window_title: &'a str,
+    heading: &'a str,
+    body: &'a str,
+    confirm_label: &'a str,
+    max_width: f32,
+}
+
 impl ClipboardApp {
     pub(super) fn render_modal_backdrop(ctx: &egui::Context, id: &'static str) -> bool {
         let screen_rect = ctx.content_rect();
@@ -90,96 +100,48 @@ impl ClipboardApp {
             return;
         }
 
-        if Self::render_modal_backdrop(ctx, "clear_confirm_backdrop") {
-            self.dialogs.show_clear_confirm_dialog = false;
-        }
-
-        let mut open = self.dialogs.show_clear_confirm_dialog;
-        Self::modal_window(
-            format!("{} Clear History?", icons::WARNING),
-            &mut open,
+        let confirmed = Self::render_destructive_confirm_modal(
             ctx,
             is_dark,
-            300.0_f32,
-            320.0_f32,
-        )
-        .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(4.0_f32);
-                ui.label(
-                    egui::RichText::new("Clear all clipboard history?")
-                        .color(crate::theme::text_primary(is_dark))
-                        .strong()
-                        .size(15.0_f32),
-                );
-                ui.add_space(8.0_f32);
-                ui.label(
-                    egui::RichText::new(
-                        "This action cannot be undone. Unpinned items will be permanently erased. Pinned items are kept.",
-                    )
-                    .size(12.0_f32)
-                    .color(crate::theme::text_secondary(is_dark)),
-                );
-                ui.add_space(16.0_f32);
-
-                ui.horizontal(|ui| {
-                    let btn_width = 110.0_f32;
-                    let btn_height = 28.0_f32;
-                    let available_width = ui.available_width();
-                    let spacing =
-                        btn_width.mul_add(-2.0_f32, available_width).max(0.0_f32) / 2.0_f32;
-                    ui.add_space(spacing);
-
-                    if ui
-                        .add_sized([btn_width, btn_height], egui::Button::new("Cancel"))
-                        .clicked()
-                    {
-                        self.dialogs.show_clear_confirm_dialog = false;
-                    }
-
-                    let clear_btn = egui::Button::new(
-                        egui::RichText::new(format!("{} Clear All", icons::TRASH))
-                            .color(egui::Color32::WHITE),
-                    )
-                    .fill(egui::Color32::from_rgb(220, 53, 69));
-
-                    if ui.add_sized([btn_width, btn_height], clear_btn).clicked() {
-                        match self.db.clear() {
-                            Ok(()) => {
-                                self.texture_cache.clear();
-                                self.refresh_items();
-                                self.reset_paste_stack_to_newest();
-                                self.dialogs.show_clear_confirm_dialog = false;
-                                self.show_toast(&format!(
-                                    "{} History cleared. Pinned items kept.",
-                                    icons::CHECK
-                                ));
-                            }
-                            Err(ClearError::Delete(error)) => {
-                                self.report_db_write_failure("clear history", &error);
-                            }
-                            Err(error @ ClearError::Compaction { .. }) => {
-                                crate::logging::log_message(
-                                    "ERROR",
-                                    &format!("Failed to clear history: {error}"),
-                                );
-                                self.texture_cache.clear();
-                                self.refresh_items();
-                                self.reset_paste_stack_to_newest();
-                                self.dialogs.show_clear_confirm_dialog = false;
-                                self.show_error_toast(
-                                    "History rows were removed, but secure compaction failed. Restart and clear again to purge residual data.",
-                                );
-                            }
-                        }
-                    }
-                });
-                ui.add_space(4.0_f32);
-            });
-        });
-
-        if !open {
-            self.dialogs.show_clear_confirm_dialog = false;
+            &mut self.dialogs.show_clear_confirm_dialog,
+            DestructiveConfirmSpec {
+                backdrop_id: "clear_confirm_backdrop",
+                window_title: "Clear History?",
+                heading: "Clear all clipboard history?",
+                body: "This action cannot be undone. Unpinned items will be permanently erased. Pinned items are kept.",
+                confirm_label: "Clear All",
+                max_width: 320.0_f32,
+            },
+        );
+        if confirmed {
+            match self.db.clear() {
+                Ok(()) => {
+                    self.texture_cache.clear();
+                    self.refresh_items();
+                    self.reset_paste_stack_to_newest();
+                    self.dialogs.show_clear_confirm_dialog = false;
+                    self.show_toast(&format!(
+                        "{} History cleared. Pinned items kept.",
+                        icons::CHECK
+                    ));
+                }
+                Err(ClearError::Delete(error)) => {
+                    self.report_db_write_failure("clear history", &error);
+                }
+                Err(error @ ClearError::Compaction { .. }) => {
+                    crate::logging::log_message(
+                        "ERROR",
+                        &format!("Failed to clear history: {error}"),
+                    );
+                    self.texture_cache.clear();
+                    self.refresh_items();
+                    self.reset_paste_stack_to_newest();
+                    self.dialogs.show_clear_confirm_dialog = false;
+                    self.show_error_toast(
+                        "History rows were removed, but secure compaction failed. Restart and clear again to purge residual data.",
+                    );
+                }
+            }
         }
     }
 
@@ -192,82 +154,31 @@ impl ClipboardApp {
             return;
         }
 
-        if Self::render_modal_backdrop(ctx, "clear_image_index_backdrop") {
-            self.dialogs.show_clear_image_index_confirm = false;
-        }
-
-        let mut open = self.dialogs.show_clear_image_index_confirm;
-        Self::modal_window(
-            format!("{} Clear image index?", icons::WARNING),
-            &mut open,
+        let confirmed = Self::render_destructive_confirm_modal(
             ctx,
             is_dark,
-            300.0_f32,
-            340.0_f32,
-        )
-        .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(4.0_f32);
-                ui.label(
-                    egui::RichText::new("Delete extracted image text?")
-                        .color(crate::theme::text_primary(is_dark))
-                        .strong()
-                        .size(15.0_f32),
-                );
-                ui.add_space(8.0_f32);
-                ui.label(
-                    egui::RichText::new(
-                        "Removes the stored OCR text and QR payloads for every image. Images stay in history and can be re-indexed; background indexing rebuilds them while it is enabled.",
-                    )
-                    .size(12.0_f32)
-                    .color(crate::theme::text_secondary(is_dark)),
-                );
-                ui.add_space(16.0_f32);
-
-                ui.horizontal(|ui| {
-                    let btn_width = 110.0_f32;
-                    let btn_height = 28.0_f32;
-                    let available_width = ui.available_width();
-                    let spacing =
-                        btn_width.mul_add(-2.0_f32, available_width).max(0.0_f32) / 2.0_f32;
-                    ui.add_space(spacing);
-
-                    if ui
-                        .add_sized([btn_width, btn_height], egui::Button::new("Cancel"))
-                        .clicked()
-                    {
-                        self.dialogs.show_clear_image_index_confirm = false;
-                    }
-
-                    let clear_btn = egui::Button::new(
-                        egui::RichText::new(format!("{} Clear", icons::TRASH))
-                            .color(egui::Color32::WHITE),
-                    )
-                    .fill(egui::Color32::from_rgb(220, 53, 69));
-
-                    if ui.add_sized([btn_width, btn_height], clear_btn).clicked() {
-                        match self.db.clear_image_index() {
-                            Ok(_) => {
-                                self.qr_scan_results.clear();
-                                self.refresh_items();
-                                self.dialogs.show_clear_image_index_confirm = false;
-                                self.show_toast(&format!(
-                                    "{} Image index cleared.",
-                                    icons::CHECK
-                                ));
-                            }
-                            Err(error) => {
-                                self.report_db_write_failure("clear the image index", &error);
-                            }
-                        }
-                    }
-                });
-                ui.add_space(4.0_f32);
-            });
-        });
-
-        if !open {
-            self.dialogs.show_clear_image_index_confirm = false;
+            &mut self.dialogs.show_clear_image_index_confirm,
+            DestructiveConfirmSpec {
+                backdrop_id: "clear_image_index_backdrop",
+                window_title: "Clear image index?",
+                heading: "Delete extracted image text?",
+                body: "Removes the stored OCR text and QR payloads for every image. Images stay in history and can be re-indexed; background indexing rebuilds them while it is enabled.",
+                confirm_label: "Clear",
+                max_width: 340.0_f32,
+            },
+        );
+        if confirmed {
+            match self.db.clear_image_index() {
+                Ok(_) => {
+                    self.qr_scan_results.clear();
+                    self.refresh_items();
+                    self.dialogs.show_clear_image_index_confirm = false;
+                    self.show_toast(&format!("{} Image index cleared.", icons::CHECK));
+                }
+                Err(error) => {
+                    self.report_db_write_failure("clear the image index", &error);
+                }
+            }
         }
     }
 
@@ -280,35 +191,67 @@ impl ClipboardApp {
             return;
         }
 
-        if Self::render_modal_backdrop(ctx, "clear_source_apps_backdrop") {
-            self.dialogs.show_clear_source_apps_confirm = false;
+        let confirmed = Self::render_destructive_confirm_modal(
+            ctx,
+            is_dark,
+            &mut self.dialogs.show_clear_source_apps_confirm,
+            DestructiveConfirmSpec {
+                backdrop_id: "clear_source_apps_backdrop",
+                window_title: "Clear stored source apps?",
+                heading: "Remove the recorded source app?",
+                body: "Removes the recorded application name from every history entry. Items and their contents stay untouched; new captures keep recording if the toggle is on.",
+                confirm_label: "Clear",
+                max_width: 340.0_f32,
+            },
+        );
+        if confirmed {
+            match self.db.clear_source_apps() {
+                Ok(_) => {
+                    self.refresh_items();
+                    self.dialogs.show_clear_source_apps_confirm = false;
+                    self.show_toast(&format!("{} Stored source apps cleared.", icons::CHECK));
+                }
+                Err(error) => {
+                    self.report_db_write_failure("clear stored source apps", &error);
+                }
+            }
+        }
+    }
+
+    fn render_destructive_confirm_modal(
+        ctx: &egui::Context,
+        is_dark: bool,
+        is_open: &mut bool,
+        spec: DestructiveConfirmSpec<'_>,
+    ) -> bool {
+        if Self::render_modal_backdrop(ctx, spec.backdrop_id) {
+            *is_open = false;
         }
 
-        let mut open = self.dialogs.show_clear_source_apps_confirm;
+        let mut open = *is_open;
+        let mut confirmed = false;
         Self::modal_window(
-            format!("{} Clear stored source apps?", icons::WARNING),
+            format!("{} {}", icons::WARNING, spec.window_title),
             &mut open,
             ctx,
             is_dark,
             300.0_f32,
-            340.0_f32,
+            spec.max_width,
         )
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(4.0_f32);
                 ui.label(
-                    egui::RichText::new("Remove the recorded source app?")
+                    egui::RichText::new(spec.heading)
                         .color(crate::theme::text_primary(is_dark))
                         .strong()
                         .size(15.0_f32),
                 );
                 ui.add_space(8.0_f32);
                 ui.label(
-                    egui::RichText::new(
-                        "Removes the recorded application name from every history entry. Items and their contents stay untouched; new captures keep recording if the toggle is on.",
-                    )
-                    .size(12.0_f32)
-                    .color(crate::theme::text_secondary(is_dark)),
+                    egui::RichText::new(spec.body)
+                        .size(12.0_f32)
+                        .color(crate::theme::text_secondary(is_dark)),
                 );
                 ui.add_space(16.0_f32);
 
@@ -324,29 +267,17 @@ impl ClipboardApp {
                         .add_sized([btn_width, btn_height], egui::Button::new("Cancel"))
                         .clicked()
                     {
-                        self.dialogs.show_clear_source_apps_confirm = false;
+                        *is_open = false;
                     }
 
-                    let clear_btn = egui::Button::new(
-                        egui::RichText::new(format!("{} Clear", icons::TRASH))
+                    let confirm_btn = egui::Button::new(
+                        egui::RichText::new(format!("{} {}", icons::TRASH, spec.confirm_label))
                             .color(egui::Color32::WHITE),
                     )
                     .fill(egui::Color32::from_rgb(220, 53, 69));
 
-                    if ui.add_sized([btn_width, btn_height], clear_btn).clicked() {
-                        match self.db.clear_source_apps() {
-                            Ok(_) => {
-                                self.refresh_items();
-                                self.dialogs.show_clear_source_apps_confirm = false;
-                                self.show_toast(&format!(
-                                    "{} Stored source apps cleared.",
-                                    icons::CHECK
-                                ));
-                            }
-                            Err(error) => {
-                                self.report_db_write_failure("clear stored source apps", &error);
-                            }
-                        }
+                    if ui.add_sized([btn_width, btn_height], confirm_btn).clicked() {
+                        confirmed = true;
                     }
                 });
                 ui.add_space(4.0_f32);
@@ -354,8 +285,9 @@ impl ClipboardApp {
         });
 
         if !open {
-            self.dialogs.show_clear_source_apps_confirm = false;
+            *is_open = false;
         }
+        confirmed
     }
 
     pub(super) fn render_keyring_explanation_modal(&mut self, ctx: &egui::Context, is_dark: bool) {
