@@ -8,24 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Source application tracking:** Each new capture best-effort records the app that owned the clipboard (macOS frontmost app, Windows clipboard owner with foreground fallback, X11 active window/selection owner; `NULL` on Wayland). Cards show a subtle `via <app>` segment merged into the existing metadata line (hidden in Minimal mode, deduplicated across consecutive same-source cards, hidden for self-copies), the value is searchable, and it is stored encrypted in the vault. Settings → Vault & Security adds **Record source application**, **Show source app on cards**, and a confirmed **Clear stored source apps**.
-- **Searchable image text and QR index:** A silent `clipboard-image-indexer` worker extracts OCR text (macOS and Windows) and QR payloads from clipboard images in the background, stores them encrypted in the vault, and lets History search match content inside screenshots. The newest 2,000 images are indexed by default, with a 4 KiB per-row cap and a 32 MiB vault budget. Image cards show a searchable-text badge (with a possible-secret warning) and offer **Re-index image** / **Forget extracted text**; settings expose QR/OCR/index-all toggles and a confirmed **Clear image index**.
-- **QR code scanning for image cards:** Decode QR payloads on demand from an image card's `⋯` menu or the **Scan QR** button. Detected `http`/`https` links expose explicit **Open** and **Copy** actions (nothing opens automatically), scanning runs on a bounded background worker, and decoding reuses the guarded PNG path so decompression limits still apply. Decoded payloads are persisted in the encrypted vault so cards can reuse them and search can match them.
-
-### Changed
-- **JSON card rendering:** The **Prettify** action now parses and pretty-prints JSON only when clicked, reusing cached language metadata instead of doing the work on every frame.
-- **Local preflight:** `scripts/preflight.sh` now matches CI with `--locked` and `--all-targets` for both Clippy and tests.
-- **Dependencies:** Upgraded `rfd` to `0.18` (fixing macOS/Windows save-dialog extension sync and dropping 14 Linux async/random transitive crates) and updated compatible lockfile dependencies (`jiff 1.1`, `webbrowser 1.2.8`).
+- **Search match highlighting and long-entry preview shifting:** History search now highlights matching text in visible cards (plain text, URLs, syntax-highlighted code, colors, file lists, image OCR snippets, QR payloads, labels, and notes) using WCAG AAA contrast colors in both dark and light modes. When a match falls beyond the normal preview cutoff in long text, long URLs, multi-line or minified code, or multi-file entries, the card preview automatically shifts around the match so users can verify matches at a glance. Secret content, OCR secret warnings, and static fallback labels are never highlighted.
+- **Single-line OCR snippet on image cards:** Image cards with indexed OCR text now show a single-line preview (`🔍 <snippet…>`) centered around the active search match (suppressed whenever `ocr_looks_secret` is set, falling back to `Searchable text` for QR-only images).
+- **macOS arm64 release packaging:** Added macOS Apple Silicon `.dmg` and `.zip` release artifacts and documented Gatekeeper quarantine removal in the README.
 
 ### Fixed
-- **Masked secrets and custom scripts:** A script's `applies_to(text)` probe is no longer evaluated against a secret's plaintext until the entry is revealed.
-- **Clipboard monitor memory hygiene:** The monitor's last-copied text buffer is now zeroized when replaced or dropped.
-- **Shortcut clearing and storage compaction:** Clearing a hotkey now warns when the change cannot be persisted, and reducing the storage limit reports a distinct warning when database compaction fails after pruning.
-- **Schema migration:** The legacy pin-column migration now checks for the old column and propagates unexpected rename failures instead of discarding them.
-- **Platform hardening:** Added the missing macOS `NSError` safety rationale and switched Win32 clipboard file-count conversions to checked `usize` conversions.
-
-
-
+- **Windows FFI build:** Wrapped Win32 FFI calls inside `unsafe` blocks in `activate_found_window`.
 
 ## [0.7.0] - 2026-12-06
 
@@ -86,8 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.6.3...HEAD
-[0.6.3]: https://github.com/BrunoO/clipboard/compare/v0.6.2...v0.6.3
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/BrunoO/clipboard/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/BrunoO/clipboard/compare/v0.6.0...v0.6.2
 [0.6.0]: https://github.com/BrunoO/clipboard/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/BrunoO/clipboard/compare/v0.3.2...v0.5.0

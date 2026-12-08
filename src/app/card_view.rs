@@ -44,6 +44,13 @@ pub(super) struct CardRenderCtx<'a> {
     pub(super) search_query: &'a str,
 }
 
+pub(super) struct ImageIndexBadge {
+    pub(super) icon: &'static str,
+    pub(super) label: String,
+    pub(super) is_warning: bool,
+    pub(super) is_ocr_snippet: bool,
+}
+
 impl ClipboardApp {
     fn render_item_card_inner(
         ui: &mut egui::Ui,
@@ -1910,17 +1917,17 @@ impl ClipboardApp {
         }
 
         let query = search_query.trim();
-        let start_char = if query.is_empty() {
-            0
-        } else {
-            let lower = normalized.to_lowercase();
-            let query_lower = query.to_lowercase();
-            lower.find(&query_lower).map_or(0, |byte_idx| {
-                let match_char = lower[..byte_idx].chars().count().min(chars.len());
-                let max_start = chars.len().saturating_sub(max_chars);
-                match_char.saturating_sub(max_chars / 3).min(max_start)
-            })
-        };
+        let start_char =
+            if query.is_empty() {
+                0
+            } else {
+                super::search_highlight::find_first_case_insensitive_range(&normalized, query)
+                    .map_or(0, |(byte_start, _)| {
+                        let match_char = normalized[..byte_start].chars().count().min(chars.len());
+                        let max_start = chars.len().saturating_sub(max_chars);
+                        match_char.saturating_sub(max_chars / 3).min(max_start)
+                    })
+            };
 
         let end_char = (start_char + max_chars).min(chars.len());
         let mut out = String::with_capacity(max_chars * 4 + 6);
@@ -1936,30 +1943,37 @@ impl ClipboardApp {
         Some(out)
     }
 
-    /// Computes the `(icon, label, is_warning)` tuple for an image card's derived-text badge.
+    /// Computes the derived-text badge for an image card.
     /// Suppresses any OCR snippet when `item.ocr_looks_secret` is set.
     pub(super) fn image_index_badge_parts(
         item: &ClipboardItem,
         search_query: &str,
-    ) -> Option<(&'static str, String, bool)> {
+    ) -> Option<ImageIndexBadge> {
         const MAX_OCR_SNIPPET_CHARS: usize = 60;
 
         if item.ocr_text.is_none() && item.qr_payloads.is_empty() {
             return None;
         }
         if item.ocr_looks_secret {
-            return Some((
-                icons::WARNING,
-                "Possible secret in extracted text".to_string(),
-                true,
-            ));
+            return Some(ImageIndexBadge {
+                icon: icons::WARNING,
+                label: "Possible secret in extracted text".to_string(),
+                is_warning: true,
+                is_ocr_snippet: false,
+            });
         }
-        let label = item
+        let snippet = item
             .ocr_text
             .as_deref()
-            .and_then(|text| Self::format_ocr_snippet(text, search_query, MAX_OCR_SNIPPET_CHARS))
-            .unwrap_or_else(|| "Searchable text".to_string());
-        Some((icons::MAGNIFYING_GLASS, label, false))
+            .and_then(|text| Self::format_ocr_snippet(text, search_query, MAX_OCR_SNIPPET_CHARS));
+        let (label, is_ocr_snippet) =
+            snippet.map_or_else(|| ("Searchable text".to_string(), false), |s| (s, true));
+        Some(ImageIndexBadge {
+            icon: icons::MAGNIFYING_GLASS,
+            label,
+            is_warning: false,
+            is_ocr_snippet,
+        })
     }
 
     /// Shows a single-line OCR preview (or fallback badge) when this image has derived text,
@@ -1970,17 +1984,20 @@ impl ClipboardApp {
         search_query: &str,
         is_dark: bool,
     ) {
-        let Some((icon, label, is_warning)) = Self::image_index_badge_parts(item, search_query)
-        else {
+        let Some(badge) = Self::image_index_badge_parts(item, search_query) else {
             return;
         };
-        let color = if is_warning {
+        let color = if badge.is_warning {
             crate::theme::warning_color(is_dark)
         } else {
             crate::theme::text_secondary(is_dark)
         };
-        let text = format!("{icon} {label}");
-        let highlight_query = if is_warning { "" } else { search_query };
+        let text = format!("{} {}", badge.icon, badge.label);
+        let highlight_query = if badge.is_ocr_snippet {
+            search_query
+        } else {
+            ""
+        };
         Self::render_highlighted_label(
             ui,
             &text,
@@ -2187,22 +2204,29 @@ mod tests {
     #[test]
     fn test_image_index_badge_suppresses_snippet_for_secrets_and_falls_back_for_qr() {
         let secret_img = sample_image_item(Some("super sensitive token text"), true, Vec::new());
-        let (_, label, is_warning) =
-            ClipboardApp::image_index_badge_parts(&secret_img, "token").unwrap();
-        assert!(is_warning);
-        assert_eq!(label, "Possible secret in extracted text");
-        assert!(!label.contains("sensitive"));
+        let secret_badge = ClipboardApp::image_index_badge_parts(&secret_img, "token").unwrap();
+        assert!(secret_badge.is_warning);
+        assert!(!secret_badge.is_ocr_snippet);
+        assert_eq!(secret_badge.label, "Possible secret in extracted text");
+        assert!(!secret_badge.label.contains("sensitive"));
 
         let qr_only = sample_image_item(None, false, vec!["https://example.com".to_string()]);
-        let (_, qr_label, qr_warning) =
-            ClipboardApp::image_index_badge_parts(&qr_only, "").unwrap();
-        assert!(!qr_warning);
-        assert_eq!(qr_label, "Searchable text");
+        let qr_badge = ClipboardApp::image_index_badge_parts(&qr_only, "text").unwrap();
+        assert!(!qr_badge.is_warning);
+        assert!(!qr_badge.is_ocr_snippet);
+        assert_eq!(qr_badge.label, "Searchable text");
 
         let plain_ocr = sample_image_item(Some("Build succeeded in 1.2s"), false, Vec::new());
-        let (_, ocr_label, ocr_warning) =
-            ClipboardApp::image_index_badge_parts(&plain_ocr, "").unwrap();
-        assert!(!ocr_warning);
-        assert_eq!(ocr_label, "Build succeeded in 1.2s");
+        let ocr_badge = ClipboardApp::image_index_badge_parts(&plain_ocr, "Build").unwrap();
+        assert!(!ocr_badge.is_warning);
+        assert!(ocr_badge.is_ocr_snippet);
+        assert_eq!(ocr_badge.label, "Build succeeded in 1.2s");
+    }
+
+    #[test]
+    fn test_format_ocr_snippet_unicode_case_expansion() {
+        let text = format!("{} İstanbul connection error", "İ".repeat(25));
+        let snippet = ClipboardApp::format_ocr_snippet(&text, "connection", 30).unwrap();
+        assert!(snippet.contains("connection"));
     }
 }

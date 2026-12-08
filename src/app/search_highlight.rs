@@ -115,7 +115,8 @@ pub(super) fn find_case_insensitive_ranges(text: &str, query: &str) -> Vec<(usiz
 }
 
 /// Finds the first case-insensitive match byte range `(start, end)` in `text`.
-fn find_first_case_insensitive_range(text: &str, query: &str) -> Option<(usize, usize)> {
+#[must_use]
+pub(super) fn find_first_case_insensitive_range(text: &str, query: &str) -> Option<(usize, usize)> {
     let query = query.trim();
     if query.is_empty() || text.is_empty() {
         return None;
