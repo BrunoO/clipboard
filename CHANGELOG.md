@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Transform Workbench keyboard flow & catalog polish:** Added `Cmd/Ctrl+F` to focus the transform filter box, `Enter` in the filter box to run the top matching transform or script, `Cmd/Ctrl+Enter` to Copy & Close from anywhere in the Workbench, and multi-term search highlighting on filtered catalog transform and script names.
+
 ## [0.7.2] - 2026-12-08
 
 ### Added

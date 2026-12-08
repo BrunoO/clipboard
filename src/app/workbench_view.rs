@@ -17,6 +17,50 @@ const WORKBENCH_CATEGORIES: &[TransformCategory] = &[
     TransformCategory::Url,
 ];
 
+enum CatalogAction {
+    ImageScript(i64, String),
+    Builtin(TextTransform),
+    TextScript(usize),
+}
+
+fn catalog_entry_matches(terms_lower: &[String], name: &str, category_label: &str) -> bool {
+    if terms_lower.is_empty() {
+        return true;
+    }
+    let name_lower = name.to_lowercase();
+    let cat_lower = category_label.to_lowercase();
+    terms_lower
+        .iter()
+        .all(|term| name_lower.contains(term) || cat_lower.contains(term))
+}
+
+fn catalog_button_job(
+    prefix_icon: Option<&str>,
+    name: &str,
+    query: &str,
+    applies: bool,
+    is_dark: bool,
+) -> egui::text::LayoutJob {
+    let color = if applies {
+        crate::theme::text_primary(is_dark)
+    } else {
+        crate::theme::text_secondary(is_dark)
+    };
+    let base_format = egui::TextFormat::simple(egui::FontId::proportional(11.5), color);
+    let mut job = egui::text::LayoutJob::default();
+    if let Some(icon) = prefix_icon {
+        job.append(&format!("{icon} "), 0.0, base_format.clone());
+    }
+    super::search_highlight::append_highlighted_segment(
+        &mut job,
+        name,
+        query,
+        base_format,
+        is_dark,
+    );
+    job
+}
+
 impl ClipboardApp {
     pub(super) fn render_workbench_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let ctx = ui.ctx().clone();
@@ -77,6 +121,24 @@ impl ClipboardApp {
     }
 
     fn handle_workbench_shortcuts(&mut self, ctx: &egui::Context) {
+        let (focus_find, finalize_close) = ctx.input_mut(|i| {
+            let find = i.consume_key(egui::Modifiers::COMMAND, egui::Key::F);
+            let finalize = !find && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter);
+            (find, finalize)
+        });
+        if focus_find {
+            self.workbench.focus_search = true;
+            return;
+        }
+        if finalize_close {
+            let can_finalize =
+                !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
+            if can_finalize {
+                self.finalize_workbench_copy(ctx, true);
+            }
+            return;
+        }
+
         // Don't hijack Undo/Redo while the user is actively typing inside a TextEdit.
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -157,8 +219,9 @@ impl ClipboardApp {
                     ui.close();
                     self.finalize_workbench_copy(ctx, false);
                 }
+                let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
                 if ui
-                    .button(format!("{} Copy & Close", icons::CHECK))
+                    .button(format!("{} Copy & Close ({mod_name}+↵)", icons::CHECK))
                     .clicked()
                 {
                     ui.close();
@@ -365,15 +428,18 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::same(8));
 
         frame.show(ui, |ui| {
+            let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
             let search_resp = ui.add(
                 egui::TextEdit::singleline(&mut self.workbench.search_query)
-                    .hint_text("Filter transforms & scripts...")
+                    .hint_text(format!("Filter transforms & scripts… ({mod_name}+F)"))
                     .desired_width(f32::INFINITY),
             );
             if self.workbench.focus_search {
                 search_resp.request_focus();
                 self.workbench.focus_search = false;
             }
+            let submit_top =
+                search_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
             ui.add_space(4.0);
             ui.checkbox(&mut self.workbench.show_all_transforms, "Show all transforms");
@@ -381,11 +447,14 @@ impl ClipboardApp {
             ui.separator();
             ui.add_space(4.0);
 
-            let query = self.workbench.search_query.trim().to_lowercase();
+            let raw_query = self.workbench.search_query.clone();
+            let terms_lower: Vec<String> = super::search_highlight::parse_search_terms(&raw_query)
+                .into_iter()
+                .map(|t| t.to_lowercase())
+                .collect();
             let show_all = self.workbench.show_all_transforms;
-            let mut clicked_builtin: Option<TextTransform> = None;
-            let mut clicked_script_idx: Option<usize> = None;
-            let mut clicked_image_script_filename: Option<(i64, String)> = None;
+            let mut clicked_action: Option<CatalogAction> = None;
+            let mut first_match: Option<CatalogAction> = None;
 
             let scroll_max_h = ui.available_height().max(120.0);
             egui::ScrollArea::vertical()
@@ -396,23 +465,29 @@ impl ClipboardApp {
                     let shown_image_scripts = self.render_catalog_image_scripts(
                         ui,
                         is_dark,
-                        &query,
+                        &raw_query,
+                        &terms_lower,
                         show_all,
-                        &mut clicked_image_script_filename,
+                        &mut clicked_action,
+                        &mut first_match,
                     );
                     let shown_builtins = self.render_catalog_builtins(
                         ui,
                         is_dark,
-                        &query,
+                        &raw_query,
+                        &terms_lower,
                         show_all,
-                        &mut clicked_builtin,
+                        &mut clicked_action,
+                        &mut first_match,
                     );
                     let shown_scripts = self.render_catalog_scripts(
                         ui,
                         is_dark,
-                        &query,
+                        &raw_query,
+                        &terms_lower,
                         show_all,
-                        &mut clicked_script_idx,
+                        &mut clicked_action,
+                        &mut first_match,
                     );
 
                     if !shown_image_scripts && !shown_builtins && !shown_scripts {
@@ -426,15 +501,21 @@ impl ClipboardApp {
                     }
                 });
 
-            if let Some((image_id, filename)) = clicked_image_script_filename {
-                let ctx = ui.ctx().clone();
-                self.run_image_script(image_id, &filename, &ctx);
-            } else if let Some(transform) = clicked_builtin {
-                let _ = self.workbench.apply_builtin(transform);
-            } else if let Some(idx) = clicked_script_idx {
-                if let Some(script) = self.script_registry.scripts().get(idx) {
-                    let _ = self.workbench.apply_script(&self.script_registry, script);
+            let action_to_run = clicked_action.or_else(|| submit_top.then_some(first_match).flatten());
+            match action_to_run {
+                Some(CatalogAction::ImageScript(image_id, filename)) => {
+                    let ctx = ui.ctx().clone();
+                    self.run_image_script(image_id, &filename, &ctx);
                 }
+                Some(CatalogAction::Builtin(transform)) => {
+                    let _ = self.workbench.apply_builtin(transform);
+                }
+                Some(CatalogAction::TextScript(idx)) => {
+                    if let Some(script) = self.script_registry.scripts().get(idx) {
+                        let _ = self.workbench.apply_script(&self.script_registry, script);
+                    }
+                }
+                None => {}
             }
         });
     }
@@ -450,13 +531,19 @@ impl ClipboardApp {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "catalog section renderer shares query, terms, and action out-params"
+    )]
     fn render_catalog_image_scripts(
         &self,
         ui: &mut egui::Ui,
         is_dark: bool,
-        query: &str,
+        raw_query: &str,
+        terms_lower: &[String],
         show_all: bool,
-        clicked_image_script: &mut Option<(i64, String)>,
+        clicked_action: &mut Option<CatalogAction>,
+        first_match: &mut Option<CatalogAction>,
     ) -> bool {
         let WorkbenchSource::ImageOcr { id: image_id, .. } = self.workbench.source else {
             return false;
@@ -472,10 +559,7 @@ impl ClipboardApp {
                 if !show_all && !applies {
                     return None;
                 }
-                if !query.is_empty()
-                    && !s.name.to_lowercase().contains(query)
-                    && !"image scripts rhai".contains(query)
-                {
+                if !catalog_entry_matches(terms_lower, &s.name, "image scripts rhai") {
                     return None;
                 }
                 Some((
@@ -498,10 +582,10 @@ impl ClipboardApp {
                 .color(crate::theme::text_secondary(is_dark)),
         );
         for (filename, name, tooltip, applies) in matching_scripts {
-            let mut label = egui::RichText::new(format!("{} {name}", icons::IMAGE)).size(11.5);
-            if !applies {
-                label = label.color(crate::theme::text_secondary(is_dark));
+            if first_match.is_none() {
+                *first_match = Some(CatalogAction::ImageScript(image_id, filename.clone()));
             }
+            let job = catalog_button_job(Some(icons::IMAGE), &name, raw_query, applies, is_dark);
             let hover_tooltip = if applies {
                 if tooltip.is_empty() {
                     "Runs image script and copies the transformed image to the clipboard."
@@ -515,23 +599,29 @@ impl ClipboardApp {
                 format!("{tooltip}\nNot auto-detected for this image — click to try anyway.")
             };
             let resp = ui
-                .add_sized([ui.available_width(), 22.0], egui::Button::new(label))
+                .add_sized([ui.available_width(), 22.0], egui::Button::new(job))
                 .on_hover_text(hover_tooltip);
             if resp.clicked() {
-                *clicked_image_script = Some((image_id, filename));
+                *clicked_action = Some(CatalogAction::ImageScript(image_id, filename));
             }
         }
         ui.add_space(4.0);
         true
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "catalog section renderer shares query, terms, and action out-params"
+    )]
     fn render_catalog_builtins(
         &self,
         ui: &mut egui::Ui,
         is_dark: bool,
-        query: &str,
+        raw_query: &str,
+        terms_lower: &[String],
         show_all: bool,
-        clicked_builtin: &mut Option<TextTransform>,
+        clicked_action: &mut Option<CatalogAction>,
+        first_match: &mut Option<CatalogAction>,
     ) -> bool {
         let mut shown_any = false;
         for category in WORKBENCH_CATEGORIES {
@@ -544,10 +634,7 @@ impl ClipboardApp {
                     if !show_all && !applies {
                         return None;
                     }
-                    if !query.is_empty()
-                        && !t.label().to_lowercase().contains(query)
-                        && !category.label().to_lowercase().contains(query)
-                    {
+                    if !catalog_entry_matches(terms_lower, t.label(), category.label()) {
                         return None;
                     }
                     Some((t, applies))
@@ -565,16 +652,16 @@ impl ClipboardApp {
                     .color(crate::theme::text_secondary(is_dark)),
             );
             for (transform, applies) in matching {
-                let mut label = egui::RichText::new(transform.label()).size(11.5);
-                if !applies {
-                    label = label.color(crate::theme::text_secondary(is_dark));
+                if first_match.is_none() {
+                    *first_match = Some(CatalogAction::Builtin(transform));
                 }
+                let job = catalog_button_job(None, transform.label(), raw_query, applies, is_dark);
                 let tooltip = Self::workbench_transform_tooltip(transform.tooltip(), applies);
                 let resp = ui
-                    .add_sized([ui.available_width(), 22.0], egui::Button::new(label))
+                    .add_sized([ui.available_width(), 22.0], egui::Button::new(job))
                     .on_hover_text(tooltip);
                 if resp.clicked() {
-                    *clicked_builtin = Some(transform);
+                    *clicked_action = Some(CatalogAction::Builtin(transform));
                 }
             }
             ui.add_space(4.0);
@@ -582,13 +669,19 @@ impl ClipboardApp {
         shown_any
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "catalog section renderer shares query, terms, and action out-params"
+    )]
     fn render_catalog_scripts(
         &self,
         ui: &mut egui::Ui,
         is_dark: bool,
-        query: &str,
+        raw_query: &str,
+        terms_lower: &[String],
         show_all: bool,
-        clicked_script_idx: &mut Option<usize>,
+        clicked_action: &mut Option<CatalogAction>,
+        first_match: &mut Option<CatalogAction>,
     ) -> bool {
         let matching_scripts: Vec<(usize, String, String, bool)> = self
             .script_registry
@@ -601,10 +694,7 @@ impl ClipboardApp {
                 if !show_all && !applies {
                     return None;
                 }
-                if !query.is_empty()
-                    && !s.name.to_lowercase().contains(query)
-                    && !"custom scripts rhai".contains(query)
-                {
+                if !catalog_entry_matches(terms_lower, &s.name, "custom scripts rhai") {
                     return None;
                 }
                 Some((idx, s.name.clone(), s.tooltip.clone(), applies))
@@ -621,16 +711,16 @@ impl ClipboardApp {
                 .color(crate::theme::text_secondary(is_dark)),
         );
         for (idx, name, tooltip, applies) in matching_scripts {
-            let mut label = egui::RichText::new(format!("{} {name}", icons::CODE)).size(11.5);
-            if !applies {
-                label = label.color(crate::theme::text_secondary(is_dark));
+            if first_match.is_none() {
+                *first_match = Some(CatalogAction::TextScript(idx));
             }
+            let job = catalog_button_job(Some(icons::CODE), &name, raw_query, applies, is_dark);
             let hover_tooltip = Self::workbench_transform_tooltip(&tooltip, applies);
             let resp = ui
-                .add_sized([ui.available_width(), 22.0], egui::Button::new(label))
+                .add_sized([ui.available_width(), 22.0], egui::Button::new(job))
                 .on_hover_text(hover_tooltip);
             if resp.clicked() {
-                *clicked_script_idx = Some(idx);
+                *clicked_action = Some(CatalogAction::TextScript(idx));
             }
         }
         true
