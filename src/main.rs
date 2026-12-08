@@ -106,6 +106,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (notify_tx, notify_rx) = std::sync::mpsc::sync_channel(1);
     let (hotkey_tx, hotkey_rx) = std::sync::mpsc::sync_channel(1);
     let (paste_next_tx, paste_next_rx) = crossbeam_channel::bounded::<()>(64);
+    let (quick_transform_tx, quick_transform_rx) = std::sync::mpsc::sync_channel(1);
     let (tray_tx, tray_rx) = std::sync::mpsc::channel();
 
     // 8. Start GUI, global hotkeys, system tray, and background monitor
@@ -136,21 +137,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let tray_service = tray::TrayService::new(&tray_tx, &cc.egui_ctx);
 
             // Initialize OS global hotkey service with user's configured shortcuts
-            let toggle_hotkey = settings.active_toggle_hotkey();
-            let paste_next_hotkey = settings.active_paste_next_hotkey();
-            let hotkey_service = match HotkeyService::new(
-                toggle_hotkey,
-                paste_next_hotkey,
+            let hotkey_service = HotkeyService::new(
+                settings.active_toggle_hotkey(),
+                settings.active_paste_next_hotkey(),
+                settings.active_quick_transform_hotkey(),
                 hotkey_tx,
                 paste_next_tx,
+                quick_transform_tx,
                 cc.egui_ctx.clone(),
-            ) {
-                Ok(service) => Some(service),
-                Err(e) => {
-                    eprintln!("⚠️ Failed to register global hotkey: {e}");
-                    None
-                }
-            };
+            )
+            .map_err(|e| eprintln!("⚠️ Failed to register global hotkey: {e}"))
+            .ok();
 
             // Start background clipboard polling thread
             let monitor_db = db.clone();
@@ -165,6 +162,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 notify_rx,
                 hotkey_rx,
                 paste_next_rx,
+                quick_transform_rx,
                 hotkey_service,
                 tray_rx,
                 tray_service,

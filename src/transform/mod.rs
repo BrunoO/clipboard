@@ -258,9 +258,14 @@ impl TextTransform {
 
     /// Unique machine identifier for this transform.
     #[must_use]
-    #[allow(dead_code)]
     pub(crate) const fn id(self) -> &'static str {
         self.id_and_label().0
+    }
+
+    /// Resolves a built-in transform from its stable machine identifier.
+    #[must_use]
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|t| t.id() == id)
     }
 
     /// User-facing label for this transform.

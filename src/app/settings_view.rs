@@ -553,17 +553,41 @@ impl ClipboardApp {
                 );
             }
 
-            if self.settings.has_hotkey_collision() {
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} Paste Next is paused because it matches Toggle Window. Record a different binding to re-enable it.",
-                        icons::WARNING
-                    ))
-                    .color(crate::theme::warning_color(is_dark))
-                    .size(10.5),
-                );
-            } else if let Some(err) = &self.dialogs.hotkey_conflict_error {
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            self.render_quick_transform_settings_subsection(ui, is_dark);
+            self.render_hotkey_collision_banners(ui, is_dark);
+            self.render_hotkey_registration_status(ui, is_dark);
+        });
+    }
+
+    fn render_hotkey_collision_banners(&self, ui: &mut egui::Ui, is_dark: bool) {
+        if self.settings.has_paste_next_collision() {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} Paste Next is paused because it matches Toggle Window. Record a different binding to re-enable it.",
+                    icons::WARNING
+                ))
+                .color(crate::theme::warning_color(is_dark))
+                .size(10.5),
+            );
+        }
+        if self.settings.has_quick_transform_collision() {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} Quick Transform is paused because it collides with another shortcut. Record a different binding to re-enable it.",
+                    icons::WARNING
+                ))
+                .color(crate::theme::warning_color(is_dark))
+                .size(10.5),
+            );
+        }
+        if !self.settings.has_hotkey_collision() {
+            if let Some(err) = &self.dialogs.hotkey_conflict_error {
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(format!("{} {err}", icons::WARNING))
@@ -571,9 +595,237 @@ impl ClipboardApp {
                         .size(10.5),
                 );
             }
+        }
+    }
 
-            self.render_hotkey_registration_status(ui, is_dark);
-        });
+    fn quick_transform_text_display_label(&self) -> (String, bool) {
+        let spec = self.settings.quick_transform_text.trim();
+        if let Some(id) = spec.strip_prefix("builtin:") {
+            if let Some(t) = crate::transform::TextTransform::from_id(id) {
+                return (t.label().to_string(), false);
+            }
+            return (format!("Unknown transform ({id})"), true);
+        }
+        if let Some(filename) = spec.strip_prefix("script:") {
+            if let Some(script) =
+                self.script_registry.scripts().iter().find(|s| {
+                    s.filename == filename && s.target == crate::script::ScriptTarget::Text
+                })
+            {
+                return (format!("Script: {}", script.name), false);
+            }
+            return (format!("Missing script ({filename})"), true);
+        }
+        ("None".to_string(), false)
+    }
+
+    fn quick_transform_image_display_label(&self) -> (String, bool) {
+        let spec = self.settings.quick_transform_image.trim();
+        if spec.is_empty() {
+            return ("None (disabled for images)".to_string(), false);
+        }
+        if let Some(filename) = spec.strip_prefix("script:") {
+            if let Some(script) =
+                self.script_registry.scripts().iter().find(|s| {
+                    s.filename == filename && s.target == crate::script::ScriptTarget::Image
+                })
+            {
+                return (format!("Script: {}", script.name), false);
+            }
+            return (format!("Missing script ({filename})"), true);
+        }
+        (format!("Unknown ({spec})"), true)
+    }
+
+    fn render_quick_transform_settings_subsection(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        ui.label(
+            egui::RichText::new("Quick Transform")
+                .color(crate::theme::text_primary(is_dark))
+                .size(12.0)
+                .strong(),
+        );
+        ui.label(
+            egui::RichText::new(
+                "Run your preferred transform on the latest entry (or selected card when open) and auto-paste it without duplicating history. Masked secrets are skipped.",
+            )
+            .color(crate::theme::text_secondary(is_dark))
+            .size(10.5),
+        );
+        ui.add_space(4.0);
+        self.render_hotkey_editor_row(ui, is_dark, crate::hotkey::HotkeyAction::QuickTransform);
+        if let Some(warn) = self
+            .settings
+            .quick_transform_hotkey_parsed()
+            .and_then(|p| p.soft_conflict_warning())
+        {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(format!("{} {warn}", icons::WARNING))
+                    .color(crate::theme::warning_color(is_dark))
+                    .size(10.5),
+            );
+        }
+
+        ui.add_space(8.0);
+        self.render_quick_transform_text_picker(ui, is_dark);
+        ui.add_space(6.0);
+        self.render_quick_transform_image_picker(ui, is_dark);
+    }
+
+    fn render_quick_transform_text_picker(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let (selected_label, is_missing) = self.quick_transform_text_display_label();
+        let text_scripts: Vec<(String, String)> = self
+            .script_registry
+            .scripts()
+            .iter()
+            .filter(|s| s.target == crate::script::ScriptTarget::Text)
+            .map(|s| (s.filename.clone(), s.name.clone()))
+            .collect();
+
+        let mut new_spec: Option<String> = None;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Text / code / URL transform",
+            Some("Applied to text, code, URL, and color entries"),
+            220.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("quick_transform_text_picker")
+                    .selected_text(&selected_label)
+                    .width(210.0)
+                    .show_ui(ui, |ui| {
+                        const CATEGORIES: &[crate::transform::TransformCategory] = &[
+                            crate::transform::TransformCategory::AiPrompt,
+                            crate::transform::TransformCategory::Excel,
+                            crate::transform::TransformCategory::Cleanup,
+                            crate::transform::TransformCategory::Case,
+                            crate::transform::TransformCategory::Lines,
+                            crate::transform::TransformCategory::Developer,
+                            crate::transform::TransformCategory::Url,
+                        ];
+                        for &cat in CATEGORIES {
+                            ui.label(
+                                egui::RichText::new(cat.label())
+                                    .size(10.5)
+                                    .strong()
+                                    .color(crate::theme::text_secondary(is_dark)),
+                            );
+                            for &t in crate::transform::TextTransform::ALL {
+                                if t.category() != cat {
+                                    continue;
+                                }
+                                let spec = format!("builtin:{}", t.id());
+                                let is_sel = self.settings.quick_transform_text == spec;
+                                if ui.selectable_label(is_sel, t.label()).clicked() && !is_sel {
+                                    new_spec = Some(spec);
+                                }
+                            }
+                            ui.separator();
+                        }
+
+                        if !text_scripts.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Custom Scripts (Rhai)")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(crate::theme::text_secondary(is_dark)),
+                            );
+                            for (filename, name) in &text_scripts {
+                                let spec = format!("script:{filename}");
+                                let is_sel = self.settings.quick_transform_text == spec;
+                                if ui.selectable_label(is_sel, name).clicked() && !is_sel {
+                                    new_spec = Some(spec);
+                                }
+                            }
+                        }
+                    });
+            },
+        );
+        if is_missing {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} The configured text transform is unavailable — select another.",
+                    icons::WARNING
+                ))
+                .color(crate::theme::warning_color(is_dark))
+                .size(10.5),
+            );
+        }
+        if let Some(spec) = new_spec {
+            self.settings.quick_transform_text = spec;
+            let (label, _) = self.quick_transform_text_display_label();
+            if self.persist_settings() {
+                self.show_toast(&format!(
+                    "{} Quick Transform (text) set to {label}",
+                    icons::CHECK
+                ));
+            }
+        }
+    }
+
+    fn render_quick_transform_image_picker(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let (selected_label, is_missing) = self.quick_transform_image_display_label();
+        let image_scripts: Vec<(String, String)> = self
+            .script_registry
+            .scripts()
+            .iter()
+            .filter(|s| s.target == crate::script::ScriptTarget::Image)
+            .map(|s| (s.filename.clone(), s.name.clone()))
+            .collect();
+
+        let mut new_spec: Option<String> = None;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Image transform (optional)",
+            Some("Custom Rhai image script applied when the latest entry is an image"),
+            220.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("quick_transform_image_picker")
+                    .selected_text(&selected_label)
+                    .width(210.0)
+                    .show_ui(ui, |ui| {
+                        let none_sel = self.settings.quick_transform_image.is_empty();
+                        if ui
+                            .selectable_label(none_sel, "None (disabled for images)")
+                            .clicked()
+                            && !none_sel
+                        {
+                            new_spec = Some(String::new());
+                        }
+                        if !image_scripts.is_empty() {
+                            ui.separator();
+                            for (filename, name) in &image_scripts {
+                                let spec = format!("script:{filename}");
+                                let is_sel = self.settings.quick_transform_image == spec;
+                                if ui.selectable_label(is_sel, name).clicked() && !is_sel {
+                                    new_spec = Some(spec);
+                                }
+                            }
+                        }
+                    });
+            },
+        );
+        if is_missing {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} The configured image script is unavailable — select another or None.",
+                    icons::WARNING
+                ))
+                .color(crate::theme::warning_color(is_dark))
+                .size(10.5),
+            );
+        }
+        if let Some(spec) = new_spec {
+            self.settings.quick_transform_image = spec;
+            let (label, _) = self.quick_transform_image_display_label();
+            if self.persist_settings() {
+                self.show_toast(&format!(
+                    "{} Quick Transform (image) set to {label}",
+                    icons::CHECK
+                ));
+            }
+        }
     }
 
     fn render_keycap_pill(ui: &mut egui::Ui, label: &str, is_dark: bool, accented: bool) {
@@ -617,19 +869,24 @@ impl ClipboardApp {
         is_dark: bool,
         action: crate::hotkey::HotkeyAction,
     ) {
-        let is_paste_next = action == crate::hotkey::HotkeyAction::PasteNext;
-        let hint = if is_paste_next {
-            "e.g. Cmd+Option+V or Ctrl+Alt+V"
-        } else {
-            "e.g. Ctrl+Shift+V or Ctrl+ù"
+        let hint = match action {
+            crate::hotkey::HotkeyAction::ToggleWindow => "e.g. Ctrl+Shift+V or Ctrl+ù",
+            crate::hotkey::HotkeyAction::PasteNext => "e.g. Cmd+Option+V or Ctrl+Alt+V",
+            crate::hotkey::HotkeyAction::QuickTransform => "e.g. Cmd+Option+T or Ctrl+Alt+T",
         };
         let mut should_apply = false;
         let mut should_cancel = false;
         ui.horizontal(|ui| {
-            let pending = if is_paste_next {
-                &mut self.dialogs.pending_paste_next_hotkey
-            } else {
-                &mut self.dialogs.pending_toggle_hotkey
+            let pending = match action {
+                crate::hotkey::HotkeyAction::ToggleWindow => {
+                    &mut self.dialogs.pending_toggle_hotkey
+                }
+                crate::hotkey::HotkeyAction::PasteNext => {
+                    &mut self.dialogs.pending_paste_next_hotkey
+                }
+                crate::hotkey::HotkeyAction::QuickTransform => {
+                    &mut self.dialogs.pending_quick_transform_hotkey
+                }
             };
             let response = ui.add(
                 egui::TextEdit::singleline(pending)
@@ -647,17 +904,15 @@ impl ClipboardApp {
             }
         });
         if should_apply {
-            if is_paste_next {
-                self.apply_paste_next_hotkey();
-            } else {
-                self.apply_toggle_hotkey();
+            match action {
+                crate::hotkey::HotkeyAction::ToggleWindow => self.apply_toggle_hotkey(),
+                crate::hotkey::HotkeyAction::PasteNext => self.apply_paste_next_hotkey(),
+                crate::hotkey::HotkeyAction::QuickTransform => {
+                    self.apply_quick_transform_hotkey();
+                }
             }
         } else if should_cancel {
-            if is_paste_next {
-                self.cancel_recording_paste_next_hotkey();
-            } else {
-                self.cancel_recording_toggle_hotkey();
-            }
+            self.cancel_recording_hotkey(action);
         }
         ui.add_space(4.0);
         ui.label(
@@ -724,43 +979,56 @@ impl ClipboardApp {
         });
     }
 
+    const fn is_hotkey_recording(&self, action: crate::hotkey::HotkeyAction) -> bool {
+        match action {
+            crate::hotkey::HotkeyAction::ToggleWindow => self.dialogs.recording_toggle_hotkey,
+            crate::hotkey::HotkeyAction::PasteNext => self.dialogs.recording_paste_next_hotkey,
+            crate::hotkey::HotkeyAction::QuickTransform => {
+                self.dialogs.recording_quick_transform_hotkey
+            }
+        }
+    }
+
+    fn hotkey_row_descriptors(
+        &self,
+        action: crate::hotkey::HotkeyAction,
+    ) -> (bool, String, String, &'static str) {
+        match action {
+            crate::hotkey::HotkeyAction::ToggleWindow => (
+                self.dialogs.manual_toggle_hotkey_edit,
+                self.settings.toggle_hotkey.clone(),
+                crate::settings::default_toggle_hotkey(),
+                "toggle_hotkey_recorder_box",
+            ),
+            crate::hotkey::HotkeyAction::PasteNext => (
+                self.dialogs.manual_paste_next_hotkey_edit,
+                self.settings.paste_next_hotkey.clone(),
+                crate::settings::default_paste_next_hotkey(),
+                "paste_next_hotkey_recorder_box",
+            ),
+            crate::hotkey::HotkeyAction::QuickTransform => (
+                self.dialogs.manual_quick_transform_hotkey_edit,
+                self.settings.quick_transform_hotkey.clone(),
+                crate::settings::default_quick_transform_hotkey(),
+                "quick_transform_hotkey_recorder_box",
+            ),
+        }
+    }
+
     fn render_hotkey_editor_row(
         &mut self,
         ui: &mut egui::Ui,
         is_dark: bool,
         action: crate::hotkey::HotkeyAction,
     ) {
-        let is_paste_next = action == crate::hotkey::HotkeyAction::PasteNext;
-        let is_manual = if is_paste_next {
-            self.dialogs.manual_paste_next_hotkey_edit
-        } else {
-            self.dialogs.manual_toggle_hotkey_edit
-        };
+        let (is_manual, current_binding, default_binding, box_id) =
+            self.hotkey_row_descriptors(action);
         if is_manual {
             self.render_manual_hotkey_editor(ui, is_dark, action);
             return;
         }
 
-        let is_recording = if is_paste_next {
-            self.dialogs.recording_paste_next_hotkey
-        } else {
-            self.dialogs.recording_toggle_hotkey
-        };
-        let current_binding = if is_paste_next {
-            self.settings.paste_next_hotkey.clone()
-        } else {
-            self.settings.toggle_hotkey.clone()
-        };
-        let default_binding = if is_paste_next {
-            crate::settings::default_paste_next_hotkey()
-        } else {
-            crate::settings::default_toggle_hotkey()
-        };
-        let box_id = if is_paste_next {
-            "paste_next_hotkey_recorder_box"
-        } else {
-            "toggle_hotkey_recorder_box"
-        };
+        let is_recording = self.is_hotkey_recording(action);
 
         let accent = crate::theme::accent_color(is_dark);
         let box_fill = if is_recording {
@@ -821,13 +1089,9 @@ impl ClipboardApp {
             }
         });
 
-        self.apply_hotkey_row_ui_action(is_paste_next, row_action);
+        self.apply_hotkey_row_ui_action(action, row_action);
 
-        let still_recording = if is_paste_next {
-            self.dialogs.recording_paste_next_hotkey
-        } else {
-            self.dialogs.recording_toggle_hotkey
-        };
+        let still_recording = self.is_hotkey_recording(action);
         Self::render_hotkey_recorder_hint(
             ui,
             is_dark,
@@ -852,6 +1116,7 @@ impl ClipboardApp {
         }
         let clear_clicked = has_binding && ui.button("Clear").clicked();
         let reset_clicked = !is_default
+            && !default_binding.is_empty()
             && ui
                 .button("Reset")
                 .on_hover_text(format!("Reset to default ({default_binding})"))
@@ -872,54 +1137,50 @@ impl ClipboardApp {
         }
     }
 
-    fn apply_hotkey_row_ui_action(&mut self, is_paste_next: bool, row_action: HotkeyRowAction) {
+    fn apply_hotkey_row_ui_action(
+        &mut self,
+        action: crate::hotkey::HotkeyAction,
+        row_action: HotkeyRowAction,
+    ) {
         match row_action {
             HotkeyRowAction::None => {}
-            HotkeyRowAction::StartRecording => {
-                if is_paste_next {
-                    self.start_recording_paste_next_hotkey();
-                } else {
-                    self.start_recording_toggle_hotkey();
+            HotkeyRowAction::StartRecording => match action {
+                crate::hotkey::HotkeyAction::ToggleWindow => self.start_recording_toggle_hotkey(),
+                crate::hotkey::HotkeyAction::PasteNext => self.start_recording_paste_next_hotkey(),
+                crate::hotkey::HotkeyAction::QuickTransform => {
+                    self.start_recording_quick_transform_hotkey();
                 }
-            }
-            HotkeyRowAction::Cancel => {
-                if is_paste_next {
-                    self.cancel_recording_paste_next_hotkey();
-                } else {
-                    self.cancel_recording_toggle_hotkey();
+            },
+            HotkeyRowAction::Cancel => self.cancel_recording_hotkey(action),
+            HotkeyRowAction::Clear => self.clear_hotkey(action),
+            HotkeyRowAction::Reset => match action {
+                crate::hotkey::HotkeyAction::ToggleWindow => self.reset_toggle_hotkey(),
+                crate::hotkey::HotkeyAction::PasteNext => self.reset_paste_next_hotkey(),
+                crate::hotkey::HotkeyAction::QuickTransform => {
+                    self.clear_quick_transform_hotkey();
                 }
-            }
-            HotkeyRowAction::Clear => {
-                if is_paste_next {
-                    self.clear_paste_next_hotkey();
-                } else {
-                    self.clear_toggle_hotkey();
-                }
-            }
-            HotkeyRowAction::Reset => {
-                if is_paste_next {
-                    self.reset_paste_next_hotkey();
-                } else {
-                    self.reset_toggle_hotkey();
-                }
-            }
+            },
             HotkeyRowAction::ManualEdit => {
-                if is_paste_next {
-                    self.cancel_recording_toggle_hotkey();
-                    self.dialogs.manual_paste_next_hotkey_edit = true;
-                    self.dialogs.recording_paste_next_hotkey = false;
-                    self.dialogs.hotkey_recording_hint = None;
-                    self.dialogs
-                        .pending_paste_next_hotkey
-                        .clone_from(&self.settings.paste_next_hotkey);
-                } else {
-                    self.cancel_recording_paste_next_hotkey();
-                    self.dialogs.manual_toggle_hotkey_edit = true;
-                    self.dialogs.recording_toggle_hotkey = false;
-                    self.dialogs.hotkey_recording_hint = None;
-                    self.dialogs
-                        .pending_toggle_hotkey
-                        .clone_from(&self.settings.toggle_hotkey);
+                self.cancel_all_hotkey_recorders();
+                match action {
+                    crate::hotkey::HotkeyAction::ToggleWindow => {
+                        self.dialogs.manual_toggle_hotkey_edit = true;
+                        self.dialogs
+                            .pending_toggle_hotkey
+                            .clone_from(&self.settings.toggle_hotkey);
+                    }
+                    crate::hotkey::HotkeyAction::PasteNext => {
+                        self.dialogs.manual_paste_next_hotkey_edit = true;
+                        self.dialogs
+                            .pending_paste_next_hotkey
+                            .clone_from(&self.settings.paste_next_hotkey);
+                    }
+                    crate::hotkey::HotkeyAction::QuickTransform => {
+                        self.dialogs.manual_quick_transform_hotkey_edit = true;
+                        self.dialogs
+                            .pending_quick_transform_hotkey
+                            .clone_from(&self.settings.quick_transform_hotkey);
+                    }
                 }
             }
         }
@@ -1012,21 +1273,43 @@ impl ClipboardApp {
         if let Some(service) = &mut self.services.hotkey_service {
             let toggle = self.settings.active_toggle_hotkey();
             let paste_next = self.settings.active_paste_next_hotkey();
-            let results = service.update_hotkeys(toggle, paste_next);
+            let quick_transform = self.settings.active_quick_transform_hotkey();
+            let results = service.update_hotkeys(toggle, paste_next, quick_transform);
             results.iter().all(|r| r.success)
         } else {
             false
         }
     }
 
-    /// Starts recording a toggle hotkey (cancels any active Paste Next recorder).
-    pub(super) fn start_recording_toggle_hotkey(&mut self) {
+    fn cancel_all_hotkey_recorders(&mut self) {
+        self.cancel_recording_toggle_hotkey();
         self.cancel_recording_paste_next_hotkey();
+        self.cancel_recording_quick_transform_hotkey();
+    }
+
+    pub(super) fn cancel_recording_hotkey(&mut self, action: crate::hotkey::HotkeyAction) {
+        match action {
+            crate::hotkey::HotkeyAction::ToggleWindow => self.cancel_recording_toggle_hotkey(),
+            crate::hotkey::HotkeyAction::PasteNext => self.cancel_recording_paste_next_hotkey(),
+            crate::hotkey::HotkeyAction::QuickTransform => {
+                self.cancel_recording_quick_transform_hotkey();
+            }
+        }
+    }
+
+    pub(super) fn clear_hotkey(&mut self, action: crate::hotkey::HotkeyAction) {
+        match action {
+            crate::hotkey::HotkeyAction::ToggleWindow => self.clear_toggle_hotkey(),
+            crate::hotkey::HotkeyAction::PasteNext => self.clear_paste_next_hotkey(),
+            crate::hotkey::HotkeyAction::QuickTransform => self.clear_quick_transform_hotkey(),
+        }
+    }
+
+    /// Starts recording a toggle hotkey (cancels any other active hotkey recorder).
+    pub(super) fn start_recording_toggle_hotkey(&mut self) {
+        self.cancel_all_hotkey_recorders();
         self.dialogs.recording_toggle_hotkey = true;
-        self.dialogs.manual_toggle_hotkey_edit = false;
-        self.dialogs.hotkey_recording_hint = None;
         self.dialogs.hotkey_conflict_error = None;
-        self.dialogs.pending_toggle_hotkey.clear();
     }
 
     /// Cancels toggle hotkey recording or manual text editing.
@@ -1068,8 +1351,11 @@ impl ClipboardApp {
             return;
         };
 
-        let other = self.settings.paste_next_hotkey_parsed();
-        if let Err(err) = parsed.validate_binding(other.as_ref()) {
+        let other_paste_next = self.settings.paste_next_hotkey_parsed();
+        let other_quick_transform = self.settings.quick_transform_hotkey_parsed();
+        if let Err(err) = parsed
+            .validate_binding_against(&[other_paste_next.as_ref(), other_quick_transform.as_ref()])
+        {
             self.dialogs.hotkey_conflict_error = Some(err.message().to_string());
             self.show_warning_toast(&format!("{} {}", icons::WARNING, err.message()));
             self.cancel_recording_toggle_hotkey();
@@ -1096,14 +1382,11 @@ impl ClipboardApp {
         self.cancel_recording_toggle_hotkey();
     }
 
-    /// Starts recording a Paste Next hotkey (cancels any active Toggle Window recorder).
+    /// Starts recording a Paste Next hotkey (cancels any other active hotkey recorder).
     pub(super) fn start_recording_paste_next_hotkey(&mut self) {
-        self.cancel_recording_toggle_hotkey();
+        self.cancel_all_hotkey_recorders();
         self.dialogs.recording_paste_next_hotkey = true;
-        self.dialogs.manual_paste_next_hotkey_edit = false;
-        self.dialogs.hotkey_recording_hint = None;
         self.dialogs.hotkey_conflict_error = None;
-        self.dialogs.pending_paste_next_hotkey.clear();
     }
 
     /// Cancels Paste Next hotkey recording or manual text editing.
@@ -1145,8 +1428,11 @@ impl ClipboardApp {
             return;
         };
 
-        let other = self.settings.toggle_hotkey_parsed();
-        if let Err(err) = parsed.validate_binding(other.as_ref()) {
+        let other_toggle = self.settings.toggle_hotkey_parsed();
+        let other_quick_transform = self.settings.quick_transform_hotkey_parsed();
+        if let Err(err) = parsed
+            .validate_binding_against(&[other_toggle.as_ref(), other_quick_transform.as_ref()])
+        {
             self.dialogs.hotkey_conflict_error = Some(err.message().to_string());
             self.show_warning_toast(&format!("{} {}", icons::WARNING, err.message()));
             self.cancel_recording_paste_next_hotkey();
@@ -1175,6 +1461,77 @@ impl ClipboardApp {
             ));
         }
         self.cancel_recording_paste_next_hotkey();
+    }
+
+    /// Starts recording a Quick Transform hotkey (cancels any other active hotkey recorder).
+    pub(super) fn start_recording_quick_transform_hotkey(&mut self) {
+        self.cancel_all_hotkey_recorders();
+        self.dialogs.recording_quick_transform_hotkey = true;
+        self.dialogs.hotkey_conflict_error = None;
+    }
+
+    /// Cancels Quick Transform hotkey recording or manual text editing.
+    pub(super) fn cancel_recording_quick_transform_hotkey(&mut self) {
+        self.dialogs.recording_quick_transform_hotkey = false;
+        self.dialogs.manual_quick_transform_hotkey_edit = false;
+        self.dialogs.hotkey_recording_hint = None;
+        self.dialogs.pending_quick_transform_hotkey.clear();
+    }
+
+    /// Clears the saved Quick Transform hotkey and unregisters it.
+    pub(super) fn clear_quick_transform_hotkey(&mut self) {
+        self.settings.quick_transform_hotkey.clear();
+        self.dialogs.hotkey_conflict_error = None;
+        let saved = self.persist_settings();
+        self.update_hotkeys_from_settings();
+        self.cancel_recording_quick_transform_hotkey();
+        if !saved {
+            self.show_warning_toast(&format!(
+                "{} Shortcut cleared for this session, but the change could not be saved.",
+                icons::WARNING
+            ));
+        }
+    }
+
+    /// Applies the pending Quick Transform hotkey after validating hard conflict rules.
+    pub(super) fn apply_quick_transform_hotkey(&mut self) {
+        let Some(parsed) =
+            crate::settings::ParsedHotkey::parse(&self.dialogs.pending_quick_transform_hotkey)
+        else {
+            self.show_warning_toast(&format!("{} Invalid hotkey format", icons::WARNING));
+            self.cancel_recording_quick_transform_hotkey();
+            return;
+        };
+
+        let other_toggle = self.settings.toggle_hotkey_parsed();
+        let other_paste_next = self.settings.paste_next_hotkey_parsed();
+        if let Err(err) =
+            parsed.validate_binding_against(&[other_toggle.as_ref(), other_paste_next.as_ref()])
+        {
+            self.dialogs.hotkey_conflict_error = Some(err.message().to_string());
+            self.show_warning_toast(&format!("{} {}", icons::WARNING, err.message()));
+            self.cancel_recording_quick_transform_hotkey();
+            return;
+        }
+
+        self.dialogs.hotkey_conflict_error = None;
+        self.settings.quick_transform_hotkey = parsed.format();
+        let saved = self.persist_settings();
+        let registered = self.update_hotkeys_from_settings();
+        if !registered {
+            self.show_warning_toast(&format!(
+                "{} Could not register {} (may be in use by OS)",
+                icons::WARNING,
+                self.settings.quick_transform_hotkey
+            ));
+        } else if saved {
+            self.show_toast(&format!(
+                "{} Quick Transform shortcut set to {}",
+                icons::CHECK,
+                self.settings.quick_transform_hotkey
+            ));
+        }
+        self.cancel_recording_quick_transform_hotkey();
     }
 
     pub(super) fn settings_toggle_row(

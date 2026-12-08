@@ -576,12 +576,13 @@ mod x11_quote_hotkey {
         pub(crate) fn new(
             hotkey_tx: SyncSender<()>,
             paste_next_tx: crossbeam_channel::Sender<()>,
+            quick_transform_tx: SyncSender<()>,
             ctx: egui::Context,
         ) -> Self {
             let (tx, rx) = mpsc::channel::<Msg>();
             let handle = thread::Builder::new()
                 .name("x11-quote-hotkey".to_string())
-                .spawn(move || run_loop(&rx, &hotkey_tx, &paste_next_tx, &ctx))
+                .spawn(move || run_loop(&rx, &hotkey_tx, &paste_next_tx, &quick_transform_tx, &ctx))
                 .ok();
             Self { tx, handle }
         }
@@ -695,6 +696,7 @@ mod x11_quote_hotkey {
         full_mask: KeyButMask,
         hotkey_tx: &SyncSender<()>,
         paste_next_tx: &crossbeam_channel::Sender<()>,
+        quick_transform_tx: &SyncSender<()>,
         ctx: &egui::Context,
     ) {
         while let Ok(Some(event)) = conn.poll_for_event() {
@@ -718,6 +720,12 @@ mod x11_quote_hotkey {
                                         &format!("Paste Next channel full/closed: {e}"),
                                     );
                                 }
+                                ctx.request_repaint();
+                            }
+                        }
+                        crate::hotkey::HotkeyAction::QuickTransform => {
+                            if !crate::platform::is_paste_next_in_flight() {
+                                let _ = quick_transform_tx.try_send(());
                                 ctx.request_repaint();
                             }
                         }
@@ -775,6 +783,7 @@ mod x11_quote_hotkey {
         rx: &mpsc::Receiver<Msg>,
         hotkey_tx: &SyncSender<()>,
         paste_next_tx: &crossbeam_channel::Sender<()>,
+        quick_transform_tx: &SyncSender<()>,
         ctx: &egui::Context,
     ) {
         let Ok((conn, screen_num)) = x11rb::connect(None) else {
@@ -792,7 +801,15 @@ mod x11_quote_hotkey {
 
         loop {
             if !grabs.is_empty() {
-                poll_x11_key_events(&conn, &grabs, full_mask, hotkey_tx, paste_next_tx, ctx);
+                poll_x11_key_events(
+                    &conn,
+                    &grabs,
+                    full_mask,
+                    hotkey_tx,
+                    paste_next_tx,
+                    quick_transform_tx,
+                    ctx,
+                );
             }
 
             let next_msg = if grabs.is_empty() {

@@ -11,6 +11,7 @@ use std::thread;
 pub(crate) enum HotkeyAction {
     ToggleWindow,
     PasteNext,
+    QuickTransform,
 }
 
 impl HotkeyAction {
@@ -19,6 +20,7 @@ impl HotkeyAction {
         match self {
             Self::ToggleWindow => "Toggle Window",
             Self::PasteNext => "Paste Next",
+            Self::QuickTransform => "Quick Transform",
         }
     }
 }
@@ -99,13 +101,17 @@ fn register_hotkey_batch(
 fn collect_hotkey_entries(
     toggle_hotkey: Option<HotKey>,
     paste_next_hotkey: Option<HotKey>,
+    quick_transform_hotkey: Option<HotKey>,
 ) -> Vec<(HotkeyAction, HotKey)> {
-    let mut entries = Vec::with_capacity(2);
+    let mut entries = Vec::with_capacity(3);
     if let Some(hk) = toggle_hotkey {
         entries.push((HotkeyAction::ToggleWindow, hk));
     }
     if let Some(hk) = paste_next_hotkey {
         entries.push((HotkeyAction::PasteNext, hk));
+    }
+    if let Some(hk) = quick_transform_hotkey {
+        entries.push((HotkeyAction::QuickTransform, hk));
     }
     entries
 }
@@ -118,15 +124,22 @@ impl HotkeyService {
     pub(crate) fn new(
         toggle_hotkey: Option<HotKey>,
         paste_next_hotkey: Option<HotKey>,
+        quick_transform_hotkey: Option<HotKey>,
         hotkey_tx: std::sync::mpsc::SyncSender<()>,
         paste_next_tx: crossbeam_channel::Sender<()>,
+        quick_transform_tx: std::sync::mpsc::SyncSender<()>,
         ctx: egui::Context,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let manager = GlobalHotKeyManager::new()?;
-        let quote_fallback =
-            QuoteHotkeyFallback::new(hotkey_tx.clone(), paste_next_tx.clone(), ctx.clone());
+        let quote_fallback = QuoteHotkeyFallback::new(
+            hotkey_tx.clone(),
+            paste_next_tx.clone(),
+            quick_transform_tx.clone(),
+            ctx.clone(),
+        );
 
-        let entries = collect_hotkey_entries(toggle_hotkey, paste_next_hotkey);
+        let entries =
+            collect_hotkey_entries(toggle_hotkey, paste_next_hotkey, quick_transform_hotkey);
         let (registered, action_map, results) =
             register_hotkey_batch(&manager, &entries, &quote_fallback);
 
@@ -184,6 +197,17 @@ impl HotkeyService {
                                 }
                                 ctx.request_repaint();
                             }
+                            Some(HotkeyAction::QuickTransform) => {
+                                if crate::platform::is_paste_next_in_flight() {
+                                    continue;
+                                }
+                                crate::logging::log_message(
+                                    "INFO",
+                                    "Quick Transform hotkey pressed; queued event for UI thread",
+                                );
+                                let _ = quick_transform_tx.try_send(());
+                                ctx.request_repaint();
+                            }
                             None => {}
                         }
                     }
@@ -208,6 +232,7 @@ impl HotkeyService {
         &mut self,
         toggle_hotkey: Option<HotKey>,
         paste_next_hotkey: Option<HotKey>,
+        quick_transform_hotkey: Option<HotKey>,
     ) -> Vec<HotkeyRegistrationResult> {
         // Unregister all existing hotkeys
         for hk in &self.hotkeys {
@@ -218,7 +243,8 @@ impl HotkeyService {
         self.hotkeys.clear();
         self.quote_fallback.clear();
 
-        let entries = collect_hotkey_entries(toggle_hotkey, paste_next_hotkey);
+        let entries =
+            collect_hotkey_entries(toggle_hotkey, paste_next_hotkey, quick_transform_hotkey);
         let (registered, new_map, results) =
             register_hotkey_batch(&self.manager, &entries, &self.quote_fallback);
         self.hotkeys = registered;

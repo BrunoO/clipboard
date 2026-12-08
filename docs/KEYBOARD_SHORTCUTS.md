@@ -4,7 +4,8 @@
 
 - **Show or hide CipherClipboard:** `⌘⇧V` on macOS; `Ctrl+Shift+V` on Windows/Linux.
 - **Paste Next:** `⌘⌥V` on macOS; `Ctrl+Alt+V` on Windows/Linux. Starts at the newest item by default.
-- **Change either global shortcut:** **Settings → Global Shortcuts**.
+- **Quick Transform:** Disabled by default. Configure a shortcut and preferred text/image transforms in **Settings → Global Shortcuts** to transform and auto-paste the latest entry (or selected card when open) in one keystroke.
+- **Change any global shortcut:** **Settings → Global Shortcuts**.
 
 ## In the history list
 

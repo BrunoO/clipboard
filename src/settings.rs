@@ -9,6 +9,19 @@ pub(crate) fn default_toggle_hotkey() -> String {
     crate::platform::platform_select("Cmd+Shift+V", "Ctrl+Shift+V", "Ctrl+Shift+V").to_string()
 }
 
+/// Default preferred text transform for the Quick Transform hotkey.
+pub(crate) const DEFAULT_QUICK_TRANSFORM_TEXT: &str = "builtin:prepare_code_for_ai";
+
+/// Default Quick Transform hotkey (disabled by default to avoid colliding with OS/IDE shortcuts).
+#[must_use]
+pub(crate) const fn default_quick_transform_hotkey() -> String {
+    String::new()
+}
+
+fn default_quick_transform_text() -> String {
+    DEFAULT_QUICK_TRANSFORM_TEXT.to_string()
+}
+
 /// Default platform global shortcut for Paste Next (Paste Stack).
 #[must_use]
 pub(crate) fn default_paste_next_hotkey() -> String {
@@ -365,9 +378,18 @@ impl ParsedHotkey {
     }
 
     /// Validates this binding against hard rules (modifier required, not OS paste, no collision).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn validate_binding(
         &self,
         other_binding: Option<&Self>,
+    ) -> Result<(), HotkeyValidationError> {
+        self.validate_binding_against(&[other_binding])
+    }
+
+    /// Validates this binding against hard rules and any number of sibling hotkey bindings.
+    pub(crate) fn validate_binding_against(
+        &self,
+        other_bindings: &[Option<&Self>],
     ) -> Result<(), HotkeyValidationError> {
         if self.modifiers.is_empty() {
             return Err(HotkeyValidationError::MissingModifier);
@@ -375,8 +397,9 @@ impl ParsedHotkey {
         if self.is_os_paste() {
             return Err(HotkeyValidationError::ReservedOsPaste);
         }
-        if let Some(other) = other_binding {
-            if other.to_hotkey().id() == self.to_hotkey().id() {
+        let self_id = self.to_hotkey().id();
+        for other in other_bindings.iter().flatten() {
+            if other.to_hotkey().id() == self_id {
                 return Err(HotkeyValidationError::ConflictsWithOtherAction);
             }
         }
@@ -469,6 +492,15 @@ pub(crate) struct AppSettings {
     pub(crate) toggle_hotkey: String, // e.g. "Cmd+Shift+V" / "Ctrl+Shift+V"; empty means disabled
     #[serde(default = "default_paste_next_hotkey")]
     pub(crate) paste_next_hotkey: String, // e.g. "Cmd+Option+V" / "Ctrl+Alt+V"; empty means disabled
+    /// Global shortcut for Quick Transform (disabled by default; empty means disabled).
+    #[serde(default = "default_quick_transform_hotkey")]
+    pub(crate) quick_transform_hotkey: String,
+    /// Preferred transform for text/code/URL entries (`"builtin:<id>"` or `"script:<filename>"`).
+    #[serde(default = "default_quick_transform_text")]
+    pub(crate) quick_transform_text: String,
+    /// Optional preferred transform for image entries (`"script:<filename>"`; empty means none).
+    #[serde(default)]
+    pub(crate) quick_transform_image: String,
     #[serde(default)]
     pub(crate) theme: AppThemeMode,
     #[serde(default)]
@@ -608,6 +640,9 @@ impl Default for AppSettings {
         Self {
             toggle_hotkey: default_toggle_hotkey(),
             paste_next_hotkey: default_paste_next_hotkey(),
+            quick_transform_hotkey: default_quick_transform_hotkey(),
+            quick_transform_text: default_quick_transform_text(),
+            quick_transform_image: String::new(),
             theme: AppThemeMode::System,
             ui_mode: UiMode::Full,
             hide_on_copy: true,
@@ -695,29 +730,65 @@ impl AppSettings {
         ParsedHotkey::parse(&self.paste_next_hotkey)
     }
 
+    /// Parses the Quick Transform hotkey if set and valid.
+    #[must_use]
+    pub(crate) fn quick_transform_hotkey_parsed(&self) -> Option<ParsedHotkey> {
+        ParsedHotkey::parse(&self.quick_transform_hotkey)
+    }
+
     /// Returns the effective Toggle Window hotkey (`None` when disabled or unparseable).
     #[must_use]
     pub(crate) fn active_toggle_hotkey(&self) -> Option<HotKey> {
         self.toggle_hotkey_parsed().map(|p| p.to_hotkey())
     }
 
-    /// Returns `true` if both shortcuts are set and collide on the same hotkey id.
+    /// Returns `true` if Paste Next collides with Toggle Window.
     #[must_use]
-    pub(crate) fn has_hotkey_collision(&self) -> bool {
+    pub(crate) fn has_paste_next_collision(&self) -> bool {
         match (self.active_toggle_hotkey(), self.paste_next_hotkey_parsed()) {
             (Some(toggle), Some(paste_next)) => toggle.id() == paste_next.to_hotkey().id(),
             _ => false,
         }
     }
 
+    /// Returns `true` if Quick Transform collides with Toggle Window or Paste Next.
+    #[must_use]
+    pub(crate) fn has_quick_transform_collision(&self) -> bool {
+        let Some(qt) = self.quick_transform_hotkey_parsed() else {
+            return false;
+        };
+        let qt_id = qt.to_hotkey().id();
+        self.active_toggle_hotkey()
+            .is_some_and(|toggle| toggle.id() == qt_id)
+            || self
+                .active_paste_next_hotkey()
+                .is_some_and(|paste_next| paste_next.id() == qt_id)
+    }
+
+    /// Returns `true` if any two configured global shortcuts collide on the same hotkey id.
+    #[must_use]
+    pub(crate) fn has_hotkey_collision(&self) -> bool {
+        self.has_paste_next_collision() || self.has_quick_transform_collision()
+    }
+
     /// Returns the effective Paste Next hotkey (`None` when disabled, unparseable, or colliding
     /// with Toggle Window — Toggle Window wins on startup/upgrade collisions).
     #[must_use]
     pub(crate) fn active_paste_next_hotkey(&self) -> Option<HotKey> {
-        if self.has_hotkey_collision() {
+        if self.has_paste_next_collision() {
             return None;
         }
         self.paste_next_hotkey_parsed().map(|p| p.to_hotkey())
+    }
+
+    /// Returns the effective Quick Transform hotkey (`None` when disabled, unparseable, or colliding
+    /// with Toggle Window or Paste Next).
+    #[must_use]
+    pub(crate) fn active_quick_transform_hotkey(&self) -> Option<HotKey> {
+        if self.has_quick_transform_collision() {
+            return None;
+        }
+        self.quick_transform_hotkey_parsed().map(|p| p.to_hotkey())
     }
 
     /// Short badge label for Toggle Window header display.
@@ -1064,5 +1135,41 @@ mod tests {
         let parsed_tray_only: AppSettings =
             serde_json::from_str(tray_only_json).expect("Tray-only JSON should deserialize");
         assert!(!parsed_tray_only.minimize_to_taskbar);
+    }
+
+    #[test]
+    fn test_quick_transform_defaults_legacy_and_three_way_collision() {
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.quick_transform_hotkey, "");
+        assert!(defaults.active_quick_transform_hotkey().is_none());
+        assert_eq!(defaults.quick_transform_text, DEFAULT_QUICK_TRANSFORM_TEXT);
+        assert_eq!(defaults.quick_transform_image, "");
+
+        // Every built-in TextTransform id round-trips through from_id.
+        for &t in crate::transform::TextTransform::ALL {
+            assert_eq!(crate::transform::TextTransform::from_id(t.id()), Some(t));
+        }
+
+        // Legacy JSON without quick_transform_* fields deserializes to safe defaults.
+        let legacy: AppSettings =
+            serde_json::from_str(r#"{"hide_on_copy": true}"#).expect("legacy JSON parses");
+        assert_eq!(legacy.quick_transform_hotkey, "");
+        assert_eq!(legacy.quick_transform_text, DEFAULT_QUICK_TRANSFORM_TEXT);
+        assert_eq!(legacy.quick_transform_image, "");
+
+        // Colliding with Toggle Window or Paste Next disables Quick Transform.
+        let mut s = AppSettings::default();
+        s.quick_transform_hotkey.clone_from(&s.toggle_hotkey);
+        assert!(s.has_quick_transform_collision());
+        assert!(s.has_hotkey_collision());
+        assert!(s.active_quick_transform_hotkey().is_none());
+
+        s.quick_transform_hotkey.clone_from(&s.paste_next_hotkey);
+        assert!(s.has_quick_transform_collision());
+        assert!(s.active_quick_transform_hotkey().is_none());
+
+        s.quick_transform_hotkey = "Ctrl+Alt+T".to_string();
+        assert!(!s.has_quick_transform_collision());
+        assert!(s.active_quick_transform_hotkey().is_some());
     }
 }

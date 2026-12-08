@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Quick Transform global hotkey:** Added an optional global shortcut in **Settings → Global Shortcuts** (disabled by default) to run a preferred transform on the latest clipboard entry (or the selected card when the window is open) and auto-paste the result without recording a duplicate in history. Supports separate pickers for **Text / code / URL** entries (default: **Prepare Code for AI**, selectable across all built-in transforms and custom text Rhai scripts) and **Image** entries (optional custom image Rhai script), while skipping masked secrets and file references.
+
 ## [0.7.1] - 2026-12-08
 
 ### Added

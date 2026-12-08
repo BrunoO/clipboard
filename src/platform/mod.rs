@@ -216,6 +216,7 @@ impl QuoteHotkeyFallback {
     pub(crate) fn new(
         _hotkey_tx: std::sync::mpsc::SyncSender<()>,
         _paste_next_tx: crossbeam_channel::Sender<()>,
+        _quick_transform_tx: std::sync::mpsc::SyncSender<()>,
         _ctx: eframe::egui::Context,
     ) -> Self {
         Self

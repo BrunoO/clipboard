@@ -232,6 +232,7 @@ pub(crate) struct AppServices {
     pub(crate) notify_rx: Receiver<()>,
     pub(crate) hotkey_rx: Receiver<()>,
     pub(crate) paste_next_rx: crossbeam_channel::Receiver<()>,
+    pub(crate) quick_transform_rx: Receiver<()>,
     pub(crate) hotkey_service: Option<HotkeyService>,
     pub(crate) tray_rx: Receiver<TrayAction>,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -256,6 +257,10 @@ impl AppServices {
         }
     }
 }
+
+/// Reserved `PasteNextJob::seq` sentinel used by Quick Transform so its outcomes never
+/// collide with Paste Stack sequence numbers (`1..`).
+const QUICK_TRANSFORM_PASTE_SEQ: u64 = u64::MAX;
 
 /// Ephemeral dialog and modal interaction state.
 pub(super) const HISTORY_VISIBLE_BATCH_STEP: usize = 50;
@@ -1412,9 +1417,13 @@ impl ClipboardApp {
         }
     }
 
-    /// Handles key input during hotkey recording mode (for either Toggle Window or Paste Next).
+    /// Handles key input during hotkey recording mode for any global shortcut action.
     /// Uses raw events to reliably capture modifier+key combinations.
-    fn handle_hotkey_recording(&mut self, ctx: &egui::Context, is_paste_next: bool) {
+    fn handle_hotkey_recording(
+        &mut self,
+        ctx: &egui::Context,
+        action: crate::hotkey::HotkeyAction,
+    ) {
         ctx.input(|i| {
             for event in &i.events {
                 let egui::Event::Key {
@@ -1429,21 +1438,13 @@ impl ClipboardApp {
                 };
 
                 if *key == egui::Key::Escape {
-                    if is_paste_next {
-                        self.cancel_recording_paste_next_hotkey();
-                    } else {
-                        self.cancel_recording_toggle_hotkey();
-                    }
+                    self.cancel_recording_hotkey(action);
                     return;
                 }
 
                 let active_mods = active_modifier_labels(*modifiers);
                 if *key == egui::Key::Backspace && active_mods.is_empty() {
-                    if is_paste_next {
-                        self.clear_paste_next_hotkey();
-                    } else {
-                        self.clear_toggle_hotkey();
-                    }
+                    self.clear_hotkey(action);
                     return;
                 }
 
@@ -1455,12 +1456,19 @@ impl ClipboardApp {
                 }
 
                 if let Some(combo) = format_recorded_hotkey(*modifiers, *key) {
-                    if is_paste_next {
-                        self.dialogs.pending_paste_next_hotkey = combo;
-                        self.apply_paste_next_hotkey();
-                    } else {
-                        self.dialogs.pending_toggle_hotkey = combo;
-                        self.apply_toggle_hotkey();
+                    match action {
+                        crate::hotkey::HotkeyAction::ToggleWindow => {
+                            self.dialogs.pending_toggle_hotkey = combo;
+                            self.apply_toggle_hotkey();
+                        }
+                        crate::hotkey::HotkeyAction::PasteNext => {
+                            self.dialogs.pending_paste_next_hotkey = combo;
+                            self.apply_paste_next_hotkey();
+                        }
+                        crate::hotkey::HotkeyAction::QuickTransform => {
+                            self.dialogs.pending_quick_transform_hotkey = combo;
+                            self.apply_quick_transform_hotkey();
+                        }
                     }
                     return;
                 }
@@ -1566,11 +1574,15 @@ impl ClipboardApp {
 
     fn handle_shortcut_recording_input(&mut self, ctx: &egui::Context) -> bool {
         if self.dialogs.recording_toggle_hotkey {
-            self.handle_hotkey_recording(ctx, false);
+            self.handle_hotkey_recording(ctx, crate::hotkey::HotkeyAction::ToggleWindow);
             return true;
         }
         if self.dialogs.recording_paste_next_hotkey {
-            self.handle_hotkey_recording(ctx, true);
+            self.handle_hotkey_recording(ctx, crate::hotkey::HotkeyAction::PasteNext);
+            return true;
+        }
+        if self.dialogs.recording_quick_transform_hotkey {
+            self.handle_hotkey_recording(ctx, crate::hotkey::HotkeyAction::QuickTransform);
             return true;
         }
         false
@@ -2318,6 +2330,162 @@ impl ClipboardApp {
         }
     }
 
+    fn surface_background_warning(&mut self, msg: &str) {
+        crate::logging::log_message("WARN", msg);
+        let formatted = format!("{} {msg}", icons::WARNING);
+        if self.window_state.is_visible {
+            self.show_warning_toast(&formatted);
+        } else {
+            self.pending_toast = Some((formatted, ToastSeverity::Warning));
+        }
+    }
+
+    fn resolve_quick_transform_target(&self) -> Option<ClipboardItem> {
+        if self.window_state.is_visible {
+            let filtered = self.get_filtered_indices();
+            if let Some(item) = filtered
+                .get(self.selected_index)
+                .and_then(|&idx| self.items.get(idx))
+                .cloned()
+            {
+                return Some(item);
+            }
+        }
+        self.db
+            .get_recent(1, None)
+            .ok()
+            .and_then(|mut rows| rows.pop())
+            .or_else(|| self.items.first().cloned())
+    }
+
+    /// Runs the configured Quick Transform on `item` (bypassing `applies_to()` heuristics),
+    /// returning the clipboard payload ready for auto-paste.
+    ///
+    /// Preserves vault confidentiality by rejecting `ItemKind::Secret` and `ItemKind::Files`.
+    fn build_quick_transform_payload(
+        &self,
+        item: &ClipboardItem,
+    ) -> Result<crate::platform::PasteNextPayload, String> {
+        match item.kind {
+            ItemKind::Secret => {
+                Err("Quick Transform is disabled for masked secret entries.".to_string())
+            }
+            ItemKind::Files => {
+                Err("Quick Transform does not support file reference entries.".to_string())
+            }
+            ItemKind::Text | ItemKind::Url | ItemKind::Code | ItemKind::Color => {
+                let spec = self.settings.quick_transform_text.trim();
+                let transformed = if let Some(id) = spec.strip_prefix("builtin:") {
+                    let Some(transform) = crate::transform::TextTransform::from_id(id) else {
+                        return Err(format!("Unknown built-in Quick Transform '{id}'."));
+                    };
+                    transform
+                        .apply(&item.content)
+                        .map_err(|err| format!("{} failed: {err}", transform.label()))?
+                } else if let Some(filename) = spec.strip_prefix("script:") {
+                    let Some(script) = self.script_registry.scripts().iter().find(|s| {
+                        s.filename == filename && s.target == crate::script::ScriptTarget::Text
+                    }) else {
+                        return Err(format!(
+                            "Quick Transform script '{filename}' is no longer loaded."
+                        ));
+                    };
+                    self.script_registry
+                        .execute(script, &item.content)
+                        .map_err(|err| format!("Script '{}' failed: {err}", script.name))?
+                } else {
+                    return Err("No Quick Transform is configured for text entries.".to_string());
+                };
+
+                if transformed.len() > crate::monitor::MAX_TEXT_LENGTH {
+                    return Err(
+                        "Quick Transform output exceeds the maximum clipboard size limit."
+                            .to_string(),
+                    );
+                }
+                Ok(crate::platform::PasteNextPayload::Text {
+                    text: zeroize::Zeroizing::new(transformed),
+                    conceal: false,
+                })
+            }
+            ItemKind::Image => {
+                let spec = self.settings.quick_transform_image.trim();
+                let Some(filename) = spec.strip_prefix("script:") else {
+                    return Err(
+                        "No Quick Transform image script is configured (choose one in Settings → Global Shortcuts)."
+                            .to_string(),
+                    );
+                };
+                let Some(script) = self.script_registry.scripts().iter().find(|s| {
+                    s.filename == filename && s.target == crate::script::ScriptTarget::Image
+                }) else {
+                    return Err(format!(
+                        "Quick Transform image script '{filename}' is no longer loaded."
+                    ));
+                };
+                let png_bytes = self
+                    .db
+                    .get_image_data(item.id)
+                    .map_err(|err| format!("Failed to load image: {err}"))?
+                    .ok_or_else(|| "Image data is no longer available.".to_string())?;
+                let (width, height, rgba) = self
+                    .script_registry
+                    .execute_image_rgba(script, &png_bytes)
+                    .map_err(|err| format!("Image script '{}' failed: {err}", script.name))?;
+                Ok(crate::platform::PasteNextPayload::Image {
+                    width,
+                    height,
+                    rgba,
+                })
+            }
+        }
+    }
+
+    fn handle_quick_transform_events(&mut self, ctx: &egui::Context) {
+        let mut triggered = false;
+        while self.services.quick_transform_rx.try_recv().is_ok() {
+            triggered = true;
+        }
+        if !triggered {
+            return;
+        }
+        self.handle_quick_transform(ctx);
+    }
+
+    fn handle_quick_transform(&mut self, ctx: &egui::Context) {
+        let Some(parsed_hk) = self.settings.quick_transform_hotkey_parsed() else {
+            return;
+        };
+        if self.settings.has_quick_transform_collision() {
+            return;
+        }
+        let Some(item) = self.resolve_quick_transform_target() else {
+            self.surface_background_warning("Quick Transform skipped: clipboard history is empty.");
+            return;
+        };
+
+        let payload = match self.build_quick_transform_payload(&item) {
+            Ok(payload) => payload,
+            Err(reason) => {
+                self.surface_background_warning(&reason);
+                return;
+            }
+        };
+
+        if self.window_state.is_visible {
+            self.hide_window(ctx, self.settings.restore_focus, false);
+        }
+
+        crate::platform::submit_paste_next(crate::platform::PasteNextJob {
+            seq: QUICK_TRANSFORM_PASTE_SEQ,
+            payload,
+            settle_ms: self.settings.auto_paste_delay_ms,
+            release_modifiers: parsed_hk.modifiers(),
+            db: self.db.clone(),
+            ctx: ctx.clone(),
+        });
+    }
+
     fn build_paste_next_payload(
         &mut self,
         item: ClipboardItem,
@@ -2502,6 +2670,25 @@ impl ClipboardApp {
     fn handle_paste_next_outcomes(&mut self) {
         while let Some(outcome) = crate::platform::try_recv_paste_next_outcome() {
             match outcome {
+                crate::platform::PasteNextOutcome::Pasted {
+                    seq: QUICK_TRANSFORM_PASTE_SEQ,
+                } => {
+                    crate::logging::log_message("INFO", "Quick Transform pasted successfully");
+                }
+                crate::platform::PasteNextOutcome::Failed {
+                    seq: QUICK_TRANSFORM_PASTE_SEQ,
+                    reason,
+                } => {
+                    self.db.clear_skip_capture();
+                    let msg = if reason == "Accessibility permission missing" {
+                        "Accessibility permission required for Quick Transform auto-paste (grant in System Settings).".to_string()
+                    } else if reason.contains("elevated") {
+                        "Quick Transform copied the result, but the target window is elevated — press Ctrl+V manually.".to_string()
+                    } else {
+                        format!("Quick Transform failed: {reason}")
+                    };
+                    self.surface_background_warning(&msg);
+                }
                 crate::platform::PasteNextOutcome::Pasted { seq } => {
                     let full_ids = self.full_history_ids();
                     if let PastedReconciliation::Reconciled { secret_to_clear } =
@@ -2774,6 +2961,7 @@ impl eframe::App for ClipboardApp {
         self.handle_monitor_updates(ctx);
         self.handle_paste_next_outcomes();
         self.handle_paste_next_events(ctx);
+        self.handle_quick_transform_events(ctx);
         self.handle_clipboard_auto_clear();
         self.handle_ocr_results(ctx);
         self.handle_qr_results();
@@ -2952,6 +3140,7 @@ mod tests {
                 notify_rx,
                 hotkey_rx,
                 paste_next_rx: crossbeam_channel::bounded(64).1,
+                quick_transform_rx: std::sync::mpsc::channel().1,
                 hotkey_service: None,
                 tray_rx,
                 tray_service: None,
@@ -3094,6 +3283,7 @@ mod tests {
                 notify_rx,
                 hotkey_rx,
                 paste_next_rx: crossbeam_channel::bounded(64).1,
+                quick_transform_rx: std::sync::mpsc::channel().1,
                 hotkey_service: None,
                 tray_rx,
                 tray_service: None,
@@ -3167,6 +3357,7 @@ mod tests {
                 notify_rx,
                 hotkey_rx,
                 paste_next_rx: crossbeam_channel::bounded(64).1,
+                quick_transform_rx: std::sync::mpsc::channel().1,
                 hotkey_service: None,
                 tray_rx,
                 tray_service: None,
@@ -3318,6 +3509,7 @@ mod tests {
                 notify_rx,
                 hotkey_rx,
                 paste_next_rx: crossbeam_channel::bounded(64).1,
+                quick_transform_rx: std::sync::mpsc::channel().1,
                 hotkey_service: None,
                 tray_rx,
                 tray_service: None,
@@ -3577,5 +3769,90 @@ mod tests {
         assert_eq!(app.items[0].id, id3);
         assert_eq!(app.items[1].id, id2);
         assert_eq!(app.newest_stackable_item_id, Some(id3));
+    }
+
+    #[test]
+    fn test_quick_transform_payload_respects_entry_types_and_bypasses_applies_to() {
+        let (app, _notify_tx, _dir) = test_app_with_channels();
+
+        // 1. Default text transform (Prepare Code for AI) runs even on short plain text
+        //    where applies_to() might not auto-suggest it.
+        let plain_id = app.db.insert("let x = 1;").unwrap().unwrap();
+        let plain_item = app.db.get_item(plain_id).unwrap().unwrap();
+        let payload = app.build_quick_transform_payload(&plain_item).unwrap();
+        match payload {
+            crate::platform::PasteNextPayload::Text { text, conceal } => {
+                assert!(!conceal);
+                assert!(text.contains("let x = 1;"));
+                assert!(text.starts_with("```"));
+            }
+            crate::platform::PasteNextPayload::Image { .. } => panic!("expected text payload"),
+        }
+
+        // 2. Masked secret entries must be rejected to preserve vault confidentiality.
+        let secret_id = app.db.insert("ghp_1234567890abcdef").unwrap().unwrap();
+        app.db.set_item_secret(secret_id, true).unwrap();
+        let secret_item = app.db.get_item(secret_id).unwrap().unwrap();
+        let err = app
+            .build_quick_transform_payload(&secret_item)
+            .err()
+            .expect("secret entry should be rejected");
+        assert!(err.contains("secret"));
+
+        // 3. File reference entries are rejected cleanly.
+        let files_item = crate::db::ClipboardItem {
+            id: 999,
+            kind: crate::db::ItemKind::Files,
+            content: "[]".to_string(),
+            width: None,
+            height: None,
+            created_at: String::new(),
+            embedded_colors: Vec::new(),
+            file_refs: Vec::new(),
+            label: None,
+            notes: None,
+            is_pinned: false,
+            is_excel: false,
+            ocr_text: None,
+            ocr_looks_secret: false,
+            qr_payloads: Vec::new(),
+            source_app: None,
+            source_app_id: None,
+        };
+        assert!(app.build_quick_transform_payload(&files_item).is_err());
+
+        // 4. Image entry with no image script configured returns a clear guidance error.
+        let image_item = crate::db::ClipboardItem {
+            kind: crate::db::ItemKind::Image,
+            ..files_item
+        };
+        let img_err = app
+            .build_quick_transform_payload(&image_item)
+            .err()
+            .expect("unconfigured image transform should error");
+        assert!(img_err.contains("No Quick Transform image script"));
+    }
+
+    #[test]
+    fn test_quick_transform_target_uses_selected_when_open_and_latest_when_hidden() {
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let older_id = app.db.insert("older text").unwrap().unwrap();
+        let newer_id = app.db.insert("newer text").unwrap().unwrap();
+        app.refresh_items();
+
+        // Visible window with second card selected -> targets selected card (older_id).
+        app.window_state.is_visible = true;
+        app.selected_index = 1;
+        assert_eq!(
+            app.resolve_quick_transform_target().map(|i| i.id),
+            Some(older_id)
+        );
+
+        // Hidden window -> targets latest entry (newer_id) regardless of selected_index.
+        app.window_state.is_visible = false;
+        assert_eq!(
+            app.resolve_quick_transform_target().map(|i| i.id),
+            Some(newer_id)
+        );
     }
 }
