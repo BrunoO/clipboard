@@ -1,0 +1,8 @@
+Material Symbols Rounded (Outlined and Filled subsets)
+
+Source: Google Material Symbols (https://github.com/google/material-design-icons)
+License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+These font files are subsetted to the exact Unicode codepoints referenced in
+`src/icons.rs`. To add or update icons, add the codepoint constant to
+`src/icons.rs` and run `scripts/subset-material-icons.sh`.

@@ -32,7 +32,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@5b56535d0239d0a46e7d74f64d83712fad4564d3 # cargo-llvm-cov
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17 (cargo-llvm-cov)
 
       - name: Generate code coverage report
         run: cargo llvm-cov --all-targets --locked --lcov --output-path lcov.info
@@ -46,6 +46,6 @@ jobs:
 
       - name: SonarCloud Scan
         if: github.event_name == 'push' || env.SONAR_TOKEN != ''
-        uses: sonarsource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        uses: sonarsource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONARQUBE_TOKEN || secrets.SONAR_TOKEN }}

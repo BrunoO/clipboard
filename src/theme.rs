@@ -62,7 +62,7 @@ pub(crate) fn setup_theme(ctx: &egui::Context, is_dark: bool) {
     visuals.hyperlink_color = link_color(is_dark);
     visuals.warn_fg_color = warning_color(is_dark);
     visuals.error_fg_color = Color32::from_rgb(220, 53, 69);
-    visuals.code_bg_color = if is_dark {
+    visuals.code.bg_color = if is_dark {
         Color32::from_rgb(26, 27, 34)
     } else {
         Color32::from_rgb(244, 244, 247)

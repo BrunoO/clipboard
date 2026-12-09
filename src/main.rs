@@ -285,14 +285,7 @@ fn setup_egui_context(
     let mut fonts = egui::FontDefinitions::default();
     let font_summary = theme::setup_fonts(&mut fonts);
     ctx.set_fonts(fonts);
-    let mut outlined = egui_material_icons::font_insert_outlined();
-    outlined.data.tweak.scale = 1.20;
-    outlined.data.tweak.y_offset_factor = 0.0;
-    let mut filled = egui_material_icons::font_insert();
-    filled.data.tweak.scale = 1.20;
-    filled.data.tweak.y_offset_factor = 0.0;
-    ctx.add_font(outlined);
-    ctx.add_font(filled);
+    icons::register_fonts(ctx);
 
     // Apply platform-adaptive HIG visuals (Dark or Light)
     let is_dark = theme_mode.resolve(ctx);
