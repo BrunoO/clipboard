@@ -522,6 +522,38 @@ fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
     }
 }
 
+/// Startup configuration passed from `main` when creating [`ClipboardApp`].
+pub(crate) struct StartupOptions {
+    pub(crate) startup_error: Option<String>,
+    pub(crate) start_hidden: bool,
+}
+
+fn build_startup_toast(
+    startup_error: Option<String>,
+    hotkey_available: bool,
+    toggle_hotkey: &str,
+) -> Option<Toast> {
+    startup_error.map_or_else(
+        || {
+            (!hotkey_available && !toggle_hotkey.is_empty()).then(|| Toast {
+                message: format!(
+                    "{} Global hotkey ({toggle_hotkey}) is unavailable or in use by another app",
+                    icons::WARNING,
+                ),
+                severity: ToastSeverity::Warning,
+                shown_at: Instant::now(),
+            })
+        },
+        |message| {
+            Some(Toast {
+                message: format!("{} {message}", icons::WARNING),
+                severity: ToastSeverity::Error,
+                shown_at: Instant::now(),
+            })
+        },
+    )
+}
+
 impl ClipboardApp {
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
@@ -530,30 +562,23 @@ impl ClipboardApp {
         services: AppServices,
         mut settings: AppSettings,
         data_dir: std::path::PathBuf,
-        startup_error: Option<String>,
+        startup: StartupOptions,
     ) -> Self {
+        let StartupOptions {
+            startup_error,
+            start_hidden,
+        } = startup;
+        if start_hidden {
+            crate::logging::log_message("INFO", "Started hidden via --autostart");
+        }
         db.apply_settings(&settings);
         initialize_starter_items(&db, &mut settings);
 
-        let mut startup_toast = if let Some(message) = startup_error {
-            Some(Toast {
-                message: format!("{} {message}", icons::WARNING),
-                severity: ToastSeverity::Error,
-                shown_at: Instant::now(),
-            })
-        } else if services.hotkey_service.is_none() && !settings.toggle_hotkey.is_empty() {
-            Some(Toast {
-                message: format!(
-                    "{} Global hotkey ({}) is unavailable or in use by another app",
-                    icons::WARNING,
-                    settings.toggle_hotkey,
-                ),
-                severity: ToastSeverity::Warning,
-                shown_at: Instant::now(),
-            })
-        } else {
-            None
-        };
+        let mut startup_toast = build_startup_toast(
+            startup_error,
+            services.hotkey_service.is_some(),
+            &settings.toggle_hotkey,
+        );
         let initial_items = match db.get_recent(MAX_LOADED_HISTORY_ROWS, None) {
             Ok(items) => items,
             Err(e) => {
@@ -589,6 +614,11 @@ impl ClipboardApp {
         let mut paste_stack = PasteStackState::default();
         paste_stack.reset_to_newest(&initial_ids);
         let script_registry = crate::script::ScriptRegistry::load_from_data_dir(&data_dir);
+        let (toast, pending_toast) = if start_hidden {
+            (None, startup_toast.map(|t| (t.message, t.severity)))
+        } else {
+            (startup_toast, None)
+        };
         let mut app = Self {
             db,
             key_storage_mode,
@@ -605,14 +635,14 @@ impl ClipboardApp {
             qr_scan_results: HashMap::new(),
             workbench: WorkbenchState::default(),
             clipboard_writer,
-            toast: startup_toast,
-            pending_toast: None,
+            toast,
+            pending_toast,
             last_query_cached: String::new(),
             services,
             texture_cache: ImageTextureCache::new(),
-            window_state: WindowFocusState::default(),
+            window_state: WindowFocusState::for_startup(start_hidden),
             selected_index: 0,
-            focus_search_input: true,
+            focus_search_input: !start_hidden,
             settings,
             active_view: ActiveView::History,
             password_gen,
@@ -3025,6 +3055,9 @@ impl eframe::App for ClipboardApp {
 
         self.render_top_panel(ui, is_dark);
         self.render_bottom_panel(ui, is_dark);
+        if self.active_view != ActiveView::Settings {
+            self.dialogs.autostart_status = None;
+        }
         match self.active_view {
             ActiveView::History => self.render_central_panel(ui, is_dark),
             ActiveView::Generator => self.render_generator_panel(ui, is_dark),

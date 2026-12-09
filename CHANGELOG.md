@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-09
+
+### Added
+- **Start at logon (Windows, macOS, Linux):** Added a per-user **Start at logon** toggle in **Settings → General → Window & Clipboard Behavior** that launches CipherClipboard quietly in the background (`--autostart`) when you sign in — no administrator privileges required. Uses per-user `HKCU\...\Run` on Windows (with `StartupApproved\Run` Task Manager override detection), `~/Library/LaunchAgents/com.cipherclipboard.app.plist` on macOS, and `$XDG_CONFIG_HOME/autostart/cipherclipboard.desktop` on Linux, plus an optional **Start at logon** checkbox in the Windows Inno Setup installer.
+
 ### Changed
 - **Transform Workbench keyboard flow & catalog polish:** Added `Cmd/Ctrl+F` to focus the transform filter box, `Enter` in the filter box to run the top matching transform or script, `Cmd/Ctrl+Enter` to Copy & Close from anywhere in the Workbench, and multi-term search highlighting on filtered catalog transform and script names.
 

@@ -38,6 +38,7 @@ pub(crate) struct DialogState {
     pub(crate) settings_section: settings_view::SettingsSection,
     pub(crate) history_visible_limit: usize,
     pub(crate) db_size_bytes: u64,
+    pub(crate) autostart_status: Option<crate::platform::AutostartStatus>,
 }
 
 #[derive(Clone, Copy)]

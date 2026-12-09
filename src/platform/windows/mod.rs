@@ -1,11 +1,13 @@
 #![allow(unsafe_code)]
 
+mod autostart;
 mod clipboard;
 mod dpapi;
 mod drag;
 mod ocr;
 mod tray;
 
+pub(super) use autostart::{autostart_status, set_autostart};
 pub(super) use clipboard::{
     check_clipboard_concealed, clear_clipboard, clipboard_change_token, clipboard_source_app,
     is_clipboard_excel, log_clipboard_unhandled_diagnostics, mark_clipboard_concealed,

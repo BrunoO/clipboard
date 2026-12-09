@@ -1181,6 +1181,43 @@ pub(super) fn start_native_drag(
     })
 }
 
+const MACOS_LAUNCH_AGENT_FILENAME: &str = "com.cipherclipboard.app.plist";
+
+fn macos_launch_agent_path() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|home| {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join(MACOS_LAUNCH_AGENT_FILENAME)
+    })
+}
+
+pub(super) fn autostart_status() -> super::AutostartStatus {
+    match macos_launch_agent_path() {
+        Some(path) if path.is_file() => super::AutostartStatus::Enabled,
+        Some(_) | None => super::AutostartStatus::Disabled,
+    }
+}
+
+pub(super) fn set_autostart(enabled: bool) -> Result<(), String> {
+    let path = macos_launch_agent_path()
+        .ok_or_else(|| "Could not locate your macOS home directory".to_string())?;
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Failed to locate CipherClipboard executable: {e}"))?;
+        let exe_str = exe
+            .to_str()
+            .ok_or_else(|| "Executable path is not valid UTF-8".to_string())?;
+        let plist = super::format_macos_launch_agent_plist(exe_str)?;
+        super::write_file_atomically(&path, &plist)
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Failed to remove Login Item plist: {e}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

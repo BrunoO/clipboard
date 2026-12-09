@@ -22,7 +22,7 @@ mod theme;
 mod transform;
 mod tray;
 
-use app::{AppServices, ClipboardApp};
+use app::{AppServices, ClipboardApp, StartupOptions};
 use db::Database;
 use eframe::egui;
 use hotkey::HotkeyService;
@@ -67,7 +67,18 @@ fn install_panic_hook() {
     }));
 }
 
+fn has_autostart_arg<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .skip(1)
+        .any(|arg| arg.as_ref() == platform::AUTOSTART_ARG)
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let start_hidden = has_autostart_arg(std::env::args());
     println!("🚀 Starting CipherClipboard (Encrypted Clipboard Manager)...");
 
     // 1. Resolve and initialize application data directory
@@ -76,7 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("📁 Data directory: {}", data_dir.display());
 
     // 1b. Enforce single-instance execution so two monitors don't race on the database
-    let Some(_instance_lock) = acquire_instance_lock(&data_dir)? else {
+    let Some(_instance_lock) = acquire_instance_lock(&data_dir, !start_hidden)? else {
         return Ok(());
     };
 
@@ -98,7 +109,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // 6. Configure window options for eframe
-    let native_options = build_native_options();
+    let native_options = build_native_options(start_hidden);
     crate::logging::log_message("INFO", "CipherClipboard starting");
 
     // 7. Setup inter-thread channels (bounded capacity 1 for coalesced wakeup signals;
@@ -181,7 +192,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 services,
                 settings,
                 data_dir,
-                startup_restore_error,
+                StartupOptions {
+                    startup_error: startup_restore_error,
+                    start_hidden,
+                },
             )))
         }),
     );
@@ -208,12 +222,15 @@ fn prepare_app_data_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
 /// is already running (after requesting that instance to activate its window).
 fn acquire_instance_lock(
     data_dir: &std::path::Path,
+    activate_existing: bool,
 ) -> Result<Option<SingleInstanceLock>, Box<dyn std::error::Error>> {
     let lock_path = data_dir.join(".instance.lock");
     match SingleInstanceLock::acquire(&lock_path)? {
         AcquireResult::Acquired(lock) => Ok(Some(lock)),
         AcquireResult::AlreadyRunning { pid } => {
-            platform::activate_existing_instance(pid);
+            if activate_existing {
+                platform::activate_existing_instance(pid);
+            }
 
             if let Some(pid) = pid {
                 println!(
@@ -235,12 +252,13 @@ pub(crate) const INITIAL_WINDOW_SIZE: [f32; 2] = [660.0, 580.0];
 
 /// Builds the `eframe::NativeOptions` configuring the initial window dimensions, minimum size,
 /// title bar, platform viewport chrome, and application icon.
-fn build_native_options() -> eframe::NativeOptions {
+fn build_native_options(start_hidden: bool) -> eframe::NativeOptions {
     let mut viewport = platform::configure_viewport_chrome(
         egui::ViewportBuilder::default()
             .with_inner_size(INITIAL_WINDOW_SIZE)
             .with_min_inner_size([320.0, 400.0])
-            .with_title("CipherClipboard"),
+            .with_title("CipherClipboard")
+            .with_visible(!start_hidden),
     );
 
     // Load bundled icon for the window title bar and taskbar
@@ -468,9 +486,10 @@ mod tests {
 
     #[test]
     fn test_build_native_options_defaults() {
-        let options = build_native_options();
+        let options = build_native_options(false);
         assert_eq!(options.renderer, eframe::Renderer::Wgpu);
         assert_eq!(options.viewport.title, Some("CipherClipboard".to_string()));
+        assert_eq!(options.viewport.visible, Some(true));
         assert_eq!(
             options.viewport.inner_size,
             Some(egui::vec2(INITIAL_WINDOW_SIZE[0], INITIAL_WINDOW_SIZE[1]))
@@ -479,6 +498,21 @@ mod tests {
             options.viewport.min_inner_size,
             Some(egui::vec2(320.0, 400.0))
         );
+
+        let hidden_options = build_native_options(true);
+        assert_eq!(hidden_options.viewport.visible, Some(false));
+    }
+
+    #[test]
+    fn test_has_autostart_arg() {
+        assert!(!has_autostart_arg(["CipherClipboard"]));
+        assert!(!has_autostart_arg(["--autostart"]));
+        assert!(has_autostart_arg(["CipherClipboard", "--autostart"]));
+        assert!(has_autostart_arg([
+            "CipherClipboard",
+            "--other",
+            "--autostart"
+        ]));
     }
 
     #[test]

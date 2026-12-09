@@ -21,6 +21,18 @@ pub(crate) struct WindowFocusState {
     pub(crate) drag_dispatched_for_press: bool,
 }
 
+impl WindowFocusState {
+    #[must_use]
+    pub(crate) fn for_startup(start_hidden: bool) -> Self {
+        Self {
+            is_visible: !start_hidden,
+            last_hide_instant: start_hidden.then(Instant::now),
+            last_show_instant: (!start_hidden).then(Instant::now),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for WindowFocusState {
     fn default() -> Self {
         Self {

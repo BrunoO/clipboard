@@ -1653,7 +1653,73 @@ impl ClipboardApp {
             if self.settings.auto_paste || !self.settings.paste_next_hotkey.trim().is_empty() {
                 Self::render_auto_paste_accessibility_notice(ui, is_dark);
             }
+
+            self.render_autostart_setting_row(ui, is_dark);
         });
+    }
+
+    fn render_autostart_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let status = *self
+            .dialogs
+            .autostart_status
+            .get_or_insert_with(crate::platform::autostart_status);
+        if status == crate::platform::AutostartStatus::Unsupported {
+            return;
+        }
+
+        ui.separator();
+        let mut enabled = status == crate::platform::AutostartStatus::Enabled;
+        if Self::settings_toggle_row(
+            ui,
+            is_dark,
+            "Start at logon",
+            "Launch CipherClipboard quietly in the background when you sign in",
+            &mut enabled,
+        ) {
+            match crate::platform::set_autostart(enabled) {
+                Ok(()) => {
+                    self.dialogs.autostart_status = Some(crate::platform::autostart_status());
+                    let msg = if enabled {
+                        format!("{} CipherClipboard will start at logon", icons::CHECK)
+                    } else {
+                        format!("{} Start at logon disabled", icons::CHECK)
+                    };
+                    self.show_toast(&msg);
+                }
+                Err(error) => {
+                    self.dialogs.autostart_status = Some(crate::platform::autostart_status());
+                    crate::logging::log_message(
+                        "WARN",
+                        &format!("Failed to update Start at logon: {error}"),
+                    );
+                    self.show_warning_toast(&format!(
+                        "{} Could not update Start at logon: {error}",
+                        icons::WARNING
+                    ));
+                }
+            }
+        }
+
+        if status == crate::platform::AutostartStatus::DisabledByOs {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} Disabled in Windows Startup settings — toggle on to re-enable.",
+                    icons::WARNING
+                ))
+                .size(11.0)
+                .color(crate::theme::warning_color(is_dark)),
+            );
+        }
+
+        if let Some(warning) = crate::platform::autostart_path_warning() {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!("{} {warning}", icons::WARNING))
+                    .size(11.0)
+                    .color(crate::theme::warning_color(is_dark)),
+            );
+        }
     }
 
     fn render_auto_paste_accessibility_notice(ui: &mut egui::Ui, is_dark: bool) {

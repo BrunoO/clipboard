@@ -855,3 +855,36 @@ pub(super) fn start_native_drag(
 ) -> Result<super::DragOutcome, super::DragError> {
     Ok(super::DragOutcome::Unsupported)
 }
+
+const LINUX_AUTOSTART_FILENAME: &str = "cipherclipboard.desktop";
+
+fn linux_autostart_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|cfg| cfg.join("autostart").join(LINUX_AUTOSTART_FILENAME))
+}
+
+pub(super) fn autostart_status() -> super::AutostartStatus {
+    match linux_autostart_path() {
+        Some(path) if path.is_file() => super::AutostartStatus::Enabled,
+        Some(_) | None => super::AutostartStatus::Disabled,
+    }
+}
+
+pub(super) fn set_autostart(enabled: bool) -> Result<(), String> {
+    let path = linux_autostart_path()
+        .ok_or_else(|| "Could not locate XDG config directory".to_string())?;
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Failed to locate CipherClipboard executable: {e}"))?;
+        let exe_str = exe
+            .to_str()
+            .ok_or_else(|| "Executable path is not valid UTF-8".to_string())?;
+        let desktop = super::format_linux_autostart_desktop(exe_str)?;
+        super::write_file_atomically(&path, &desktop)
+    } else {
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("Failed to remove autostart desktop entry: {e}")),
+        }
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "cipherclipboard"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 rust-version = "1.95"
 description = "A developer-centric encrypted clipboard & snippet vault in Rust"
@@ -18,7 +18,7 @@ path = "src/main.rs"
 name = "CipherClipboard"
 identifier = "com.cipherclipboard.app"
 icon = ["assets/icon.icns"]
-version = "0.7.2"
+version = "0.7.3"
 copyright = "Copyright (c) 2026 BrunoO"
 category = "Utility"
 short_description = "Developer-Centric Encrypted Clipboard & Snippet Vault"
@@ -39,6 +39,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    "Win32_System_Registry",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",

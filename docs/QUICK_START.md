@@ -17,8 +17,10 @@ and reuse them later. Your history is stored in an encrypted local vault.
 
 CipherClipboard runs in the background. Use the **Toggle Window** shortcut to
 show or hide it: `⌘⇧V` on macOS, or `Ctrl+Shift+V` on Windows/Linux. You can
-change or disable shortcuts in **Settings → Global Shortcuts**.
-See the pinned **Keyboard Shortcuts** card for the full shortcut list.
+change or disable shortcuts in **Settings → Global Shortcuts**, and enable
+**Start at logon** in **Settings → General** to launch quietly in the background
+when you sign in. See the pinned **Keyboard Shortcuts** card for the full
+shortcut list.
 
 ## 2. Keep useful items
 
