@@ -1384,12 +1384,17 @@ impl ClipboardApp {
 
     /// Applies the pending toggle hotkey after validating hard conflict rules.
     pub(super) fn apply_toggle_hotkey(&mut self) {
-        let Some(parsed) =
-            crate::settings::ParsedHotkey::parse(&self.dialogs.pending_toggle_hotkey)
-        else {
-            self.show_warning_toast(&format!("{} Invalid hotkey format", icons::WARNING));
-            self.cancel_recording_toggle_hotkey();
-            return;
+        let parsed = match crate::settings::ParsedHotkey::parse_detailed(
+            &self.dialogs.pending_toggle_hotkey,
+        ) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let msg = err.message();
+                self.dialogs.hotkey_conflict_error = Some(msg.clone());
+                self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+                self.cancel_recording_toggle_hotkey();
+                return;
+            }
         };
 
         let other_paste_next = self.settings.paste_next_hotkey_parsed();
@@ -1461,12 +1466,17 @@ impl ClipboardApp {
 
     /// Applies the pending Paste Next hotkey after validating hard conflict rules.
     pub(super) fn apply_paste_next_hotkey(&mut self) {
-        let Some(parsed) =
-            crate::settings::ParsedHotkey::parse(&self.dialogs.pending_paste_next_hotkey)
-        else {
-            self.show_warning_toast(&format!("{} Invalid hotkey format", icons::WARNING));
-            self.cancel_recording_paste_next_hotkey();
-            return;
+        let parsed = match crate::settings::ParsedHotkey::parse_detailed(
+            &self.dialogs.pending_paste_next_hotkey,
+        ) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let msg = err.message();
+                self.dialogs.hotkey_conflict_error = Some(msg.clone());
+                self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+                self.cancel_recording_paste_next_hotkey();
+                return;
+            }
         };
 
         let other_toggle = self.settings.toggle_hotkey_parsed();
@@ -1536,12 +1546,17 @@ impl ClipboardApp {
 
     /// Applies the pending Quick Transform hotkey after validating hard conflict rules.
     pub(super) fn apply_quick_transform_hotkey(&mut self) {
-        let Some(parsed) =
-            crate::settings::ParsedHotkey::parse(&self.dialogs.pending_quick_transform_hotkey)
-        else {
-            self.show_warning_toast(&format!("{} Invalid hotkey format", icons::WARNING));
-            self.cancel_recording_quick_transform_hotkey();
-            return;
+        let parsed = match crate::settings::ParsedHotkey::parse_detailed(
+            &self.dialogs.pending_quick_transform_hotkey,
+        ) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let msg = err.message();
+                self.dialogs.hotkey_conflict_error = Some(msg.clone());
+                self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+                self.cancel_recording_quick_transform_hotkey();
+                return;
+            }
         };
 
         let other_toggle = self.settings.toggle_hotkey_parsed();

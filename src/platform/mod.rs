@@ -551,6 +551,78 @@ pub(crate) fn is_app_active_state() -> Option<bool> {
     }
 }
 
+/// Result of resolving a punctuation character (e.g. `'\\'`, `'['`, `';'`) to a
+/// `global_hotkey::hotkey::Code` on the active OS keyboard layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) enum PunctuationKeyResolution {
+    /// Resolved to a layout-specific key code (e.g. `Code::IntlBackslash` for `\` on ISO QWERTY).
+    Resolved(global_hotkey::hotkey::Code),
+    /// The character requires `AltGr` (`Ctrl+Alt`) on the active layout (e.g. `\` on French AZERTY),
+    /// so it cannot be bound as a standalone global hotkey key.
+    RequiresAltGr,
+    /// No layout override available or needed; use the default US-QWERTY mapping.
+    Default,
+}
+
+/// Decodes the packed `i16` returned by Win32 `VkKeyScanExW` into a layout-aware
+/// `global_hotkey::hotkey::Code` (or `RequiresAltGr` when both Ctrl and Alt are needed).
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) fn decode_windows_vk_key_scan(packed: i16) -> PunctuationKeyResolution {
+    if packed == -1 {
+        return PunctuationKeyResolution::Default;
+    }
+    let raw = u16::from_ne_bytes(packed.to_ne_bytes());
+    let vk = raw & 0x00FF;
+    let shift_state = (raw >> 8) & 0x00FF;
+    // Bit 1 = Ctrl (0x02), Bit 2 = Alt (0x04); both set indicates AltGr.
+    if (shift_state & 0x06) == 0x06 {
+        return PunctuationKeyResolution::RequiresAltGr;
+    }
+    let code = match vk {
+        0x30 => global_hotkey::hotkey::Code::Digit0,
+        0x31 => global_hotkey::hotkey::Code::Digit1,
+        0x32 => global_hotkey::hotkey::Code::Digit2,
+        0x33 => global_hotkey::hotkey::Code::Digit3,
+        0x34 => global_hotkey::hotkey::Code::Digit4,
+        0x35 => global_hotkey::hotkey::Code::Digit5,
+        0x36 => global_hotkey::hotkey::Code::Digit6,
+        0x37 => global_hotkey::hotkey::Code::Digit7,
+        0x38 => global_hotkey::hotkey::Code::Digit8,
+        0x39 => global_hotkey::hotkey::Code::Digit9,
+        0xBA => global_hotkey::hotkey::Code::Semicolon, // VK_OEM_1
+        0xBB => global_hotkey::hotkey::Code::Equal,     // VK_OEM_PLUS
+        0xBC => global_hotkey::hotkey::Code::Comma,     // VK_OEM_COMMA
+        0xBD => global_hotkey::hotkey::Code::Minus,     // VK_OEM_MINUS
+        0xBE => global_hotkey::hotkey::Code::Period,    // VK_OEM_PERIOD
+        0xBF => global_hotkey::hotkey::Code::Slash,     // VK_OEM_2
+        0xC0 => global_hotkey::hotkey::Code::Backquote, // VK_OEM_3
+        0xDB => global_hotkey::hotkey::Code::BracketLeft, // VK_OEM_4
+        0xDC => global_hotkey::hotkey::Code::Backslash, // VK_OEM_5
+        0xDD => global_hotkey::hotkey::Code::BracketRight, // VK_OEM_6
+        0xDE => global_hotkey::hotkey::Code::Quote,     // VK_OEM_7
+        0xE2 => global_hotkey::hotkey::Code::IntlBackslash, // VK_OEM_102
+        _ => return PunctuationKeyResolution::Default,
+    };
+    PunctuationKeyResolution::Resolved(code)
+}
+
+/// Resolves a punctuation character against the active Windows keyboard layout so
+/// `RegisterHotKey` binds the physical key that actually produces `ch` on non-US/ISO layouts.
+#[must_use]
+pub(crate) fn resolve_punctuation_key(ch: char) -> PunctuationKeyResolution {
+    #[cfg(target_os = "windows")]
+    {
+        windows::resolve_punctuation_key(ch)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = ch;
+        PunctuationKeyResolution::Default
+    }
+}
+
 /// Returns `true` on Windows when the current keyboard layout produces `ù` for the
 /// physical key in the US `Quote` position (French/Belgian AZERTY layouts).
 #[must_use]

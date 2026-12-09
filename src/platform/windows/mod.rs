@@ -38,9 +38,9 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, HKL, INPUT,
-    INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK,
-    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW,
+    HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+    MAPVK_VSC_TO_VK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextW,
@@ -852,6 +852,24 @@ pub(super) fn simulate_paste_foreground(
             Err("paste simulation failed")
         }
     }
+}
+
+/// Resolves a punctuation character (e.g. `'\\'`, `'['`, `';'`) against the active
+/// Windows keyboard layout via `VkKeyScanExW`.
+pub(super) fn resolve_punctuation_key(ch: char) -> super::PunctuationKeyResolution {
+    let Ok(code_unit) = u16::try_from(u32::from(ch)) else {
+        return super::PunctuationKeyResolution::Default;
+    };
+    // SAFETY: `target_keyboard_layout()` returns a valid or null HKL; `VkKeyScanExW`
+    // is a pure layout lookup when given a non-null HKL and BMP UTF-16 code unit.
+    let packed = unsafe {
+        let hkl = target_keyboard_layout();
+        if hkl.is_null() {
+            return super::PunctuationKeyResolution::Default;
+        }
+        VkKeyScanExW(code_unit, hkl)
+    };
+    super::decode_windows_vk_key_scan(packed)
 }
 
 /// Returns `true` when the active target thread's Windows keyboard layout produces `ù`

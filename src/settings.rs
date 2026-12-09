@@ -80,26 +80,97 @@ impl AppThemeMode {
     }
 }
 
-/// Parsed representation of a custom hotkey string (e.g., "Ctrl+Shift+X").
+/// Error returned when parsing a hotkey string fails or when the key cannot be bound
+/// on the active OS keyboard layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HotkeyParseError {
+    InvalidFormat,
+    RequiresAltGr(char),
+}
+
+impl HotkeyParseError {
+    #[must_use]
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::InvalidFormat => "Invalid hotkey format".to_string(),
+            Self::RequiresAltGr(ch) => format!(
+                "Key '{ch}' requires AltGr on your current keyboard layout and cannot be used as a global hotkey. Try a letter, digit, or function key (e.g. Ctrl+Alt+V or Ctrl+F9)."
+            ),
+        }
+    }
+}
+
+fn resolve_punctuation_code(
+    ch: char,
+    canonical_name: &'static str,
+    fallback: Code,
+    resolver: &impl Fn(char) -> crate::platform::PunctuationKeyResolution,
+) -> Result<(Code, Option<&'static str>), HotkeyParseError> {
+    match resolver(ch) {
+        crate::platform::PunctuationKeyResolution::Resolved(code) => {
+            Ok((code, Some(canonical_name)))
+        }
+        crate::platform::PunctuationKeyResolution::RequiresAltGr => {
+            Err(HotkeyParseError::RequiresAltGr(ch))
+        }
+        crate::platform::PunctuationKeyResolution::Default => Ok((fallback, None)),
+    }
+}
+
+/// Parsed representation of a custom hotkey string (e.g., "Ctrl+Shift+X").
+#[derive(Debug, Clone)]
 pub(crate) struct ParsedHotkey {
     modifiers: Modifiers,
     key: Code,
+    /// Preserves the logical key name when Windows layout resolution maps a punctuation
+    /// key to a different physical `Code` (e.g., `Backslash` -> `Code::IntlBackslash` on
+    /// ISO QWERTY, or `Semicolon` -> `Code::Period` on French AZERTY).
+    display_key: Option<&'static str>,
 }
+
+impl PartialEq for ParsedHotkey {
+    fn eq(&self, other: &Self) -> bool {
+        self.modifiers == other.modifiers && self.key == other.key
+    }
+}
+
+impl Eq for ParsedHotkey {}
 
 impl ParsedHotkey {
     /// Parses a string like "Ctrl+Shift+V" into modifiers and key code.
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        Self::parse_detailed(s).ok()
+    }
+
+    /// Parses a hotkey string, returning a structured error when the format is invalid
+    /// or when a punctuation key requires `AltGr` on the active Windows keyboard layout.
+    pub(crate) fn parse_detailed(s: &str) -> Result<Self, HotkeyParseError> {
+        Self::parse_with_resolver(
+            s,
+            crate::platform::quote_key_is_ugrave(),
+            &crate::platform::resolve_punctuation_key,
+        )
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::match_same_arms,
         reason = "exhaustive keyboard code mapping table"
     )]
-    pub(crate) fn parse(s: &str) -> Option<Self> {
+    fn parse_with_resolver(
+        s: &str,
+        azerty: bool,
+        resolver: &impl Fn(char) -> crate::platform::PunctuationKeyResolution,
+    ) -> Result<Self, HotkeyParseError> {
         let parts: Vec<&str> = s.split('+').collect();
         if parts.is_empty() {
-            return None;
+            return Err(HotkeyParseError::InvalidFormat);
         }
-        let key_str = parts.last().copied()?.trim();
+        let key_str = parts
+            .last()
+            .copied()
+            .ok_or(HotkeyParseError::InvalidFormat)?
+            .trim();
         let mod_strs = &parts[..parts.len() - 1];
 
         let mut modifiers = Modifiers::empty();
@@ -110,12 +181,11 @@ impl ParsedHotkey {
                 "alt" | "option" => modifiers |= Modifiers::ALT,
                 "shift" => modifiers |= Modifiers::SHIFT,
                 "cmd" | "meta" | "super" | "win" => modifiers |= Modifiers::META,
-                _ => return None,
+                _ => return Err(HotkeyParseError::InvalidFormat),
             }
         }
 
-        let azerty = crate::platform::quote_key_is_ugrave();
-
+        let mut display_key: Option<&'static str> = None;
         let key = match key_str.to_lowercase().as_str() {
             "space" => Code::Space,
             "enter" | "return" => Code::Enter,
@@ -161,16 +231,86 @@ impl ParsedHotkey {
             "²" => Code::Quote,
             "quote" | "'" if azerty => Code::Backquote,
             "quote" | "'" => Code::Quote,
-            "comma" | "," => Code::Comma,
-            "minus" | "-" => Code::Minus,
-            "equal" | "equals" | "=" | "plus" | "+" => Code::Equal,
-            "period" | "." => Code::Period,
-            "slash" | "/" | "questionmark" | "?" => Code::Slash,
-            "semicolon" | ";" | "colon" | ":" => Code::Semicolon,
-            "backslash" | "\\" | "pipe" | "|" => Code::Backslash,
-            "bracketleft" | "openbracket" | "[" => Code::BracketLeft,
-            "bracketright" | "closebracket" | "]" => Code::BracketRight,
-            "grave" | "backtick" | "`" => Code::Backquote,
+            "comma" | "," => {
+                let (code, label) = resolve_punctuation_code(',', "Comma", Code::Comma, resolver)?;
+                display_key = label;
+                code
+            }
+            "minus" | "-" => {
+                let (code, label) = resolve_punctuation_code('-', "Minus", Code::Minus, resolver)?;
+                display_key = label;
+                code
+            }
+            "equal" | "equals" | "=" => {
+                let (code, label) = resolve_punctuation_code('=', "Equal", Code::Equal, resolver)?;
+                display_key = label;
+                code
+            }
+            "plus" | "+" => {
+                let (code, label) = resolve_punctuation_code('+', "Plus", Code::Equal, resolver)?;
+                display_key = label;
+                code
+            }
+            "period" | "." => {
+                let (code, label) =
+                    resolve_punctuation_code('.', "Period", Code::Period, resolver)?;
+                display_key = label;
+                code
+            }
+            "slash" | "/" => {
+                let (code, label) = resolve_punctuation_code('/', "Slash", Code::Slash, resolver)?;
+                display_key = label;
+                code
+            }
+            "questionmark" | "?" => {
+                let (code, label) =
+                    resolve_punctuation_code('?', "Questionmark", Code::Slash, resolver)?;
+                display_key = label;
+                code
+            }
+            "semicolon" | ";" => {
+                let (code, label) =
+                    resolve_punctuation_code(';', "Semicolon", Code::Semicolon, resolver)?;
+                display_key = label;
+                code
+            }
+            "colon" | ":" => {
+                let (code, label) =
+                    resolve_punctuation_code(':', "Colon", Code::Semicolon, resolver)?;
+                display_key = label;
+                code
+            }
+            "backslash" | "\\" => {
+                let (code, label) =
+                    resolve_punctuation_code('\\', "Backslash", Code::Backslash, resolver)?;
+                display_key = label;
+                code
+            }
+            "pipe" | "|" => {
+                let (code, label) =
+                    resolve_punctuation_code('|', "Pipe", Code::Backslash, resolver)?;
+                display_key = label;
+                code
+            }
+            "intlbackslash" => Code::IntlBackslash,
+            "bracketleft" | "openbracket" | "[" => {
+                let (code, label) =
+                    resolve_punctuation_code('[', "BracketLeft", Code::BracketLeft, resolver)?;
+                display_key = label;
+                code
+            }
+            "bracketright" | "closebracket" | "]" => {
+                let (code, label) =
+                    resolve_punctuation_code(']', "BracketRight", Code::BracketRight, resolver)?;
+                display_key = label;
+                code
+            }
+            "grave" | "backtick" | "`" => {
+                let (code, label) =
+                    resolve_punctuation_code('`', "Grave", Code::Backquote, resolver)?;
+                display_key = label;
+                code
+            }
             "capslock" => Code::CapsLock,
             "scrolllock" => Code::ScrollLock,
             "numlock" => Code::NumLock,
@@ -178,7 +318,7 @@ impl ParsedHotkey {
             "pause" => Code::Pause,
             s if s.len() == 1 => {
                 // Single character keys
-                let ch = s.chars().next()?;
+                let ch = s.chars().next().ok_or(HotkeyParseError::InvalidFormat)?;
                 if ch.is_ascii_alphabetic() {
                     match ch.to_ascii_uppercase() {
                         'A' => Code::KeyA,
@@ -207,7 +347,7 @@ impl ParsedHotkey {
                         'X' => Code::KeyX,
                         'Y' => Code::KeyY,
                         'Z' => Code::KeyZ,
-                        _ => return None,
+                        _ => return Err(HotkeyParseError::InvalidFormat),
                     }
                 } else if ch.is_ascii_digit() {
                     match ch {
@@ -221,16 +361,20 @@ impl ParsedHotkey {
                         '7' => Code::Digit7,
                         '8' => Code::Digit8,
                         '9' => Code::Digit9,
-                        _ => return None,
+                        _ => return Err(HotkeyParseError::InvalidFormat),
                     }
                 } else {
-                    return None;
+                    return Err(HotkeyParseError::InvalidFormat);
                 }
             }
-            _ => return None,
+            _ => return Err(HotkeyParseError::InvalidFormat),
         };
 
-        Some(Self { modifiers, key })
+        Ok(Self {
+            modifiers,
+            key,
+            display_key,
+        })
     }
 
     /// Converts to a `HotKey` with a new unique ID.
@@ -257,7 +401,7 @@ impl ParsedHotkey {
         if self.modifiers.contains(Modifiers::META) {
             parts.push(crate::platform::META_MODIFIER_NAME);
         }
-        parts.push(match self.key {
+        parts.push(self.display_key.unwrap_or_else(|| match self.key {
             Code::Space => "Space",
             Code::Enter => "Enter",
             Code::Tab => "Tab",
@@ -305,6 +449,7 @@ impl ParsedHotkey {
             Code::Slash => "Slash",
             Code::Semicolon => "Semicolon",
             Code::Backslash => "Backslash",
+            Code::IntlBackslash => "IntlBackslash",
             Code::BracketLeft => "BracketLeft",
             Code::BracketRight => "BracketRight",
             Code::Backquote => {
@@ -356,7 +501,7 @@ impl ParsedHotkey {
             Code::Digit8 => "8",
             Code::Digit9 => "9",
             _ => "?",
-        });
+        }));
         parts.join("+")
     }
 
@@ -1171,5 +1316,81 @@ mod tests {
         s.quick_transform_hotkey = "Ctrl+Alt+T".to_string();
         assert!(!s.has_quick_transform_collision());
         assert!(s.active_quick_transform_hotkey().is_some());
+    }
+
+    #[test]
+    fn test_windows_vk_key_scan_decoding_and_layout_aware_punctuation_parsing() {
+        use crate::platform::{decode_windows_vk_key_scan, PunctuationKeyResolution};
+
+        // UK / ISO QWERTY: `\` is VK_OEM_102 (0xE2), unshifted (shift_state = 0x00).
+        assert_eq!(
+            decode_windows_vk_key_scan(0x00E2),
+            PunctuationKeyResolution::Resolved(Code::IntlBackslash)
+        );
+        // US QWERTY: `\` is VK_OEM_5 (0xDC), unshifted.
+        assert_eq!(
+            decode_windows_vk_key_scan(0x00DC),
+            PunctuationKeyResolution::Resolved(Code::Backslash)
+        );
+        // French AZERTY: `\` is AltGr+8 (shift_state = 0x06 = Ctrl|Alt, vk = 0x38).
+        assert_eq!(
+            decode_windows_vk_key_scan(0x0638),
+            PunctuationKeyResolution::RequiresAltGr
+        );
+        // French AZERTY: `-` is unshifted Digit6 (vk = 0x36).
+        assert_eq!(
+            decode_windows_vk_key_scan(0x0036),
+            PunctuationKeyResolution::Resolved(Code::Digit6)
+        );
+        // Unmapped character (-1) falls back to Default.
+        assert_eq!(
+            decode_windows_vk_key_scan(-1),
+            PunctuationKeyResolution::Default
+        );
+
+        // ISO QWERTY: Ctrl+Backslash resolves to Code::IntlBackslash while preserving the
+        // user-facing "Ctrl+Backslash" display label and round-tripping cleanly.
+        let iso_resolver = |ch: char| match ch {
+            '\\' => PunctuationKeyResolution::Resolved(Code::IntlBackslash),
+            _ => PunctuationKeyResolution::Default,
+        };
+        let parsed = ParsedHotkey::parse_with_resolver("Ctrl+Backslash", false, &iso_resolver)
+            .expect("ISO backslash should resolve");
+        assert_eq!(parsed.key, Code::IntlBackslash);
+        assert_eq!(parsed.format(), "Ctrl+Backslash");
+        let reparsed = ParsedHotkey::parse_with_resolver(&parsed.format(), false, &iso_resolver)
+            .expect("Backslash should round-trip");
+        assert_eq!(reparsed.key, Code::IntlBackslash);
+
+        // French AZERTY: Ctrl+Backslash returns an actionable RequiresAltGr error, while
+        // `:` (VK_OEM_2 -> Code::Slash) and `;` (VK_OEM_PERIOD -> Code::Period) resolve independently
+        // and preserve their logical display labels while still detecting physical key collisions.
+        let azerty_resolver = |ch: char| match ch {
+            '\\' | '[' | ']' | '|' => PunctuationKeyResolution::RequiresAltGr,
+            ';' | '.' => PunctuationKeyResolution::Resolved(Code::Period),
+            ':' => PunctuationKeyResolution::Resolved(Code::Slash),
+            _ => PunctuationKeyResolution::Default,
+        };
+        let err = ParsedHotkey::parse_with_resolver("Ctrl+Backslash", true, &azerty_resolver)
+            .expect_err("AltGr backslash should be rejected");
+        assert_eq!(err, HotkeyParseError::RequiresAltGr('\\'));
+        assert!(err.message().contains("AltGr"));
+
+        let semi = ParsedHotkey::parse_with_resolver("Ctrl+Semicolon", true, &azerty_resolver)
+            .expect("AZERTY semicolon should resolve");
+        assert_eq!(semi.key, Code::Period);
+        assert_eq!(semi.format(), "Ctrl+Semicolon");
+
+        let period = ParsedHotkey::parse_with_resolver("Ctrl+Period", true, &azerty_resolver)
+            .expect("AZERTY period should resolve");
+        assert_eq!(
+            semi, period,
+            "physical key collision must still be detected"
+        );
+
+        let colon = ParsedHotkey::parse_with_resolver("Ctrl+Colon", true, &azerty_resolver)
+            .expect("AZERTY colon should resolve independently from semicolon");
+        assert_eq!(colon.key, Code::Slash);
+        assert_eq!(colon.format(), "Ctrl+Colon");
     }
 }
