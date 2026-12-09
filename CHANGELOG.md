@@ -7,7 +7,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
-## [0.7.3] - 2026-12-09
+## [0.8.0] - 2026-12-09
 
 ### Added
 - **Start at logon (Windows, macOS, Linux):** Added a per-user **Start at logon** toggle in **Settings → General → Window & Clipboard Behavior** that launches CipherClipboard quietly in the background (`--autostart`) when you sign in — no administrator privileges required. Uses per-user `HKCU\...\Run` on Windows (with `StartupApproved\Run` Task Manager override detection), `~/Library/LaunchAgents/com.cipherclipboard.app.plist` on macOS, and `$XDG_CONFIG_HOME/autostart/cipherclipboard.desktop` on Linux, plus an optional **Start at logon** checkbox in the Windows Inno Setup installer.
@@ -17,7 +17,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 - **UI framework & icon font footprint:** Upgraded `eframe` and `egui_extras` to `0.38.0`, replaced `egui_material_icons` with in-tree subsetted Material Symbols Rounded fonts (`20.3 KB` total vs. `2.9 MB` previously) plus a regeneration script (`scripts/subset-material-icons.sh`), and updated compatible lockfile crates and SHA-pinned GitHub Actions.
 
 ### Fixed
-- **Windows layout-aware punctuation hotkeys:** Resolved punctuation keys (`,`, `-`, `=`, `+`, `.`, `/`, `?`, `;`, `:`, `\`, `|`, `[`, `]`, `` ` ``) against the active Windows keyboard layout via `VkKeyScanExW` for all three global hotkeys (**Toggle Window**, **Paste Next**, and **Quick Transform**), preserving logical display names in Settings while detecting physical-key collisions and rejecting `AltGr`-only keys (such as `\` on French AZERTY) with an actionable warning instead of silently registering the wrong key.
+- **Windows layout-aware punctuation hotkeys & repeated Paste Next:** Resolved punctuation keys (`,`, `-`, `=`, `+`, `.`, `/`, `?`, `;`, `:`, `\`, `|`, `[`, `]`, `` ` ``) against the active Windows keyboard layout via `VkKeyScanExW` for all three global hotkeys (**Toggle Window**, **Paste Next**, and **Quick Transform**), displayed actual printed Windows keycap labels via `MapVirtualKeyExW` (including `*` on AZERTY), kept the shortcut recorder open with inline errors for unsupported (`!`/`VK_OEM_8`) or `AltGr`-only keys, and preserved a physically held `Ctrl` key during repeated Paste Stack presses.
 - **Text selection contrast in editors:** Fixed selected text becoming invisible inside `TextEdit` fields (including the Transform Workbench editor and search bars) when `selection.stroke.color` matched `selection.bg_fill`; updated dark and light selection palettes to meet WCAG AA (`>= 4.5:1`) contrast and added an automated contrast audit check.
 - **Transform Workbench output toolbar overlap:** Prevented `Wrap`, `Mono`, and line/character metrics from overlapping the `• Uncommitted edit` indicator on narrower panes by cleanly wrapping the toolbar onto two rows when space is tight.
 - **Windows autostart build & code quality:** Fixed Windows module visibility for `autostart_status`/`set_autostart` (`pub(in crate::platform)`) and reduced cognitive complexity in `render_search_bar` to satisfy SonarQube `rust:S3776`.
@@ -101,7 +101,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.8.0
 [0.7.2]: https://github.com/BrunoO/clipboard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/BrunoO/clipboard/compare/v0.6.2...v0.7.0
