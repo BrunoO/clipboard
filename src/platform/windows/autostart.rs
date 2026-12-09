@@ -106,7 +106,7 @@ fn is_disabled_in_startup_approved() -> bool {
     super::super::is_windows_startup_approved_disabled(&buf[..len])
 }
 
-pub(super) fn autostart_status() -> super::super::AutostartStatus {
+pub(in crate::platform) fn autostart_status() -> super::super::AutostartStatus {
     let Ok(Some(key)) = open_hkcu_subkey(RUN_SUBKEY, KEY_QUERY_VALUE) else {
         return super::super::AutostartStatus::Disabled;
     };
@@ -135,7 +135,7 @@ pub(super) fn autostart_status() -> super::super::AutostartStatus {
     }
 }
 
-pub(super) fn set_autostart(enabled: bool) -> Result<(), String> {
+pub(in crate::platform) fn set_autostart(enabled: bool) -> Result<(), String> {
     let value_wide = encode_wide_nul(VALUE_NAME);
     if enabled {
         let exe = std::env::current_exe()
