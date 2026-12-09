@@ -444,7 +444,7 @@ pub(crate) fn own_source_app_id() -> Option<String> {
             .ok()?
             .file_name()?
             .to_str()
-            .map(|name| name.to_ascii_lowercase())
+            .map(str::to_ascii_lowercase)
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {

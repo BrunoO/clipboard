@@ -615,7 +615,8 @@ fn window_title(hwnd: HWND) -> Option<String> {
     // clamped to the buffer before slicing.
     unsafe {
         let mut buf = [0u16; 512];
-        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        let buf_len = i32::try_from(buf.len()).ok()?;
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf_len);
         if len <= 0 {
             return None;
         }
