@@ -39,8 +39,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, SendInput, ToUnicodeEx, VkKeyScanExW,
-    HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
-    MAPVK_VSC_TO_VK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_CHAR,
+    MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextW,
@@ -870,6 +870,22 @@ pub(super) fn resolve_punctuation_key(ch: char) -> super::PunctuationKeyResoluti
         VkKeyScanExW(code_unit, hkl)
     };
     super::decode_windows_vk_key_scan(packed)
+}
+
+/// Queries Windows (`MapVirtualKeyExW` with `MAPVK_VK_TO_CHAR`) for the actual unshifted
+/// keycap printed by an OEM/punctuation `Code` on the active keyboard layout.
+pub(super) fn layout_keycap_label(code: global_hotkey::hotkey::Code) -> Option<String> {
+    let (vk, us_default) = super::code_to_windows_oem_vk(code)?;
+    // SAFETY: `target_keyboard_layout()` returns a valid or null HKL; `MapVirtualKeyExW`
+    // is a pure layout lookup when given a non-null HKL.
+    let raw = unsafe {
+        let hkl = target_keyboard_layout();
+        if hkl.is_null() {
+            return None;
+        }
+        MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, hkl)
+    };
+    super::decode_windows_vk_to_char(raw, us_default)
 }
 
 /// Returns `true` when the active target thread's Windows keyboard layout produces `ù`

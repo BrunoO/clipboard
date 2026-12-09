@@ -623,6 +623,70 @@ pub(crate) fn resolve_punctuation_key(ch: char) -> PunctuationKeyResolution {
     }
 }
 
+/// Maps an OEM/punctuation `Code` to its Windows `VK_*` and US-QWERTY default unshifted char.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) const fn code_to_windows_oem_vk(
+    code: global_hotkey::hotkey::Code,
+) -> Option<(u32, char)> {
+    use global_hotkey::hotkey::Code;
+    match code {
+        Code::Semicolon => Some((0xBA, ';')),      // VK_OEM_1
+        Code::Equal => Some((0xBB, '=')),          // VK_OEM_PLUS
+        Code::Comma => Some((0xBC, ',')),          // VK_OEM_COMMA
+        Code::Minus => Some((0xBD, '-')),          // VK_OEM_MINUS
+        Code::Period => Some((0xBE, '.')),         // VK_OEM_PERIOD
+        Code::Slash => Some((0xBF, '/')),          // VK_OEM_2
+        Code::Backquote => Some((0xC0, '`')),      // VK_OEM_3
+        Code::BracketLeft => Some((0xDB, '[')),    // VK_OEM_4
+        Code::Backslash => Some((0xDC, '\\')),     // VK_OEM_5
+        Code::BracketRight => Some((0xDD, ']')),   // VK_OEM_6
+        Code::Quote => Some((0xDE, '\'')),         // VK_OEM_7
+        Code::IntlBackslash => Some((0xE2, '\\')), // VK_OEM_102
+        _ => None,
+    }
+}
+
+/// Decodes the `u32` returned by Win32 `MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, hkl)` into
+/// a displayable keycap label when it differs from the US-QWERTY default character.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) fn decode_windows_vk_to_char(raw: u32, us_default: char) -> Option<String> {
+    // High bit (0x8000_0000) flags a dead key; the lower bits hold the base UTF-16 code unit.
+    let code_point = raw & 0x7FFF_FFFF;
+    if code_point == 0 {
+        return None;
+    }
+    let ch = char::from_u32(code_point)?;
+    if ch.is_control() || ch.is_whitespace() {
+        return None;
+    }
+    if ch == us_default {
+        return None;
+    }
+    if ch == '+' {
+        // '+' is the hotkey delimiter; use the canonical token name so it round-trips safely.
+        return Some("Plus".to_string());
+    }
+    Some(ch.to_string())
+}
+
+/// Returns the actual printed keycap character for an OEM/punctuation `Code` on the active
+/// Windows keyboard layout when it differs from US-QWERTY (e.g. `*`, `ù`, `$`, `²`), so
+/// hotkey badges match the user's physical keyboard instead of hardcoded guesses.
+#[must_use]
+pub(crate) fn layout_keycap_label(code: global_hotkey::hotkey::Code) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::layout_keycap_label(code)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = code;
+        None
+    }
+}
+
 /// Returns `true` on Windows when the current keyboard layout produces `ù` for the
 /// physical key in the US `Quote` position (French/Belgian AZERTY layouts).
 #[must_use]

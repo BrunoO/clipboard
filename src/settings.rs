@@ -316,8 +316,8 @@ impl ParsedHotkey {
             "numlock" => Code::NumLock,
             "printscreen" => Code::PrintScreen,
             "pause" => Code::Pause,
-            s if s.len() == 1 => {
-                // Single character keys
+            s if s.chars().count() == 1 => {
+                // Single character keys (ASCII letters, digits, or layout-specific keycaps like `*`, `$`, `µ`)
                 let ch = s.chars().next().ok_or(HotkeyParseError::InvalidFormat)?;
                 if ch.is_ascii_alphabetic() {
                     match ch.to_ascii_uppercase() {
@@ -364,7 +364,15 @@ impl ParsedHotkey {
                         _ => return Err(HotkeyParseError::InvalidFormat),
                     }
                 } else {
-                    return Err(HotkeyParseError::InvalidFormat);
+                    match resolver(ch) {
+                        crate::platform::PunctuationKeyResolution::Resolved(code) => code,
+                        crate::platform::PunctuationKeyResolution::RequiresAltGr => {
+                            return Err(HotkeyParseError::RequiresAltGr(ch));
+                        }
+                        crate::platform::PunctuationKeyResolution::Default => {
+                            return Err(HotkeyParseError::InvalidFormat);
+                        }
+                    }
                 }
             }
             _ => return Err(HotkeyParseError::InvalidFormat),
@@ -401,107 +409,118 @@ impl ParsedHotkey {
         if self.modifiers.contains(Modifiers::META) {
             parts.push(crate::platform::META_MODIFIER_NAME);
         }
-        parts.push(self.display_key.unwrap_or_else(|| match self.key {
-            Code::Space => "Space",
-            Code::Enter => "Enter",
-            Code::Tab => "Tab",
-            Code::Escape => "Esc",
-            Code::Backspace => "Backspace",
-            Code::Delete => "Delete",
-            Code::Home => "Home",
-            Code::End => "End",
-            Code::PageUp => "PageUp",
-            Code::PageDown => "PageDown",
-            Code::ArrowUp => "Up",
-            Code::ArrowDown => "Down",
-            Code::ArrowLeft => "Left",
-            Code::ArrowRight => "Right",
-            Code::Insert => "Insert",
-            Code::F1 => "F1",
-            Code::F2 => "F2",
-            Code::F3 => "F3",
-            Code::F4 => "F4",
-            Code::F5 => "F5",
-            Code::F6 => "F6",
-            Code::F7 => "F7",
-            Code::F8 => "F8",
-            Code::F9 => "F9",
-            Code::F10 => "F10",
-            Code::F11 => "F11",
-            Code::F12 => "F12",
-            Code::F13 => "F13",
-            Code::F14 => "F14",
-            Code::F15 => "F15",
-            Code::F16 => "F16",
-            Code::F17 => "F17",
-            Code::F18 => "F18",
-            Code::F19 => "F19",
-            Code::F20 => "F20",
-            Code::F21 => "F21",
-            Code::F22 => "F22",
-            Code::F23 => "F23",
-            Code::F24 => "F24",
-            Code::Quote => "Quote",
-            Code::Comma => "Comma",
-            Code::Minus => "Minus",
-            Code::Equal => "Equal",
-            Code::Period => "Period",
-            Code::Slash => "Slash",
-            Code::Semicolon => "Semicolon",
-            Code::Backslash => "Backslash",
-            Code::IntlBackslash => "IntlBackslash",
-            Code::BracketLeft => "BracketLeft",
-            Code::BracketRight => "BracketRight",
-            Code::Backquote => {
-                if crate::platform::quote_key_is_ugrave() {
-                    "ù"
-                } else {
-                    "Grave"
+        let dynamic_keycap = if self.display_key.is_none() {
+            crate::platform::layout_keycap_label(self.key)
+        } else {
+            None
+        };
+        if let Some(label) = self.display_key {
+            parts.push(label);
+        } else if let Some(ref keycap) = dynamic_keycap {
+            parts.push(keycap.as_str());
+        } else {
+            parts.push(match self.key {
+                Code::Space => "Space",
+                Code::Enter => "Enter",
+                Code::Tab => "Tab",
+                Code::Escape => "Esc",
+                Code::Backspace => "Backspace",
+                Code::Delete => "Delete",
+                Code::Home => "Home",
+                Code::End => "End",
+                Code::PageUp => "PageUp",
+                Code::PageDown => "PageDown",
+                Code::ArrowUp => "Up",
+                Code::ArrowDown => "Down",
+                Code::ArrowLeft => "Left",
+                Code::ArrowRight => "Right",
+                Code::Insert => "Insert",
+                Code::F1 => "F1",
+                Code::F2 => "F2",
+                Code::F3 => "F3",
+                Code::F4 => "F4",
+                Code::F5 => "F5",
+                Code::F6 => "F6",
+                Code::F7 => "F7",
+                Code::F8 => "F8",
+                Code::F9 => "F9",
+                Code::F10 => "F10",
+                Code::F11 => "F11",
+                Code::F12 => "F12",
+                Code::F13 => "F13",
+                Code::F14 => "F14",
+                Code::F15 => "F15",
+                Code::F16 => "F16",
+                Code::F17 => "F17",
+                Code::F18 => "F18",
+                Code::F19 => "F19",
+                Code::F20 => "F20",
+                Code::F21 => "F21",
+                Code::F22 => "F22",
+                Code::F23 => "F23",
+                Code::F24 => "F24",
+                Code::Quote => "Quote",
+                Code::Comma => "Comma",
+                Code::Minus => "Minus",
+                Code::Equal => "Equal",
+                Code::Period => "Period",
+                Code::Slash => "Slash",
+                Code::Semicolon => "Semicolon",
+                Code::Backslash => "Backslash",
+                Code::IntlBackslash => "IntlBackslash",
+                Code::BracketLeft => "BracketLeft",
+                Code::BracketRight => "BracketRight",
+                Code::Backquote => {
+                    if crate::platform::quote_key_is_ugrave() {
+                        "ù"
+                    } else {
+                        "Grave"
+                    }
                 }
-            }
-            Code::CapsLock => "CapsLock",
-            Code::ScrollLock => "ScrollLock",
-            Code::NumLock => "NumLock",
-            Code::PrintScreen => "PrintScreen",
-            Code::Pause => "Pause",
-            Code::KeyA => "A",
-            Code::KeyB => "B",
-            Code::KeyC => "C",
-            Code::KeyD => "D",
-            Code::KeyE => "E",
-            Code::KeyF => "F",
-            Code::KeyG => "G",
-            Code::KeyH => "H",
-            Code::KeyI => "I",
-            Code::KeyJ => "J",
-            Code::KeyK => "K",
-            Code::KeyL => "L",
-            Code::KeyM => "M",
-            Code::KeyN => "N",
-            Code::KeyO => "O",
-            Code::KeyP => "P",
-            Code::KeyQ => "Q",
-            Code::KeyR => "R",
-            Code::KeyS => "S",
-            Code::KeyT => "T",
-            Code::KeyU => "U",
-            Code::KeyV => "V",
-            Code::KeyW => "W",
-            Code::KeyX => "X",
-            Code::KeyY => "Y",
-            Code::KeyZ => "Z",
-            Code::Digit0 => "0",
-            Code::Digit1 => "1",
-            Code::Digit2 => "2",
-            Code::Digit3 => "3",
-            Code::Digit4 => "4",
-            Code::Digit5 => "5",
-            Code::Digit6 => "6",
-            Code::Digit7 => "7",
-            Code::Digit8 => "8",
-            Code::Digit9 => "9",
-            _ => "?",
-        }));
+                Code::CapsLock => "CapsLock",
+                Code::ScrollLock => "ScrollLock",
+                Code::NumLock => "NumLock",
+                Code::PrintScreen => "PrintScreen",
+                Code::Pause => "Pause",
+                Code::KeyA => "A",
+                Code::KeyB => "B",
+                Code::KeyC => "C",
+                Code::KeyD => "D",
+                Code::KeyE => "E",
+                Code::KeyF => "F",
+                Code::KeyG => "G",
+                Code::KeyH => "H",
+                Code::KeyI => "I",
+                Code::KeyJ => "J",
+                Code::KeyK => "K",
+                Code::KeyL => "L",
+                Code::KeyM => "M",
+                Code::KeyN => "N",
+                Code::KeyO => "O",
+                Code::KeyP => "P",
+                Code::KeyQ => "Q",
+                Code::KeyR => "R",
+                Code::KeyS => "S",
+                Code::KeyT => "T",
+                Code::KeyU => "U",
+                Code::KeyV => "V",
+                Code::KeyW => "W",
+                Code::KeyX => "X",
+                Code::KeyY => "Y",
+                Code::KeyZ => "Z",
+                Code::Digit0 => "0",
+                Code::Digit1 => "1",
+                Code::Digit2 => "2",
+                Code::Digit3 => "3",
+                Code::Digit4 => "4",
+                Code::Digit5 => "5",
+                Code::Digit6 => "6",
+                Code::Digit7 => "7",
+                Code::Digit8 => "8",
+                Code::Digit9 => "9",
+                _ => "?",
+            });
+        }
         parts.join("+")
     }
 
@@ -1320,7 +1339,10 @@ mod tests {
 
     #[test]
     fn test_windows_vk_key_scan_decoding_and_layout_aware_punctuation_parsing() {
-        use crate::platform::{decode_windows_vk_key_scan, PunctuationKeyResolution};
+        use crate::platform::{
+            code_to_windows_oem_vk, decode_windows_vk_key_scan, decode_windows_vk_to_char,
+            PunctuationKeyResolution,
+        };
 
         // UK / ISO QWERTY: `\` is VK_OEM_102 (0xE2), unshifted (shift_state = 0x00).
         assert_eq!(
@@ -1392,5 +1414,39 @@ mod tests {
             .expect("AZERTY colon should resolve independently from semicolon");
         assert_eq!(colon.key, Code::Slash);
         assert_eq!(colon.format(), "Ctrl+Colon");
+
+        // Dynamic Windows keycap label decoding (MapVirtualKeyExW MAPVK_VK_TO_CHAR):
+        let (vk_oem3, us_grave) = code_to_windows_oem_vk(Code::Backquote).expect("VK_OEM_3");
+        assert_eq!(vk_oem3, 0xC0);
+        // US QWERTY returns the default '`' -> None (keeps "Grave").
+        assert_eq!(decode_windows_vk_to_char(u32::from('`'), us_grave), None);
+        // French AZERTY returns 'ù' (or '*' on layouts where VK_OEM_3 prints '*').
+        assert_eq!(
+            decode_windows_vk_to_char(u32::from('ù'), us_grave).as_deref(),
+            Some("ù")
+        );
+        assert_eq!(
+            decode_windows_vk_to_char(u32::from('*'), us_grave).as_deref(),
+            Some("*")
+        );
+        // Dead-key flag (0x8000_0000) is stripped so base char '^' is returned.
+        assert_eq!(
+            decode_windows_vk_to_char(0x8000_0000 | u32::from('^'), '[').as_deref(),
+            Some("^")
+        );
+        // '+' delimiter is normalized to "Plus" so it never breaks '+' splitting.
+        assert_eq!(
+            decode_windows_vk_to_char(u32::from('+'), '=').as_deref(),
+            Some("Plus")
+        );
+
+        // Single non-ASCII / layout-specific keycaps (like '*') parse via the layout resolver.
+        let star_resolver = |ch: char| match ch {
+            '*' => PunctuationKeyResolution::Resolved(Code::Backslash),
+            _ => PunctuationKeyResolution::Default,
+        };
+        let alt_star = ParsedHotkey::parse_with_resolver("Alt+*", true, &star_resolver)
+            .expect("Alt+* should parse via layout resolver");
+        assert_eq!(alt_star.key, Code::Backslash);
     }
 }
