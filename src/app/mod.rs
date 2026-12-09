@@ -1501,8 +1501,13 @@ impl ClipboardApp {
                             self.apply_quick_transform_hotkey();
                         }
                     }
-                    return;
+                } else {
+                    self.dialogs.hotkey_recording_hint = Some(
+                        "That key is not supported for global hotkeys. Try a letter, digit, or function key."
+                            .to_string(),
+                    );
                 }
+                return;
             }
         });
     }

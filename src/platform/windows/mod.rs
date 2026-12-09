@@ -744,8 +744,9 @@ fn vk_is_down(vk: u16) -> bool {
 }
 
 pub(super) fn are_modifiers_held(modifiers: global_hotkey::hotkey::Modifiers) -> bool {
-    (modifiers.contains(global_hotkey::hotkey::Modifiers::CONTROL) && vk_is_down(VK_CONTROL))
-        || (modifiers.contains(global_hotkey::hotkey::Modifiers::SHIFT) && vk_is_down(VK_SHIFT))
+    // Do not wait for `CONTROL` to be released: `simulate_paste_foreground` preserves a
+    // physically held `Ctrl` key so users can hold `Ctrl` and tap Paste Next repeatedly.
+    (modifiers.contains(global_hotkey::hotkey::Modifiers::SHIFT) && vk_is_down(VK_SHIFT))
         || (modifiers.contains(global_hotkey::hotkey::Modifiers::ALT) && vk_is_down(VK_MENU))
         || (modifiers.contains(global_hotkey::hotkey::Modifiers::META)
             && (vk_is_down(VK_LWIN) || vk_is_down(VK_RWIN)))
@@ -823,18 +824,21 @@ pub(super) fn simulate_paste_foreground(
                 inputs.push(key_event(VK_RWIN, scan_for(VK_RWIN), KEYEVENTF_KEYUP));
             }
         }
-        if release_modifiers.contains(global_hotkey::hotkey::Modifiers::CONTROL)
-            && vk_is_down(VK_CONTROL)
-        {
-            inputs.push(key_event(VK_CONTROL, scan_for(VK_CONTROL), KEYEVENTF_KEYUP));
-        }
-
-        let ctrl_scan = scan_for(VK_CONTROL);
         let v_scan = scan_for(VK_V);
-        inputs.push(key_event(VK_CONTROL, ctrl_scan, 0));
-        inputs.push(key_event(VK_V, v_scan, 0));
-        inputs.push(key_event(VK_V, v_scan, KEYEVENTF_KEYUP));
-        inputs.push(key_event(VK_CONTROL, ctrl_scan, KEYEVENTF_KEYUP));
+        if vk_is_down(VK_CONTROL) {
+            // Ctrl is already physically held by the user (e.g. holding Ctrl while tapping
+            // Paste Next repeatedly). Sending a synthetic Ctrl UP would clear Windows' logical
+            // Ctrl state while the key is still physically down, breaking the next Ctrl+<key>
+            // trigger. Just tap V while Ctrl remains down.
+            inputs.push(key_event(VK_V, v_scan, 0));
+            inputs.push(key_event(VK_V, v_scan, KEYEVENTF_KEYUP));
+        } else {
+            let ctrl_scan = scan_for(VK_CONTROL);
+            inputs.push(key_event(VK_CONTROL, ctrl_scan, 0));
+            inputs.push(key_event(VK_V, v_scan, 0));
+            inputs.push(key_event(VK_V, v_scan, KEYEVENTF_KEYUP));
+            inputs.push(key_event(VK_CONTROL, ctrl_scan, KEYEVENTF_KEYUP));
+        }
 
         let expected = u32::try_from(inputs.len()).unwrap_or(0);
         let inserted = SendInput(
