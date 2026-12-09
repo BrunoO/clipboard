@@ -61,6 +61,38 @@ fn catalog_button_job(
     job
 }
 
+/// Returns `true` when the Workbench output toolbar's left title/status and right-aligned
+/// controls (`Wrap`, `Mono`, and line/char metrics) fit comfortably on a single row without
+/// the right-to-left layout colliding with `"• Uncommitted edit"`.
+fn output_toolbar_fits_single_row(
+    available_width: f32,
+    has_uncommitted_edit: bool,
+    metrics_len: usize,
+) -> bool {
+    let left_width = if has_uncommitted_edit { 215.0 } else { 100.0 };
+    #[allow(clippy::cast_precision_loss)]
+    let metrics_width = (metrics_len as f32) * 7.0;
+    // Wrap checkbox + Mono checkbox + spacing + metrics + safety gap
+    let right_width = 148.0 + metrics_width;
+    available_width >= left_width + right_width + 16.0
+}
+
+fn render_output_toolbar_title(ui: &mut egui::Ui, has_uncommitted_edit: bool, is_dark: bool) {
+    ui.label(
+        egui::RichText::new("Output Buffer")
+            .strong()
+            .size(12.0)
+            .color(crate::theme::text_primary(is_dark)),
+    );
+    if has_uncommitted_edit {
+        ui.label(
+            egui::RichText::new("• Uncommitted edit")
+                .size(11.0)
+                .color(crate::theme::warning_color(is_dark)),
+        );
+    }
+}
+
 impl ClipboardApp {
     pub(super) fn render_workbench_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let ctx = ui.ctx().clone();
@@ -726,6 +758,46 @@ impl ClipboardApp {
         true
     }
 
+    fn render_workbench_output_toolbar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let has_uncommitted_edit = self.workbench.has_uncommitted_edit();
+        let (line_count, char_count) = self.workbench.current_text_metrics();
+        let metrics_text = format!("{line_count} lines · {char_count} chars");
+
+        if output_toolbar_fits_single_row(
+            ui.available_width(),
+            has_uncommitted_edit,
+            metrics_text.len(),
+        ) {
+            ui.horizontal(|ui| {
+                render_output_toolbar_title(ui, has_uncommitted_edit, is_dark);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(&metrics_text)
+                            .monospace()
+                            .size(10.5)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                    ui.checkbox(&mut self.workbench.monospace_output, "Mono");
+                    ui.checkbox(&mut self.workbench.wrap_output, "Wrap");
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                render_output_toolbar_title(ui, has_uncommitted_edit, is_dark);
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.workbench.wrap_output, "Wrap");
+                ui.checkbox(&mut self.workbench.monospace_output, "Mono");
+                ui.label(
+                    egui::RichText::new(&metrics_text)
+                        .monospace()
+                        .size(10.5)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+            });
+        }
+    }
+
     fn render_workbench_output(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
         let frame = egui::Frame::new()
             .fill(crate::theme::card_fill(is_dark, false))
@@ -735,32 +807,7 @@ impl ClipboardApp {
 
         frame.show(ui, |ui| {
             // Toolbar
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("Output Buffer")
-                        .strong()
-                        .size(12.0)
-                        .color(crate::theme::text_primary(is_dark)),
-                );
-                if self.workbench.has_uncommitted_edit() {
-                    ui.label(
-                        egui::RichText::new("• Uncommitted edit")
-                            .size(11.0)
-                            .color(crate::theme::warning_color(is_dark)),
-                    );
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (line_count, char_count) = self.workbench.current_text_metrics();
-                    ui.label(
-                        egui::RichText::new(format!("{line_count} lines · {char_count} chars"))
-                            .monospace()
-                            .size(10.5)
-                            .color(crate::theme::text_secondary(is_dark)),
-                    );
-                    ui.checkbox(&mut self.workbench.monospace_output, "Mono");
-                    ui.checkbox(&mut self.workbench.wrap_output, "Wrap");
-                });
-            });
+            self.render_workbench_output_toolbar(ui, is_dark);
 
             ui.add_space(6.0);
 
@@ -1077,6 +1124,91 @@ impl ClipboardApp {
             Err(err) => {
                 self.report_db_write_failure("save workbench entry", &err);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_output_toolbar_fits_single_row_respects_uncommitted_badge() {
+        let metrics_len = "12 lines · 340 chars".len();
+        // Narrow pane with uncommitted edit must wrap to two rows so Wrap/Mono never overlap it.
+        assert!(!output_toolbar_fits_single_row(380.0, true, metrics_len));
+        // Wide pane fits comfortably on one row.
+        assert!(output_toolbar_fits_single_row(600.0, true, metrics_len));
+        // Without the uncommitted badge, less width is required.
+        assert!(output_toolbar_fits_single_row(450.0, false, metrics_len));
+    }
+
+    #[test]
+    fn test_output_toolbar_uncommitted_edit_never_overlaps_wrap_or_mono() {
+        for width in [260.0_f32, 340.0, 420.0, 520.0, 640.0] {
+            let ctx = egui::Context::default();
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 200.0),
+                )),
+                ..Default::default()
+            };
+            let mut badge_rect = egui::Rect::NOTHING;
+            let mut wrap_rect = egui::Rect::NOTHING;
+            let mut mono_rect = egui::Rect::NOTHING;
+            let mut wrap_output = true;
+            let mut monospace_output = false;
+            let metrics_text = "12 lines · 340 chars";
+
+            let mut output = ctx.run_ui(raw.take(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    if output_toolbar_fits_single_row(
+                        ui.available_width(),
+                        true,
+                        metrics_text.len(),
+                    ) {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Output Buffer").strong().size(12.0));
+                            badge_rect = ui
+                                .label(egui::RichText::new("• Uncommitted edit").size(11.0))
+                                .rect;
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(metrics_text).monospace().size(10.5),
+                                    );
+                                    mono_rect = ui.checkbox(&mut monospace_output, "Mono").rect;
+                                    wrap_rect = ui.checkbox(&mut wrap_output, "Wrap").rect;
+                                },
+                            );
+                        });
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("Output Buffer").strong().size(12.0));
+                            badge_rect = ui
+                                .label(egui::RichText::new("• Uncommitted edit").size(11.0))
+                                .rect;
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            wrap_rect = ui.checkbox(&mut wrap_output, "Wrap").rect;
+                            mono_rect = ui.checkbox(&mut monospace_output, "Mono").rect;
+                            ui.label(egui::RichText::new(metrics_text).monospace().size(10.5));
+                        });
+                    }
+                });
+            });
+            output.textures_delta.clear();
+
+            assert!(
+                !badge_rect.intersects(wrap_rect),
+                "Uncommitted edit ({badge_rect:?}) overlapped Wrap ({wrap_rect:?}) at width {width}"
+            );
+            assert!(
+                !badge_rect.intersects(mono_rect),
+                "Uncommitted edit ({badge_rect:?}) overlapped Mono ({mono_rect:?}) at width {width}"
+            );
         }
     }
 }

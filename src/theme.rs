@@ -322,27 +322,36 @@ pub(crate) fn paint_brand_top_accent(painter: &egui::Painter, rect: egui::Rect, 
 }
 
 /// Selection background fill for egui visuals.
+/// Text and widget selection background fill for egui visuals.
 #[must_use]
 pub(crate) const fn selection_fill(is_dark: bool) -> Color32 {
     themed_platform_color(
         is_dark,
         (
-            Color32::from_rgb(10, 132, 255),
-            Color32::from_rgb(0, 120, 212),
-            Color32::from_rgb(53, 132, 228),
+            Color32::from_rgb(24, 92, 178),
+            Color32::from_rgb(0, 90, 165),
+            Color32::from_rgb(28, 92, 168),
         ),
         (
-            Color32::from_rgb(0, 122, 255),
-            Color32::from_rgb(0, 103, 184),
-            Color32::from_rgb(40, 110, 200),
+            Color32::from_rgb(179, 215, 255),
+            Color32::from_rgb(176, 216, 252),
+            Color32::from_rgb(180, 214, 248),
         ),
     )
 }
 
-/// Selection stroke for egui visuals.
+/// Selection foreground stroke for egui visuals (also used as selected text color in `TextEdit`).
 #[must_use]
-pub(crate) fn selection_stroke(is_dark: bool) -> Stroke {
-    Stroke::new(1.5_f32, accent_color(is_dark))
+pub(crate) const fn selection_stroke(is_dark: bool) -> Stroke {
+    let color = if is_dark {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(10, 10, 12)
+    };
+    Stroke {
+        width: 1.5_f32,
+        color,
+    }
 }
 
 /// Primary accent color.
@@ -997,6 +1006,15 @@ mod tests {
             assert!(
                 sec_search_cr >= 4.5,
                 "Secondary on search must meet WCAG AA"
+            );
+
+            let sel_bg = selection_fill(is_dark);
+            let sel_fg = selection_stroke(is_dark).color;
+            let sel_cr = contrast_ratio(sel_fg, sel_bg);
+            println!("Selected text on Selection Bg: {sel_cr:.2}:1");
+            assert!(
+                sel_cr >= 4.5,
+                "Selected text on selection fill must meet WCAG AA (>= 4.5:1)"
             );
 
             let ctx = egui::Context::default();
