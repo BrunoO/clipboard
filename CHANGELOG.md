@@ -3,7 +3,7 @@
 All notable user-facing changes to **CipherClipboard** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and this project adheres (loosely) to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Transform Workbench keyboard flow & catalog polish:** Added `Cmd/Ctrl+F` to focus the transform filter box, `Enter` in the filter box to run the top matching transform or script, `Cmd/Ctrl+Enter` to Copy & Close from anywhere in the Workbench, and multi-term search highlighting on filtered catalog transform and script names.
+- **UI framework & icon font footprint:** Upgraded `eframe` and `egui_extras` to `0.38.0`, replaced `egui_material_icons` with in-tree subsetted Material Symbols Rounded fonts (`20.3 KB` total vs. `2.9 MB` previously) plus a regeneration script (`scripts/subset-material-icons.sh`), and updated compatible lockfile crates and SHA-pinned GitHub Actions.
+
+### Fixed
+- **Text selection contrast in editors:** Fixed selected text becoming invisible inside `TextEdit` fields (including the Transform Workbench editor and search bars) when `selection.stroke.color` matched `selection.bg_fill`; updated dark and light selection palettes to meet WCAG AA (`>= 4.5:1`) contrast and added an automated contrast audit check.
+- **Transform Workbench output toolbar overlap:** Prevented `Wrap`, `Mono`, and line/character metrics from overlapping the `• Uncommitted edit` indicator on narrower panes by cleanly wrapping the toolbar onto two rows when space is tight.
+- **Windows autostart build & code quality:** Fixed Windows module visibility for `autostart_status`/`set_autostart` (`pub(in crate::platform)`) and reduced cognitive complexity in `render_search_bar` to satisfy SonarQube `rust:S3776`.
 
 ## [0.7.2] - 2026-12-08
 
