@@ -163,10 +163,47 @@ pub(crate) fn active_modifier_labels(modifiers: egui::Modifiers) -> Vec<&'static
     parts
 }
 
-pub(super) fn format_recorded_hotkey(modifiers: egui::Modifiers, key: egui::Key) -> Option<String> {
-    let key_name = egui_key_to_hotkey_name(key)?;
+const fn oem_key_windows_scancode(key: egui::Key) -> Option<(u32, char)> {
+    match key {
+        egui::Key::Minus => Some((0x000C, '-')),
+        egui::Key::Equals => Some((0x000D, '=')),
+        egui::Key::OpenBracket => Some((0x001A, '[')),
+        egui::Key::CloseBracket => Some((0x001B, ']')),
+        egui::Key::Semicolon => Some((0x0027, ';')),
+        egui::Key::Quote => Some((0x0028, '\'')),
+        egui::Key::Backtick => Some((0x0029, '`')),
+        egui::Key::Backslash => Some((0x002B, '\\')),
+        egui::Key::Comma => Some((0x0033, ',')),
+        egui::Key::Period => Some((0x0034, '.')),
+        egui::Key::Slash => Some((0x0035, '/')),
+        _ => None,
+    }
+}
+
+pub(super) fn format_recorded_hotkey(
+    modifiers: egui::Modifiers,
+    key: egui::Key,
+    physical_key: Option<egui::Key>,
+) -> Option<String> {
+    // On Windows, when `egui` has no variant for a non-US keycap (e.g. `*` or `$` on French
+    // AZERTY), `egui-winit` falls back to `physical_key` (`Key::Backslash` / `Key::CloseBracket`).
+    // Query the hardware scan code's actual keycap on the active layout so `*` records as `*`
+    // instead of `Backslash`.
+    let dynamic_keycap = if physical_key == Some(key) {
+        oem_key_windows_scancode(key).and_then(|(sc, us_default)| {
+            crate::platform::layout_scancode_keycap_label(sc, us_default)
+        })
+    } else {
+        None
+    };
+
     let mut parts = active_modifier_labels(modifiers);
-    parts.push(key_name);
+    if let Some(ref keycap) = dynamic_keycap {
+        parts.push(keycap.as_str());
+    } else {
+        let key_name = egui_key_to_hotkey_name(key)?;
+        parts.push(key_name);
+    }
     Some(parts.join("+"))
 }
 

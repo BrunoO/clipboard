@@ -1392,7 +1392,12 @@ impl ClipboardApp {
                 let msg = err.message();
                 self.dialogs.hotkey_conflict_error = Some(msg.clone());
                 self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
-                self.cancel_recording_toggle_hotkey();
+                if self.dialogs.recording_toggle_hotkey {
+                    self.dialogs.hotkey_recording_hint = Some(msg);
+                    self.dialogs.pending_toggle_hotkey.clear();
+                } else {
+                    self.cancel_recording_toggle_hotkey();
+                }
                 return;
             }
         };
@@ -1402,9 +1407,15 @@ impl ClipboardApp {
         if let Err(err) = parsed
             .validate_binding_against(&[other_paste_next.as_ref(), other_quick_transform.as_ref()])
         {
-            self.dialogs.hotkey_conflict_error = Some(err.message().to_string());
-            self.show_warning_toast(&format!("{} {}", icons::WARNING, err.message()));
-            self.cancel_recording_toggle_hotkey();
+            let msg = err.message().to_string();
+            self.dialogs.hotkey_conflict_error = Some(msg.clone());
+            self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+            if self.dialogs.recording_toggle_hotkey {
+                self.dialogs.hotkey_recording_hint = Some(msg);
+                self.dialogs.pending_toggle_hotkey.clear();
+            } else {
+                self.cancel_recording_toggle_hotkey();
+            }
             return;
         }
 
@@ -1413,11 +1424,12 @@ impl ClipboardApp {
         let saved = self.persist_settings();
         let registered = self.update_hotkeys_from_settings();
         if !registered {
-            self.show_warning_toast(&format!(
-                "{} Could not register {} (may be in use by OS)",
-                icons::WARNING,
+            let msg = format!(
+                "Could not register {} (may be in use by OS)",
                 self.settings.toggle_hotkey
-            ));
+            );
+            self.dialogs.hotkey_conflict_error = Some(msg.clone());
+            self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
         } else if saved {
             self.show_toast(&format!(
                 "{} Shortcut set to {}",
@@ -1474,7 +1486,12 @@ impl ClipboardApp {
                 let msg = err.message();
                 self.dialogs.hotkey_conflict_error = Some(msg.clone());
                 self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
-                self.cancel_recording_paste_next_hotkey();
+                if self.dialogs.recording_paste_next_hotkey {
+                    self.dialogs.hotkey_recording_hint = Some(msg);
+                    self.dialogs.pending_paste_next_hotkey.clear();
+                } else {
+                    self.cancel_recording_paste_next_hotkey();
+                }
                 return;
             }
         };
@@ -1484,9 +1501,15 @@ impl ClipboardApp {
         if let Err(err) = parsed
             .validate_binding_against(&[other_toggle.as_ref(), other_quick_transform.as_ref()])
         {
-            self.dialogs.hotkey_conflict_error = Some(err.message().to_string());
-            self.show_warning_toast(&format!("{} {}", icons::WARNING, err.message()));
-            self.cancel_recording_paste_next_hotkey();
+            let msg = err.message().to_string();
+            self.dialogs.hotkey_conflict_error = Some(msg.clone());
+            self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+            if self.dialogs.recording_paste_next_hotkey {
+                self.dialogs.hotkey_recording_hint = Some(msg);
+                self.dialogs.pending_paste_next_hotkey.clear();
+            } else {
+                self.cancel_recording_paste_next_hotkey();
+            }
             return;
         }
 
@@ -1499,11 +1522,12 @@ impl ClipboardApp {
         let saved = self.persist_settings();
         let registered = self.update_hotkeys_from_settings();
         if !registered {
-            self.show_warning_toast(&format!(
-                "{} Could not register {} (may be in use by OS)",
-                icons::WARNING,
+            let msg = format!(
+                "Could not register {} (may be in use by OS)",
                 self.settings.paste_next_hotkey
-            ));
+            );
+            self.dialogs.hotkey_conflict_error = Some(msg.clone());
+            self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
         } else if saved {
             self.show_toast(&format!(
                 "{} Paste Next shortcut set to {}",
@@ -1554,7 +1578,12 @@ impl ClipboardApp {
                 let msg = err.message();
                 self.dialogs.hotkey_conflict_error = Some(msg.clone());
                 self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
-                self.cancel_recording_quick_transform_hotkey();
+                if self.dialogs.recording_quick_transform_hotkey {
+                    self.dialogs.hotkey_recording_hint = Some(msg);
+                    self.dialogs.pending_quick_transform_hotkey.clear();
+                } else {
+                    self.cancel_recording_quick_transform_hotkey();
+                }
                 return;
             }
         };
@@ -1564,9 +1593,15 @@ impl ClipboardApp {
         if let Err(err) =
             parsed.validate_binding_against(&[other_toggle.as_ref(), other_paste_next.as_ref()])
         {
-            self.dialogs.hotkey_conflict_error = Some(err.message().to_string());
-            self.show_warning_toast(&format!("{} {}", icons::WARNING, err.message()));
-            self.cancel_recording_quick_transform_hotkey();
+            let msg = err.message().to_string();
+            self.dialogs.hotkey_conflict_error = Some(msg.clone());
+            self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+            if self.dialogs.recording_quick_transform_hotkey {
+                self.dialogs.hotkey_recording_hint = Some(msg);
+                self.dialogs.pending_quick_transform_hotkey.clear();
+            } else {
+                self.cancel_recording_quick_transform_hotkey();
+            }
             return;
         }
 
@@ -1575,11 +1610,12 @@ impl ClipboardApp {
         let saved = self.persist_settings();
         let registered = self.update_hotkeys_from_settings();
         if !registered {
-            self.show_warning_toast(&format!(
-                "{} Could not register {} (may be in use by OS)",
-                icons::WARNING,
+            let msg = format!(
+                "Could not register {} (may be in use by OS)",
                 self.settings.quick_transform_hotkey
-            ));
+            );
+            self.dialogs.hotkey_conflict_error = Some(msg.clone());
+            self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
         } else if saved {
             self.show_toast(&format!(
                 "{} Quick Transform shortcut set to {}",

@@ -561,6 +561,9 @@ pub(crate) enum PunctuationKeyResolution {
     /// The character requires `AltGr` (`Ctrl+Alt`) on the active layout (e.g. `\` on French AZERTY),
     /// so it cannot be bound as a standalone global hotkey key.
     RequiresAltGr,
+    /// The key maps to a Windows virtual key (such as `VK_OEM_8`, e.g. `!` on French AZERTY)
+    /// that `global-hotkey` cannot register on Windows.
+    UnsupportedKey,
     /// No layout override available or needed; use the default US-QWERTY mapping.
     Default,
 }
@@ -602,7 +605,8 @@ pub(crate) fn decode_windows_vk_key_scan(packed: i16) -> PunctuationKeyResolutio
         0xDC => global_hotkey::hotkey::Code::Backslash, // VK_OEM_5
         0xDD => global_hotkey::hotkey::Code::BracketRight, // VK_OEM_6
         0xDE => global_hotkey::hotkey::Code::Quote,     // VK_OEM_7
-        0xE2 => global_hotkey::hotkey::Code::IntlBackslash, // VK_OEM_102
+        0xDF => return PunctuationKeyResolution::UnsupportedKey, // VK_OEM_8 (not supported by global-hotkey)
+        0xE2 => global_hotkey::hotkey::Code::IntlBackslash,      // VK_OEM_102
         _ => return PunctuationKeyResolution::Default,
     };
     PunctuationKeyResolution::Resolved(code)
@@ -683,6 +687,24 @@ pub(crate) fn layout_keycap_label(code: global_hotkey::hotkey::Code) -> Option<S
     #[cfg(not(target_os = "windows"))]
     {
         let _ = code;
+        None
+    }
+}
+
+/// Resolves a Windows hardware scan code (from `egui::Event::Key::physical_key`) to its
+/// actual unshifted printed keycap character when it differs from `us_default`.
+///
+/// Used during hotkey recording when `egui` falls back to `physical_key` for keys without
+/// a dedicated `egui::Key` variant (e.g. `*` on French AZERTY, which arrives as `Key::Backslash`).
+#[must_use]
+pub(crate) fn layout_scancode_keycap_label(scancode: u32, us_default: char) -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::layout_scancode_keycap_label(scancode, us_default)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (scancode, us_default);
         None
     }
 }

@@ -86,6 +86,7 @@ impl AppThemeMode {
 pub(crate) enum HotkeyParseError {
     InvalidFormat,
     RequiresAltGr(char),
+    UnsupportedKey(char),
 }
 
 impl HotkeyParseError {
@@ -95,6 +96,9 @@ impl HotkeyParseError {
             Self::InvalidFormat => "Invalid hotkey format".to_string(),
             Self::RequiresAltGr(ch) => format!(
                 "Key '{ch}' requires AltGr on your current keyboard layout and cannot be used as a global hotkey. Try a letter, digit, or function key (e.g. Ctrl+Alt+V or Ctrl+F9)."
+            ),
+            Self::UnsupportedKey(ch) => format!(
+                "Key '{ch}' is not supported for global hotkeys on Windows. Try a letter, digit, or function key (e.g. Ctrl+Alt+V or Ctrl+F9)."
             ),
         }
     }
@@ -112,6 +116,9 @@ fn resolve_punctuation_code(
         }
         crate::platform::PunctuationKeyResolution::RequiresAltGr => {
             Err(HotkeyParseError::RequiresAltGr(ch))
+        }
+        crate::platform::PunctuationKeyResolution::UnsupportedKey => {
+            Err(HotkeyParseError::UnsupportedKey(ch))
         }
         crate::platform::PunctuationKeyResolution::Default => Ok((fallback, None)),
     }
@@ -368,6 +375,9 @@ impl ParsedHotkey {
                         crate::platform::PunctuationKeyResolution::Resolved(code) => code,
                         crate::platform::PunctuationKeyResolution::RequiresAltGr => {
                             return Err(HotkeyParseError::RequiresAltGr(ch));
+                        }
+                        crate::platform::PunctuationKeyResolution::UnsupportedKey => {
+                            return Err(HotkeyParseError::UnsupportedKey(ch));
                         }
                         crate::platform::PunctuationKeyResolution::Default => {
                             return Err(HotkeyParseError::InvalidFormat);
@@ -1363,6 +1373,11 @@ mod tests {
         assert_eq!(
             decode_windows_vk_key_scan(0x0036),
             PunctuationKeyResolution::Resolved(Code::Digit6)
+        );
+        // French AZERTY: `!` is VK_OEM_8 (0xDF), which global-hotkey does not map on Windows.
+        assert_eq!(
+            decode_windows_vk_key_scan(0x00DF),
+            PunctuationKeyResolution::UnsupportedKey
         );
         // Unmapped character (-1) falls back to Default.
         assert_eq!(

@@ -888,6 +888,25 @@ pub(super) fn layout_keycap_label(code: global_hotkey::hotkey::Code) -> Option<S
     super::decode_windows_vk_to_char(raw, us_default)
 }
 
+/// Queries Windows (`VSC -> VK -> CHAR`) for the actual unshifted keycap printed by a
+/// hardware scan code on the active keyboard layout.
+pub(super) fn layout_scancode_keycap_label(scancode: u32, us_default: char) -> Option<String> {
+    // SAFETY: `target_keyboard_layout()` returns a valid or null HKL; both `MapVirtualKeyExW`
+    // calls are pure layout lookups when given a non-null HKL.
+    let raw = unsafe {
+        let hkl = target_keyboard_layout();
+        if hkl.is_null() {
+            return None;
+        }
+        let vk = MapVirtualKeyExW(scancode, MAPVK_VSC_TO_VK, hkl);
+        if vk == 0 {
+            return None;
+        }
+        MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, hkl)
+    };
+    super::decode_windows_vk_to_char(raw, us_default)
+}
+
 /// Returns `true` when the active target thread's Windows keyboard layout produces `ù`
 /// for the physical key in the US `Quote` position (French/Belgian AZERTY layouts).
 pub(super) fn quote_key_is_ugrave() -> bool {

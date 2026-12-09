@@ -1458,6 +1458,7 @@ impl ClipboardApp {
             for event in &i.events {
                 let egui::Event::Key {
                     key,
+                    physical_key,
                     pressed: true,
                     modifiers,
                     repeat: false,
@@ -1485,7 +1486,7 @@ impl ClipboardApp {
                     return;
                 }
 
-                if let Some(combo) = format_recorded_hotkey(*modifiers, *key) {
+                if let Some(combo) = format_recorded_hotkey(*modifiers, *key, *physical_key) {
                     match action {
                         crate::hotkey::HotkeyAction::ToggleWindow => {
                             self.dialogs.pending_toggle_hotkey = combo;
