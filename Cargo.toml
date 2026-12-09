@@ -105,7 +105,7 @@ objc2-foundation = { version = "0.3", features = [
 x11rb = { version = "0.14", features = ["xtest"] }
 
 [dependencies]
-eframe = { version = "0.37", features = ["wgpu"] }
+eframe = { version = "0.38", features = ["wgpu"] }
 egui_extras = { version = "0.37", default-features = false, features = ["syntect"] }
 egui_material_icons = { version = "0.9", features = ["filled", "outline"] }
 
