@@ -426,6 +426,67 @@ impl ClipboardApp {
         }
     }
 
+    fn format_match_count(count: usize) -> String {
+        if count == 1 {
+            "1 match".to_string()
+        } else {
+            format!("{count} matches")
+        }
+    }
+
+    fn render_search_esc_badge(ui: &mut egui::Ui, is_dark: bool) {
+        let fill = if is_dark {
+            egui::Color32::from_white_alpha(14)
+        } else {
+            egui::Color32::from_black_alpha(10)
+        };
+        let stroke = if is_dark {
+            egui::Color32::from_white_alpha(22)
+        } else {
+            egui::Color32::from_black_alpha(18)
+        };
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke))
+            .inner_margin(egui::Margin::symmetric(5, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("ESC")
+                        .size(9.0_f32)
+                        .color(crate::theme::text_secondary(is_dark))
+                        .strong(),
+                )
+                .on_hover_text("Press ESC to dismiss window");
+            });
+    }
+
+    fn render_search_trailing(&mut self, ui: &mut egui::Ui, is_dark: bool, has_query: bool) {
+        if self.search_query.is_empty() {
+            Self::render_search_esc_badge(ui, is_dark);
+            return;
+        }
+        if has_query {
+            let count_text = Self::format_match_count(self.filtered_indices.len());
+            ui.label(
+                egui::RichText::new(count_text)
+                    .size(10.0_f32)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+        if ui
+            .add(
+                egui::Button::new(icons::button_icon(icons::X))
+                    .frame(false)
+                    .min_size(egui::vec2(20.0, 20.0)),
+            )
+            .on_hover_text("Clear search (ESC)")
+            .clicked()
+        {
+            self.search_query.clear();
+        }
+    }
+
     fn render_search_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let search_id = ui.make_persistent_id("main_history_search_input");
         let is_focused = self.focus_search_input || ui.memory(|mem| mem.has_focus(search_id));
@@ -442,16 +503,6 @@ impl ClipboardApp {
                             .size(13.0_f32),
                     );
                     let has_query = !self.search_query.trim().is_empty();
-                    let count_text = if has_query {
-                        let n = self.filtered_indices.len();
-                        if n == 1 {
-                            "1 match".to_string()
-                        } else {
-                            format!("{n} matches")
-                        }
-                    } else {
-                        String::new()
-                    };
                     let trailing_width = if has_query { 96.0_f32 } else { 38.0_f32 };
                     let edit_width = (ui.available_width() - trailing_width).max(60.0);
                     let search_box = ui.add(
@@ -465,52 +516,7 @@ impl ClipboardApp {
                             .desired_width(edit_width),
                     );
 
-                    if self.search_query.is_empty() {
-                        egui::Frame::new()
-                            .corner_radius(crate::theme::pill_rounding())
-                            .fill(if is_dark {
-                                egui::Color32::from_white_alpha(14)
-                            } else {
-                                egui::Color32::from_black_alpha(10)
-                            })
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                if is_dark {
-                                    egui::Color32::from_white_alpha(22)
-                                } else {
-                                    egui::Color32::from_black_alpha(18)
-                                },
-                            ))
-                            .inner_margin(egui::Margin::symmetric(5, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new("ESC")
-                                        .size(9.0_f32)
-                                        .color(crate::theme::text_secondary(is_dark))
-                                        .strong(),
-                                )
-                                .on_hover_text("Press ESC to dismiss window");
-                            });
-                    } else {
-                        if has_query {
-                            ui.label(
-                                egui::RichText::new(count_text)
-                                    .size(10.0_f32)
-                                    .color(crate::theme::text_secondary(is_dark)),
-                            );
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(icons::button_icon(icons::X))
-                                    .frame(false)
-                                    .min_size(egui::vec2(20.0, 20.0)),
-                            )
-                            .on_hover_text("Clear search (ESC)")
-                            .clicked()
-                        {
-                            self.search_query.clear();
-                        }
-                    }
+                    self.render_search_trailing(ui, is_dark, has_query);
 
                     if self.focus_search_input {
                         search_box.request_focus();
