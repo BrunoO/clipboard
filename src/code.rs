@@ -402,6 +402,30 @@ fn strip_shell_wrappers(text: &str) -> &str {
     s
 }
 
+/// Strips leading POSIX inline environment variable assignments (`NAME=value ...`)
+/// so the actual command token can be evaluated.
+fn strip_leading_env_assignments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        let Some(token) = s.split_whitespace().next() else {
+            return "";
+        };
+        let Some((name, _val)) = token.split_once('=') else {
+            return s;
+        };
+        let valid_env_name = !name.is_empty()
+            && name
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            && name.bytes().all(is_ascii_ident_byte);
+        if !valid_env_name {
+            return s;
+        }
+        s = &s[token.len()..];
+    }
+}
+
 /// High-confidence shell detection: shebangs and invocations starting with known CLI tools.
 fn is_explicit_shell_command(text: &str) -> bool {
     let trimmed = text.trim();
@@ -410,7 +434,9 @@ fn is_explicit_shell_command(text: &str) -> bool {
     }
 
     let s = strip_shell_wrappers(trimmed);
-    let base_cmd = s.strip_prefix("sudo ").unwrap_or(s).trim();
+    let after_env = strip_leading_env_assignments(s);
+    let base_cmd =
+        strip_leading_env_assignments(after_env.strip_prefix("sudo ").unwrap_or(after_env));
     let first_word = base_cmd.split_whitespace().next().unwrap_or("");
     KNOWN_SHELL_COMMANDS.contains(&first_word)
         && (base_cmd.contains(' ') || base_cmd.contains('-') || base_cmd.contains('/'))
@@ -466,12 +492,10 @@ fn is_shell_operator_snippet(text: &str) -> bool {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let first_word = trimmed
-            .strip_prefix("sudo ")
-            .unwrap_or(trimmed)
-            .split_whitespace()
-            .next()
-            .unwrap_or("");
+        let after_env = strip_leading_env_assignments(trimmed);
+        let cmd_line =
+            strip_leading_env_assignments(after_env.strip_prefix("sudo ").unwrap_or(after_env));
+        let first_word = cmd_line.split_whitespace().next().unwrap_or("");
         if !is_plausible_shell_command_token(first_word) {
             continue;
         }
@@ -488,7 +512,10 @@ fn is_shell_operator_snippet(text: &str) -> bool {
     if (s.contains('$') || s.contains("${"))
         && (s.contains(" --") || s.contains(" -") || s.contains('/'))
     {
-        let word = s.split_whitespace().next().unwrap_or("");
+        let word = strip_leading_env_assignments(s)
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
         if is_plausible_shell_command_token(word) {
             return true;
         }
@@ -1761,6 +1788,19 @@ mod tests {
         );
         assert_eq!(
             detect_code_language("my_exporter --csv > report.csv"),
+            Some(CodeLanguage::Shell)
+        );
+        // Env-prefixed shell commands and pipelines must still be detected as Shell
+        assert_eq!(
+            detect_code_language("RUST_LOG=debug cargo test 2>&1 | tee out.log"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("FOO=bar ./script.sh && ./deploy.sh"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("RUST_LOG=info RUST_BACKTRACE=1 cargo test"),
             Some(CodeLanguage::Shell)
         );
     }
