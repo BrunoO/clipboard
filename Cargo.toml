@@ -47,6 +47,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows = { version = "0.101", features = [
+    "Foundation_Collections",
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",

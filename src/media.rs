@@ -115,6 +115,84 @@ pub(crate) fn png_header_within_bounds(png_bytes: &[u8]) -> bool {
     width > 0 && height > 0 && width.saturating_mul(height) <= MAX_IMAGE_PIXELS
 }
 
+/// Samples up to ~2,048 evenly spaced pixels and returns `true` when the image has a dark
+/// background (mean relative luminance < 90 / 255), such as dark-mode IDE or terminal captures.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[must_use]
+fn is_dark_rgba_image(rgba: &[u8]) -> bool {
+    let pixel_count = rgba.len() / 4;
+    if pixel_count == 0 {
+        return false;
+    }
+    let stride = (pixel_count / 2048).max(1);
+    let mut lum_sum: u64 = 0;
+    let mut sampled: u64 = 0;
+    let mut idx = 0_usize;
+    while idx < pixel_count {
+        let base = idx * 4;
+        let r = u64::from(rgba[base]);
+        let g = u64::from(rgba[base + 1]);
+        let b = u64::from(rgba[base + 2]);
+        lum_sum += (299 * r + 587 * g + 114 * b) / 1000;
+        sampled += 1;
+        idx += stride;
+    }
+    sampled > 0 && (lum_sum / sampled) < 90
+}
+
+/// Pre-processes an RGBA image buffer for offline OCR engines (notably `Windows.Media.Ocr`):
+/// - Inverts RGB channels on dark-mode screenshots so OCR sees dark text on a light background.
+/// - Upscales small/low-DPI captures (`< 1200 px` on both axes, capped at `8 MP`) by 2× using
+///   bicubic (`CatmullRom`) filtering to improve small UI font legibility.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[must_use]
+pub(crate) fn prepare_rgba_for_ocr(
+    width: u32,
+    height: u32,
+    mut rgba: Vec<u8>,
+) -> (u32, u32, Vec<u8>) {
+    const UPSCALE_MAX_AXIS: u32 = 1200;
+    const UPSCALE_MAX_PIXELS: u64 = 8_000_000;
+
+    let expected_len = usize::try_from(width)
+        .ok()
+        .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
+        .and_then(|px| px.checked_mul(4));
+    if expected_len != Some(rgba.len()) || width == 0 || height == 0 {
+        return (width, height, rgba);
+    }
+
+    if is_dark_rgba_image(&rgba) {
+        let (chunks, _) = rgba.as_chunks_mut::<4>();
+        for px in chunks {
+            px[0] = 255 - px[0];
+            px[1] = 255 - px[1];
+            px[2] = 255 - px[2];
+            px[3] = 255;
+        }
+    }
+
+    let upscaled_w = width.saturating_mul(2);
+    let upscaled_h = height.saturating_mul(2);
+    let upscaled_pixels = u64::from(upscaled_w).saturating_mul(u64::from(upscaled_h));
+    if width < UPSCALE_MAX_AXIS
+        && height < UPSCALE_MAX_AXIS
+        && upscaled_pixels <= UPSCALE_MAX_PIXELS
+    {
+        if let Some(img) = RgbaImage::from_raw(width, height, rgba.clone()) {
+            let resized = image::imageops::resize(
+                &img,
+                upscaled_w,
+                upscaled_h,
+                image::imageops::FilterType::CatmullRom,
+            );
+            return (upscaled_w, upscaled_h, resized.into_raw());
+        }
+    }
+
+    (width, height, rgba)
+}
+
 /// Decodes PNG bytes into (width, height, raw RGBA bytes), validating header dimensions
 /// and applying decoder memory limits *before* allocating the pixel buffer.
 ///
@@ -264,5 +342,27 @@ mod tests {
             err.to_string().contains("exceed maximum safe limit"),
             "Unexpected error: {err}"
         );
+    }
+
+    #[test]
+    fn test_prepare_rgba_for_ocr_inverts_dark_and_upscales_small() {
+        // Dark 10x10 image (RGB 20, 20, 25) should invert to bright (~235) and upscale 2x -> 20x20
+        let dark_rgba = [20_u8, 20, 25, 255].repeat(10 * 10);
+        let (w, h, out) = prepare_rgba_for_ocr(10, 10, dark_rgba);
+        assert_eq!((w, h), (20, 20));
+        assert_eq!(out.len(), 20 * 20 * 4);
+        assert!(out[0] > 200 && out[1] > 200 && out[2] > 200);
+
+        // Light 10x10 image (RGB 245, 245, 245) should stay bright (not inverted) and upscale 2x
+        let light_rgba = [245_u8, 245, 245, 255].repeat(10 * 10);
+        let (w, h, out) = prepare_rgba_for_ocr(10, 10, light_rgba);
+        assert_eq!((w, h), (20, 20));
+        assert!(out[0] > 200);
+
+        // Large 1400x100 light image (>= 1200px wide) should NOT be upscaled
+        let large_rgba = [240_u8, 240, 240, 255].repeat(1400 * 100);
+        let (w, h, out) = prepare_rgba_for_ocr(1400, 100, large_rgba);
+        assert_eq!((w, h), (1400, 100));
+        assert_eq!(out.len(), 1400 * 100 * 4);
     }
 }

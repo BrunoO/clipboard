@@ -15,6 +15,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Changed
 - **Responsive OCR image card layout:** Image cards with extracted OCR text or QR payloads now use a side-by-side 2-column layout when horizontal space allows, placing wrapped multi-line OCR previews to the right of the thumbnail and scaling the character budget dynamically to the available pane width (up to 480 characters instead of a fixed 60-character single line), while preserving secret-OCR suppression and narrow-window stacked fallback.
+- **Improved on-device OCR accuracy (macOS & Windows):** On macOS (Apple Vision), enabled automatic multi-language detection on macOS 13+ (`setAutomaticallyDetectsLanguage`) and removed the default small-text height floor (`setMinimumTextHeight: 0.0`) so French/non-English accents and small UI/table text are recognized reliably. On Windows (`Windows.Media.Ocr`), added dark-mode luminance inversion + 2× bicubic upscaling for small/low-DPI captures before OCR and switched to `OcrResult::Lines()` joined with `\n` to preserve line breaks.
 
 ### Fixed
 - **Shell false positives on tables and prose:** Tightened the fallback shell-operator detector in `src/code.rs` to ignore tab-separated tables (such as transposed Excel/Google Sheets ranges) and require a plausible lowercase shell command token plus a valid redirection target, preventing prose and UI menu paths like `Format > Mise en forme conditionnelle` or `Settings > General` from being misclassified as **Shell**.

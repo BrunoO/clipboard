@@ -17,8 +17,9 @@ pub(in crate::platform) fn extract_text_from_png(png_bytes: &[u8]) -> Result<Str
         return Err("Image payload is empty".to_string());
     }
 
-    let (width, height, mut bgra) =
+    let (width, height, rgba) =
         crate::media::png_to_rgba(png_bytes).map_err(|e| format!("Failed to decode PNG: {e}"))?;
+    let (width, height, mut bgra) = crate::media::prepare_rgba_for_ocr(width, height, rgba);
 
     let (chunks, _) = bgra.as_chunks_mut::<4>();
     for pixel in chunks {
@@ -58,6 +59,23 @@ pub(in crate::platform) fn extract_text_from_png(png_bytes: &[u8]) -> Result<Str
     let result = op
         .join()
         .map_err(|e| format!("OCR recognition failed: {e}"))?;
+
+    // Preserve line breaks via `result.Lines()` instead of `result.Text()` (which joins lines with spaces).
+    let lines_text = result.Lines().ok().and_then(|lines| {
+        let mut out = Vec::new();
+        for line in lines {
+            let line_str = line.Text().ok()?.to_string_lossy();
+            let trimmed = line_str.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+        (!out.is_empty()).then(|| out.join("\n"))
+    });
+
+    if let Some(joined) = lines_text {
+        return Ok(joined);
+    }
 
     let text = result
         .Text()

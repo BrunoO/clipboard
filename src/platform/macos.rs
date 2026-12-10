@@ -665,6 +665,20 @@ unsafe fn build_request_handler(
     let _: () = msg_send![&*request, setRecognitionLevel: 1_isize];
     let _: () = msg_send![&*request, setUsesLanguageCorrection: true];
 
+    // Enable automatic multi-language detection on macOS 13+ (improves French/non-English accents).
+    let supports_auto_lang: bool =
+        msg_send![&*request, respondsToSelector: sel!(setAutomaticallyDetectsLanguage:)];
+    if supports_auto_lang {
+        let _: () = msg_send![&*request, setAutomaticallyDetectsLanguage: true];
+    }
+
+    // Remove Vision's default ~1/32 minimum text height floor so small UI/table text is not skipped.
+    let supports_min_height: bool =
+        msg_send![&*request, respondsToSelector: sel!(setMinimumTextHeight:)];
+    if supports_min_height {
+        let _: () = msg_send![&*request, setMinimumTextHeight: 0.0_f32];
+    }
+
     Ok((handler, request))
 }
 
