@@ -899,7 +899,8 @@ pub(crate) fn render_segmented_tab(
     ))
     .fill(fill)
     .stroke(stroke)
-    .corner_radius(pill_rounding());
+    .corner_radius(pill_rounding())
+    .wrap_mode(egui::TextWrapMode::Extend);
 
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(6.5, 3.0);

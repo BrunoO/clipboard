@@ -117,6 +117,7 @@ pub(crate) fn label_job(
         FontFamily::Name(FONT_FAMILY_OUTLINED.into())
     };
     let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
     job.append(
         codepoint,
         0.0,
