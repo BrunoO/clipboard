@@ -147,17 +147,14 @@ fn is_dark_rgba_image(rgba: &[u8]) -> bool {
 #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 #[must_use]
 pub(crate) fn prepare_rgba_for_ocr(
-    width: u32,
-    height: u32,
+    width: usize,
+    height: usize,
     mut rgba: Vec<u8>,
-) -> (u32, u32, Vec<u8>) {
-    const UPSCALE_MAX_AXIS: u32 = 1200;
-    const UPSCALE_MAX_PIXELS: u64 = 8_000_000;
+) -> (usize, usize, Vec<u8>) {
+    const UPSCALE_MAX_AXIS: usize = 1200;
+    const UPSCALE_MAX_PIXELS: usize = 8_000_000;
 
-    let expected_len = usize::try_from(width)
-        .ok()
-        .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
-        .and_then(|px| px.checked_mul(4));
+    let expected_len = width.checked_mul(height).and_then(|px| px.checked_mul(4));
     if expected_len != Some(rgba.len()) || width == 0 || height == 0 {
         return (width, height, rgba);
     }
@@ -174,19 +171,26 @@ pub(crate) fn prepare_rgba_for_ocr(
 
     let upscaled_w = width.saturating_mul(2);
     let upscaled_h = height.saturating_mul(2);
-    let upscaled_pixels = u64::from(upscaled_w).saturating_mul(u64::from(upscaled_h));
+    let upscaled_pixels = upscaled_w.saturating_mul(upscaled_h);
     if width < UPSCALE_MAX_AXIS
         && height < UPSCALE_MAX_AXIS
         && upscaled_pixels <= UPSCALE_MAX_PIXELS
     {
-        if let Some(img) = RgbaImage::from_raw(width, height, rgba.clone()) {
-            let resized = image::imageops::resize(
-                &img,
-                upscaled_w,
-                upscaled_h,
-                image::imageops::FilterType::CatmullRom,
-            );
-            return (upscaled_w, upscaled_h, resized.into_raw());
+        if let (Ok(w_u32), Ok(h_u32), Ok(up_w_u32), Ok(up_h_u32)) = (
+            u32::try_from(width),
+            u32::try_from(height),
+            u32::try_from(upscaled_w),
+            u32::try_from(upscaled_h),
+        ) {
+            if let Some(img) = RgbaImage::from_raw(w_u32, h_u32, rgba.clone()) {
+                let resized = image::imageops::resize(
+                    &img,
+                    up_w_u32,
+                    up_h_u32,
+                    image::imageops::FilterType::CatmullRom,
+                );
+                return (upscaled_w, upscaled_h, resized.into_raw());
+            }
         }
     }
 
