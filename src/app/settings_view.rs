@@ -476,7 +476,55 @@ impl ClipboardApp {
                     ));
                 }
             }
+
+            ui.separator();
+            self.render_invisible_chars_setting_row(ui, is_dark);
         });
+    }
+
+    fn render_invisible_chars_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let current_invis = self.settings.invisible_chars_mode;
+        let mut selected_invis = current_invis;
+        let mut invis_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            "Invisible & special characters",
+            Some(current_invis.description()),
+            156.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("appearance_invisible_chars_combo")
+                    .selected_text(selected_invis.display_name())
+                    .width(146.0)
+                    .show_ui(ui, |ui| {
+                        for mode in [
+                            crate::settings::InvisibleCharsMode::Off,
+                            crate::settings::InvisibleCharsMode::SpecialOnly,
+                            crate::settings::InvisibleCharsMode::AllWhitespace,
+                        ] {
+                            if ui
+                                .selectable_value(&mut selected_invis, mode, mode.display_name())
+                                .on_hover_text(mode.description())
+                                .clicked()
+                                && selected_invis != current_invis
+                            {
+                                invis_changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        if invis_changed {
+            self.settings.invisible_chars_mode = selected_invis;
+            if self.persist_settings() {
+                self.show_toast(&format!(
+                    "{} Invisible characters: {}",
+                    icons::CHECK,
+                    selected_invis.display_name()
+                ));
+            }
+        }
     }
 
     fn render_hotkey_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {

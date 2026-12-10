@@ -409,6 +409,7 @@ pub(super) struct CodeCardMeta {
     pub(super) lang: Option<crate::code::CodeLanguage>,
     pub(super) line_count: usize,
     pub(super) table_dims: Option<(usize, usize)>,
+    pub(super) hidden_char_count: usize,
 }
 
 pub(crate) struct ClipboardApp {

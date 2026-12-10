@@ -151,6 +151,24 @@ impl ClipboardApp {
                 self.persist_settings();
                 ui.close();
             }
+            if ui
+                .button(format!(
+                    "¶ Invisibles: {}",
+                    self.settings.invisible_chars_mode.display_name()
+                ))
+                .on_hover_text("Cycle invisible & special character display (Off → Special & Invisibles → All Whitespace)")
+                .clicked()
+            {
+                let next = self.settings.invisible_chars_mode.next();
+                self.settings.invisible_chars_mode = next;
+                self.persist_settings();
+                self.show_toast(&format!(
+                    "{} Invisible characters: {}",
+                    icons::CHECK,
+                    next.display_name()
+                ));
+                ui.close();
+            }
             ui.separator();
             if ui
                 .button(format!("{} New Secret…", icons::LOCK))
@@ -422,6 +440,47 @@ impl ClipboardApp {
                 .clicked()
             {
                 self.open_new_secret_dialog();
+            }
+
+            self.render_invisible_chars_header_toggle(ui, is_dark);
+        }
+    }
+
+    fn render_invisible_chars_header_toggle(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let accent = crate::theme::accent_color(is_dark);
+        let invis_mode = self.settings.invisible_chars_mode;
+        let invis_active = invis_mode.is_enabled();
+        let invis_fg = if invis_active {
+            accent
+        } else {
+            crate::theme::text_secondary(is_dark)
+        };
+        let mut invis_btn = egui::Button::new(
+            egui::RichText::new("¶")
+                .size(12.0_f32)
+                .color(invis_fg)
+                .strong(),
+        )
+        .corner_radius(crate::theme::pill_rounding());
+        if invis_active {
+            invis_btn = invis_btn
+                .fill(accent.gamma_multiply(if is_dark { 0.22 } else { 0.14 }))
+                .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.6)));
+        }
+        let invis_tip = format!(
+            "Invisible & special characters: {} — click to switch to {}",
+            invis_mode.display_name(),
+            invis_mode.next().display_name()
+        );
+        if ui.add(invis_btn).on_hover_text(invis_tip).clicked() {
+            let next = invis_mode.next();
+            self.settings.invisible_chars_mode = next;
+            if self.persist_settings() {
+                self.show_toast(&format!(
+                    "{} Invisible characters: {}",
+                    icons::CHECK,
+                    next.display_name()
+                ));
             }
         }
     }

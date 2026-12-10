@@ -80,6 +80,60 @@ impl AppThemeMode {
     }
 }
 
+/// Controls whether invisible and special characters are visually revealed on non-image cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum InvisibleCharsMode {
+    /// Normal rendering (no whitespace or invisible-character markers).
+    #[default]
+    Off,
+    /// Reveal tabs, line endings, trailing spaces, and invisible/control characters (no dots on normal spaces).
+    SpecialOnly,
+    /// Reveal all whitespace (including normal spaces as `·`) plus all invisible/control characters.
+    AllWhitespace,
+}
+
+impl InvisibleCharsMode {
+    /// Human-readable label for settings UI.
+    #[must_use]
+    pub(crate) const fn display_name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::SpecialOnly => "Special & Invisibles",
+            Self::AllWhitespace => "All Whitespace",
+        }
+    }
+
+    /// Short description of what this mode reveals.
+    #[must_use]
+    pub(crate) const fn description(self) -> &'static str {
+        match self {
+            Self::Off => "Normal text rendering without whitespace or invisible-character markers",
+            Self::SpecialOnly => {
+                "Reveal tabs, line endings, trailing spaces, and hidden Unicode/control characters"
+            }
+            Self::AllWhitespace => {
+                "Reveal every space as · along with tabs, line endings, and hidden Unicode/control characters"
+            }
+        }
+    }
+
+    /// Returns true when any invisible-character reveal mode is active.
+    #[must_use]
+    pub(crate) const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Cycles through `Off -> SpecialOnly -> AllWhitespace -> Off`.
+    #[must_use]
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::Off => Self::SpecialOnly,
+            Self::SpecialOnly => Self::AllWhitespace,
+            Self::AllWhitespace => Self::Off,
+        }
+    }
+}
+
 /// Error returned when parsing a hotkey string fails or when the key cannot be bound
 /// on the active OS keyboard layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -679,6 +733,9 @@ pub(crate) struct AppSettings {
     pub(crate) theme: AppThemeMode,
     #[serde(default)]
     pub(crate) ui_mode: UiMode,
+    /// Visually reveal special and invisible characters on non-image cards (display only).
+    #[serde(default)]
+    pub(crate) invisible_chars_mode: InvisibleCharsMode,
     pub(crate) hide_on_copy: bool,
     /// Maximum unpinned vault storage budget in MiB (`0` = Unlimited).
     #[serde(default = "default_max_db_size_mb")]
@@ -819,6 +876,7 @@ impl Default for AppSettings {
             quick_transform_image: String::new(),
             theme: AppThemeMode::System,
             ui_mode: UiMode::Full,
+            invisible_chars_mode: InvisibleCharsMode::Off,
             hide_on_copy: true,
             max_db_size_mb: default_max_db_size_mb(),
             hide_on_blur: default_hide_on_blur(),

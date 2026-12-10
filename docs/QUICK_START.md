@@ -49,11 +49,13 @@ when you no longer need it; it will not be added again.
   **Settings → Vault & Security**.
 - **Code and text:** Open the `⋯` menu for tools such as formatting cleanup,
   case changes, line operations, JSON/DAX/Power Query formatting, Base64, URL
-  cleanup, or **Prepare for AI**. These make a copy of the transformed text; the
-  saved original stays unchanged. You can also bind a **Quick Transform** global
-  shortcut in **Settings → Global Shortcuts** (defaults to **Prepare Code for
-  AI** for text, with an optional image script) to transform and auto-paste in
-  one step.
+  cleanup, or **Prepare for AI**. Use the **`¶`** toolbar button (or **Settings
+  → General**) to reveal tabs, line endings, and hidden characters like NBSP or
+  zero-width spaces without changing what gets copied. These transforms make a
+  copy of the transformed text; the saved original stays unchanged. You can also
+  bind a **Quick Transform** global shortcut in **Settings → Global Shortcuts**
+  (defaults to **Prepare Code for AI** for text, with an optional image script)
+  to transform and auto-paste in one step.
 - **Colors:** Copy a color value such as `#4f46e5` to see its color preview and
   related color values.
 - **Secrets:** Possible passwords and tokens are masked automatically. Reveal

@@ -391,11 +391,18 @@ fn snap_forward_to_word_start(
 /// appending `"..."` if truncated.
 #[must_use]
 pub(super) fn format_plain_prefix(content: &str, max_chars: usize) -> String {
+    format_prefix_inner(content, max_chars, true)
+}
+
+/// Takes the first `max_chars` characters without stripping invisible format characters,
+/// appending `"..."` if truncated.
+#[must_use]
+fn format_prefix_inner(content: &str, max_chars: usize, strip_invisibles: bool) -> String {
     let mut out = String::with_capacity(content.len().min(max_chars * 4));
     let mut count = 0;
     let mut truncated = false;
     for ch in content.chars() {
-        if is_invisible_format_char(ch) {
+        if strip_invisibles && is_invisible_format_char(ch) {
             continue;
         }
         if count >= max_chars {
@@ -411,21 +418,91 @@ pub(super) fn format_plain_prefix(content: &str, max_chars: usize) -> String {
     out
 }
 
+/// Like [`format_preview_for_search`], but preserves invisible/special characters when
+/// `preserve_invisibles` is true so `reveal_invisibles_in_job` can display them.
+#[must_use]
+pub(super) fn format_preview_for_search_with_invisibles(
+    content: &str,
+    search_query: &str,
+    max_chars: usize,
+    preserve_invisibles: bool,
+) -> String {
+    if !preserve_invisibles {
+        return format_preview_for_search(content, search_query, max_chars);
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let query = search_query.trim();
+    if query.is_empty() {
+        return format_prefix_inner(content, max_chars, false);
+    }
+    // When searching, still shift around the match if beyond max_chars while preserving raw chars.
+    let Some((match_start, match_end)) = find_first_case_insensitive_range(content, query) else {
+        return format_prefix_inner(content, max_chars, false);
+    };
+    let prefix_end = content
+        .char_indices()
+        .nth(max_chars)
+        .map_or(content.len(), |(b, _)| b);
+    if match_end <= prefix_end {
+        return format_prefix_inner(content, max_chars, false);
+    }
+    let match_len_chars = content[match_start..match_end].chars().count();
+    let context_before = max_chars.saturating_sub(match_len_chars) / 3;
+    let mut start_byte = walk_back_chars(content, match_start, context_before);
+    let (end_byte, taken_chars) = walk_forward_chars(content, start_byte, max_chars);
+    if end_byte == content.len() && taken_chars < max_chars && start_byte > 0 {
+        start_byte = walk_back_chars(content, start_byte, max_chars - taken_chars);
+    }
+    let mut out = String::with_capacity(end_byte.saturating_sub(start_byte) + 6);
+    if start_byte > 0 {
+        out.push('…');
+    }
+    out.push_str(&content[start_byte..end_byte]);
+    if end_byte < content.len() {
+        out.push('…');
+    }
+    out
+}
+
 /// Builds a bounded code preview of up to `max_lines` lines.
-///
-/// When `search_query` is non-empty and the first match appears beyond `max_lines`,
-/// shifts the line window around the matching line (adding `// ... (earlier lines)`).
-/// Also windows unusually long matching lines (e.g., minified JSON) horizontally around the match.
+#[cfg(test)]
 #[must_use]
 pub(super) fn build_code_preview_for_search(
     content: &str,
     search_query: &str,
     max_lines: usize,
 ) -> String {
+    build_code_preview_for_search_with_invisibles(content, search_query, max_lines, false)
+}
+
+/// Like [`build_code_preview_for_search`], optionally preserving `\r\n` endings when
+/// invisible-character reveal is active.
+#[must_use]
+pub(super) fn build_code_preview_for_search_with_invisibles(
+    content: &str,
+    search_query: &str,
+    max_lines: usize,
+    preserve_crlf: bool,
+) -> String {
     const MAX_CODE_LINE_CHARS_FOR_SEARCH: usize = 240;
 
     let query = search_query.trim();
     if query.is_empty() {
+        if preserve_crlf {
+            let mut lines = content.split_inclusive('\n');
+            let preview_lines: Vec<&str> = lines.by_ref().take(max_lines).collect();
+            let has_more = lines.next().is_some();
+            let mut preview: String = preview_lines.concat();
+            if has_more {
+                if !preview.ends_with('\n') {
+                    preview.push('\n');
+                }
+                preview.push_str("// ... (more lines)");
+            }
+            return preview;
+        }
         let mut lines = content.lines();
         let preview_lines: Vec<&str> = lines.by_ref().take(max_lines).collect();
         let has_more = lines.next().is_some();
@@ -587,6 +664,257 @@ pub(super) fn apply_highlights_to_job(job: &mut egui::text::LayoutJob, query: &s
                 leading = 0.0;
                 pos = end;
             }
+        }
+    }
+}
+
+enum InvisibleMarker {
+    /// Subtle whitespace/line-ending marker (e.g. `·`, `→ `, `↵`, `[CRLF]`).
+    Subtle(&'static str, bool), // (marker_text, append_real_newline)
+    /// High-visibility warning marker for hidden/control/non-standard chars.
+    Warning(String),
+}
+
+const fn is_trailing_space(full_text: &str, abs_pos: usize) -> bool {
+    let bytes = full_text.as_bytes();
+    let mut i = abs_pos;
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    i == bytes.len() || bytes[i] == b'\n' || bytes[i] == b'\r'
+}
+
+fn classify_invisible_char(
+    ch: char,
+    full_text: &str,
+    abs_pos: usize,
+    mode: crate::settings::InvisibleCharsMode,
+) -> Option<(InvisibleMarker, bool)> {
+    // Returns (marker, consumed_following_lf)
+    match ch {
+        '\r' => {
+            if full_text.as_bytes().get(abs_pos + 1) == Some(&b'\n') {
+                Some((InvisibleMarker::Subtle("[CRLF]", true), true))
+            } else {
+                Some((InvisibleMarker::Warning("[CR]".to_string()), false))
+            }
+        }
+        '\n' => Some((InvisibleMarker::Subtle("↵", true), false)),
+        '\t' => Some((InvisibleMarker::Subtle("→ ", false), false)),
+        ' ' => {
+            if mode == crate::settings::InvisibleCharsMode::AllWhitespace
+                || is_trailing_space(full_text, abs_pos)
+            {
+                Some((InvisibleMarker::Subtle("·", false), false))
+            } else {
+                None
+            }
+        }
+        '\u{00A0}' => Some((InvisibleMarker::Warning("[NBSP]".to_string()), false)),
+        '\u{00AD}' => Some((InvisibleMarker::Warning("[SHY]".to_string()), false)),
+        '\u{200B}' => Some((InvisibleMarker::Warning("[ZWSP]".to_string()), false)),
+        '\u{200C}' => Some((InvisibleMarker::Warning("[ZWNJ]".to_string()), false)),
+        '\u{200D}' => Some((InvisibleMarker::Warning("[ZWJ]".to_string()), false)),
+        '\u{200E}' => Some((InvisibleMarker::Warning("[LRM]".to_string()), false)),
+        '\u{200F}' => Some((InvisibleMarker::Warning("[RLM]".to_string()), false)),
+        '\u{2028}' => Some((InvisibleMarker::Warning("[LS]".to_string()), false)),
+        '\u{2029}' => Some((InvisibleMarker::Warning("[PS]".to_string()), false)),
+        '\u{202A}' => Some((InvisibleMarker::Warning("[LRE]".to_string()), false)),
+        '\u{202B}' => Some((InvisibleMarker::Warning("[RLE]".to_string()), false)),
+        '\u{202C}' => Some((InvisibleMarker::Warning("[PDF]".to_string()), false)),
+        '\u{202D}' => Some((InvisibleMarker::Warning("[LRO]".to_string()), false)),
+        '\u{202E}' => Some((InvisibleMarker::Warning("[RLO]".to_string()), false)),
+        '\u{2060}' => Some((InvisibleMarker::Warning("[WJ]".to_string()), false)),
+        '\u{2066}' => Some((InvisibleMarker::Warning("[LRI]".to_string()), false)),
+        '\u{2067}' => Some((InvisibleMarker::Warning("[RLI]".to_string()), false)),
+        '\u{2068}' => Some((InvisibleMarker::Warning("[FSI]".to_string()), false)),
+        '\u{2069}' => Some((InvisibleMarker::Warning("[PDI]".to_string()), false)),
+        '\u{FE0E}' => Some((InvisibleMarker::Warning("[VS15]".to_string()), false)),
+        '\u{FE0F}' => Some((InvisibleMarker::Warning("[VS16]".to_string()), false)),
+        '\u{FEFF}' => Some((InvisibleMarker::Warning("[BOM]".to_string()), false)),
+        '\x00' => Some((InvisibleMarker::Warning("[NUL]".to_string()), false)),
+        '\x07' => Some((InvisibleMarker::Warning("[BEL]".to_string()), false)),
+        '\x08' => Some((InvisibleMarker::Warning("[BS]".to_string()), false)),
+        '\x0C' => Some((InvisibleMarker::Warning("[FF]".to_string()), false)),
+        '\x1B' => Some((InvisibleMarker::Warning("[ESC]".to_string()), false)),
+        '\x7F' => Some((InvisibleMarker::Warning("[DEL]".to_string()), false)),
+        c if c.is_control()
+            || matches!(
+                c,
+                '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+            ) =>
+        {
+            Some((
+                InvisibleMarker::Warning(format!("[U+{:04X}]", c as u32)),
+                false,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Counts sneaky/non-standard invisible or control characters (NBSP, ZWSP, BOM, bidi overrides,
+/// bare CR, ANSI ESC, NUL/control chars, exotic Unicode spaces) — excluding normal spaces, tabs,
+/// LF, and CRLF so ordinary text, code, and tables never trigger false alerts.
+#[must_use]
+pub(super) fn count_hidden_warning_chars(text: &str) -> usize {
+    let mut count = 0_usize;
+    for (idx, ch) in text.char_indices() {
+        if matches!(
+            classify_invisible_char(
+                ch,
+                text,
+                idx,
+                crate::settings::InvisibleCharsMode::SpecialOnly
+            ),
+            Some((InvisibleMarker::Warning(_), _))
+        ) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Returns a concise, deduplicated list of hidden/warning character tags present in `text`
+/// (up to 4 distinct kinds) for card-header hover tooltips.
+#[must_use]
+pub(super) fn summarize_hidden_warning_chars(text: &str) -> String {
+    let mut kinds: Vec<String> = Vec::new();
+    let mut extra = false;
+    for (idx, ch) in text.char_indices() {
+        if let Some((InvisibleMarker::Warning(tag), _)) = classify_invisible_char(
+            ch,
+            text,
+            idx,
+            crate::settings::InvisibleCharsMode::SpecialOnly,
+        ) {
+            let clean = tag
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(&tag);
+            if !kinds.iter().any(|k| k == clean) {
+                if kinds.len() < 4 {
+                    kinds.push(clean.to_string());
+                } else {
+                    extra = true;
+                    break;
+                }
+            }
+        }
+    }
+    let mut out = kinds.join(", ");
+    if extra {
+        out.push_str(", …");
+    }
+    out
+}
+
+/// Post-processes an `egui::text::LayoutJob` to visually reveal whitespace, line endings,
+/// and hidden Unicode/control characters while preserving syntax and search-match highlights.
+pub(super) fn reveal_invisibles_in_job(
+    job: &mut egui::text::LayoutJob,
+    mode: crate::settings::InvisibleCharsMode,
+    is_dark: bool,
+) {
+    if !mode.is_enabled() || job.text.is_empty() {
+        return;
+    }
+
+    let subtle_fg = if is_dark {
+        egui::Color32::from_rgb(138, 152, 174)
+    } else {
+        egui::Color32::from_rgb(96, 108, 126)
+    };
+    let (warn_text, warn_fill) = if is_dark {
+        (
+            egui::Color32::from_rgb(255, 196, 92),
+            egui::Color32::from_rgb(66, 48, 18),
+        )
+    } else {
+        (
+            egui::Color32::from_rgb(148, 66, 0),
+            egui::Color32::from_rgb(255, 238, 204),
+        )
+    };
+
+    let orig_text = std::mem::take(&mut job.text);
+    let orig_sections = std::mem::take(&mut job.sections);
+    let mut skip_next_lf = false;
+
+    for section in orig_sections {
+        let sec_start = section.byte_range.start.0;
+        let sec_end = section.byte_range.end.0;
+        if sec_start >= sec_end || sec_end > orig_text.len() {
+            continue;
+        }
+
+        let mut leading = section.leading_space;
+        let mut plain_start = sec_start;
+        let mut cursor = sec_start;
+
+        while cursor < sec_end {
+            let Some(ch) = orig_text[cursor..sec_end].chars().next() else {
+                break;
+            };
+            let ch_len = ch.len_utf8();
+
+            if skip_next_lf && ch == '\n' {
+                skip_next_lf = false;
+                if plain_start < cursor {
+                    job.append(
+                        &orig_text[plain_start..cursor],
+                        leading,
+                        section.format.clone(),
+                    );
+                    leading = 0.0;
+                }
+                cursor += ch_len;
+                plain_start = cursor;
+                continue;
+            }
+            skip_next_lf = false;
+
+            if let Some((marker, consumed_lf)) =
+                classify_invisible_char(ch, &orig_text, cursor, mode)
+            {
+                if plain_start < cursor {
+                    job.append(
+                        &orig_text[plain_start..cursor],
+                        leading,
+                        section.format.clone(),
+                    );
+                    leading = 0.0;
+                }
+                match marker {
+                    InvisibleMarker::Subtle(sym, add_nl) => {
+                        let mut fmt = section.format.clone();
+                        fmt.color = subtle_fg;
+                        job.append(sym, leading, fmt);
+                        leading = 0.0;
+                        if add_nl {
+                            job.append("\n", 0.0, section.format.clone());
+                        }
+                    }
+                    InvisibleMarker::Warning(tag) => {
+                        let mut fmt = section.format.clone();
+                        fmt.color = warn_text;
+                        if fmt.background == egui::Color32::TRANSPARENT {
+                            fmt.background = warn_fill;
+                        }
+                        job.append(&tag, leading, fmt);
+                        leading = 0.0;
+                    }
+                }
+                skip_next_lf = consumed_lf;
+                cursor += ch_len;
+                plain_start = cursor;
+            } else {
+                cursor += ch_len;
+            }
+        }
+
+        if plain_start < sec_end {
+            job.append(&orig_text[plain_start..sec_end], leading, section.format);
         }
     }
 }
@@ -802,5 +1130,66 @@ mod tests {
         assert_eq!(files_preview_start_index(&files, 3, "b.txt", |s| s), 0);
         assert_eq!(files_preview_start_index(&files, 3, "target", |s| s), 3);
         assert_eq!(files_preview_start_index(&files, 1, "target", |s| s), 4);
+    }
+
+    #[test]
+    fn test_reveal_invisibles_special_only_and_all_whitespace() {
+        use crate::settings::InvisibleCharsMode;
+
+        let sample = "a\tb c  \r\nd\u{00A0}e\u{200B}f\u{FEFF}\u{202E}\x1B\ng";
+        let base = egui::TextFormat::simple(
+            egui::FontId::monospace(12.0),
+            egui::Color32::from_rgb(220, 220, 220),
+        );
+
+        // Off leaves job untouched
+        let mut off_job = build_highlighted_job(sample, "", base.clone(), true);
+        reveal_invisibles_in_job(&mut off_job, InvisibleCharsMode::Off, true);
+        assert_eq!(off_job.text, sample);
+
+        // SpecialOnly keeps inner space between b and c, but marks trailing spaces, tabs, CRLF, LF, NBSP, ZWSP, BOM, RLO, ESC
+        let mut special_job = build_highlighted_job(sample, "", base.clone(), true);
+        reveal_invisibles_in_job(&mut special_job, InvisibleCharsMode::SpecialOnly, true);
+        assert_eq!(
+            special_job.text,
+            "a→ b c··[CRLF]\nd[NBSP]e[ZWSP]f[BOM][RLO][ESC]↵\ng"
+        );
+
+        // AllWhitespace also reveals inner space as '·'
+        let mut all_job = build_highlighted_job(sample, "", base, true);
+        reveal_invisibles_in_job(&mut all_job, InvisibleCharsMode::AllWhitespace, true);
+        assert_eq!(
+            all_job.text,
+            "a→ b·c··[CRLF]\nd[NBSP]e[ZWSP]f[BOM][RLO][ESC]↵\ng"
+        );
+
+        // Raw preview preserves ZWSP and CRLF when preserve_invisibles is true
+        let raw_preview = format_preview_for_search_with_invisibles(sample, "", 180, true);
+        assert!(raw_preview.contains('\u{200B}'));
+        assert!(raw_preview.contains("\r\n"));
+        let code_preview = build_code_preview_for_search_with_invisibles("a\r\nb", "", 8, true);
+        assert_eq!(code_preview, "a\r\nb");
+
+        // Mode cycling
+        assert_eq!(
+            InvisibleCharsMode::Off.next(),
+            InvisibleCharsMode::SpecialOnly
+        );
+        assert_eq!(
+            InvisibleCharsMode::SpecialOnly.next(),
+            InvisibleCharsMode::AllWhitespace
+        );
+        assert_eq!(
+            InvisibleCharsMode::AllWhitespace.next(),
+            InvisibleCharsMode::Off
+        );
+
+        // Hidden warning char counting ignores normal spaces/tabs/LF/CRLF
+        assert_eq!(count_hidden_warning_chars("hello\tworld\r\nline 2  \n"), 0);
+        assert_eq!(count_hidden_warning_chars(sample), 5);
+        assert_eq!(
+            summarize_hidden_warning_chars(sample),
+            "NBSP, ZWSP, BOM, RLO, …"
+        );
     }
 }

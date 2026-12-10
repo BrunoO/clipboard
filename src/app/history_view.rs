@@ -548,6 +548,7 @@ impl ClipboardApp {
                         paste_next_badge: &paste_next_badge,
                         scripts: Some(&self.script_registry),
                         search_query: &self.search_query,
+                        invisible_chars_mode: self.settings.invisible_chars_mode,
                     };
                     let (item_action, clicked) =
                         Self::render_clipboard_item(ui, item, &mut render_ctx, state);

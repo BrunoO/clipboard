@@ -42,6 +42,7 @@ pub(super) struct CardRenderCtx<'a> {
     pub(super) paste_next_badge: &'a str,
     pub(super) scripts: Option<&'a crate::script::ScriptRegistry>,
     pub(super) search_query: &'a str,
+    pub(super) invisible_chars_mode: crate::settings::InvisibleCharsMode,
 }
 
 pub(super) struct ImageIndexBadge {
@@ -56,23 +57,33 @@ impl ClipboardApp {
         item: &ClipboardItem,
         cache: &mut std::collections::HashMap<i64, super::CodeCardMeta>,
     ) -> Option<super::CodeCardMeta> {
-        matches!(item.kind, ItemKind::Code | ItemKind::Text).then(|| {
-            *cache.entry(item.id).or_insert_with(|| match item.kind {
-                ItemKind::Code => super::CodeCardMeta {
-                    lang: item.code_language(),
-                    line_count: item.content.lines().count(),
-                    table_dims: None,
-                },
-                ItemKind::Text => super::CodeCardMeta {
-                    lang: None,
-                    line_count: 0,
-                    table_dims: crate::transform::tabular_dimensions(&item.content, item.is_excel),
-                },
-                _ => super::CodeCardMeta {
-                    lang: None,
-                    line_count: 0,
-                    table_dims: None,
-                },
+        matches!(item.kind, ItemKind::Code | ItemKind::Text | ItemKind::Url).then(|| {
+            *cache.entry(item.id).or_insert_with(|| {
+                let hidden_char_count =
+                    super::search_highlight::count_hidden_warning_chars(&item.content);
+                match item.kind {
+                    ItemKind::Code => super::CodeCardMeta {
+                        lang: item.code_language(),
+                        line_count: item.content.lines().count(),
+                        table_dims: None,
+                        hidden_char_count,
+                    },
+                    ItemKind::Text => super::CodeCardMeta {
+                        lang: None,
+                        line_count: 0,
+                        table_dims: crate::transform::tabular_dimensions(
+                            &item.content,
+                            item.is_excel,
+                        ),
+                        hidden_char_count,
+                    },
+                    _ => super::CodeCardMeta {
+                        lang: None,
+                        line_count: 0,
+                        table_dims: None,
+                        hidden_char_count,
+                    },
+                }
             })
         })
     }
@@ -97,6 +108,7 @@ impl ClipboardApp {
 
         ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
 
+        let invisible_mode = render_ctx.invisible_chars_mode;
         let content_action = match item.kind {
             ItemKind::Text => {
                 Self::render_text_content(
@@ -104,24 +116,36 @@ impl ClipboardApp {
                     &item.content,
                     render_ctx.search_query,
                     state.is_dark,
+                    invisible_mode,
                 );
                 ItemAction::None
             }
-            ItemKind::Url => {
-                Self::render_url_content(ui, &item.content, render_ctx.search_query, state.is_dark)
-            }
+            ItemKind::Url => Self::render_url_content(
+                ui,
+                &item.content,
+                render_ctx.search_query,
+                state.is_dark,
+                invisible_mode,
+            ),
             ItemKind::Code => Self::render_code_content(
                 ui,
                 item,
                 code_meta,
                 render_ctx.search_query,
                 state.is_dark,
+                invisible_mode,
             ),
             ItemKind::Color => {
                 Self::render_color_content(ui, item, render_ctx.search_query, state.is_dark)
             }
             ItemKind::Secret => {
-                Self::render_secret_content(ui, &item.content, state.is_revealed, state.is_dark);
+                Self::render_secret_content(
+                    ui,
+                    &item.content,
+                    state.is_revealed,
+                    state.is_dark,
+                    invisible_mode,
+                );
                 ItemAction::None
             }
             ItemKind::Image => Self::render_image_content(ui, item, render_ctx, state),
@@ -454,6 +478,32 @@ impl ClipboardApp {
             state.is_dark,
             state.now,
         );
+
+        let hidden_count = match item.kind {
+            ItemKind::Text | ItemKind::Code | ItemKind::Url => {
+                code_meta.map_or(0, |m| m.hidden_char_count)
+            }
+            ItemKind::Secret if state.is_revealed => {
+                super::search_highlight::count_hidden_warning_chars(&item.content)
+            }
+            _ => 0,
+        };
+        if hidden_count > 0 {
+            let label = format!("• {} {hidden_count} hidden", icons::WARNING);
+            ui.label(
+                egui::RichText::new(label)
+                    .size(10.0_f32)
+                    .color(crate::theme::warning_color(state.is_dark))
+                    .strong(),
+            )
+            .on_hover_ui(|ui| {
+                let summary =
+                    super::search_highlight::summarize_hidden_warning_chars(&item.content);
+                ui.label(format!(
+                    "Contains hidden characters: {summary}\nClick ¶ in the toolbar to reveal, or use ⋯ → Strip Formatting."
+                ));
+            });
+        }
     }
 
     fn render_kind_pill_and_meta(
@@ -1059,7 +1109,13 @@ impl ClipboardApp {
         action
     }
 
-    fn render_secret_content(ui: &mut egui::Ui, content: &str, is_revealed: bool, is_dark: bool) {
+    fn render_secret_content(
+        ui: &mut egui::Ui,
+        content: &str,
+        is_revealed: bool,
+        is_dark: bool,
+        invisible_mode: crate::settings::InvisibleCharsMode,
+    ) {
         let warn_c = crate::theme::warning_color(is_dark);
 
         tinted_card_frame(
@@ -1087,16 +1143,27 @@ impl ClipboardApp {
                 });
                 ui.add_space(4.0);
 
-                let display = Self::format_display_preview(content, 180);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(display)
-                            .monospace()
-                            .size(12.0)
-                            .color(crate::theme::text_primary(is_dark)),
-                    )
-                    .wrap(),
+                let display = super::search_highlight::format_preview_for_search_with_invisibles(
+                    content,
+                    "",
+                    180,
+                    invisible_mode.is_enabled(),
                 );
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    &display,
+                    0.0,
+                    egui::TextFormat::simple(
+                        egui::FontId::monospace(12.0),
+                        crate::theme::text_primary(is_dark),
+                    ),
+                );
+                super::search_highlight::reveal_invisibles_in_job(
+                    &mut job,
+                    invisible_mode,
+                    is_dark,
+                );
+                ui.add(egui::Label::new(job).wrap());
             } else {
                 let char_count = content.chars().take(24).count().max(8);
                 let mut bullet_groups = Vec::new();
@@ -1217,6 +1284,7 @@ impl ClipboardApp {
         code_meta: Option<super::CodeCardMeta>,
         search_query: &str,
         is_dark: bool,
+        invisible_mode: crate::settings::InvisibleCharsMode,
     ) -> ItemAction {
         let lang = code_meta
             .and_then(|meta| meta.lang)
@@ -1262,11 +1330,13 @@ impl ClipboardApp {
                 ui.painter().rect_filled(sep_rect, 0, sep_color);
                 ui.add_space(4.0);
 
-                let display_text = super::search_highlight::build_code_preview_for_search(
-                    &item.content,
-                    search_query,
-                    8,
-                );
+                let display_text =
+                    super::search_highlight::build_code_preview_for_search_with_invisibles(
+                        &item.content,
+                        search_query,
+                        8,
+                        invisible_mode.is_enabled(),
+                    );
 
                 // Skip syntax highlighting for offscreen code cards so summoning a large history
                 // stays fast; plain monospace preserves identical line height for scrolling.
@@ -1280,6 +1350,11 @@ impl ClipboardApp {
                     super::search_highlight::apply_highlights_to_job(
                         &mut job,
                         search_query,
+                        is_dark,
+                    );
+                    super::search_highlight::reveal_invisibles_in_job(
+                        &mut job,
+                        invisible_mode,
                         is_dark,
                     );
                     ui.add(egui::Label::new(job));
@@ -1302,7 +1377,13 @@ impl ClipboardApp {
         is_dark: bool,
     ) -> ItemAction {
         let Some(parsed) = item.parsed_color() else {
-            Self::render_text_content(ui, &item.content, search_query, is_dark);
+            Self::render_text_content(
+                ui,
+                &item.content,
+                search_query,
+                is_dark,
+                crate::settings::InvisibleCharsMode::Off,
+            );
             return ItemAction::None;
         };
 
@@ -1694,6 +1775,7 @@ impl ClipboardApp {
         content: &str,
         search_query: &str,
         is_dark: bool,
+        invisible_mode: crate::settings::InvisibleCharsMode,
     ) -> ItemAction {
         let trimmed = content.trim();
         let (host, path_display) = url::Url::parse(trimmed).map_or_else(
@@ -1749,7 +1831,33 @@ impl ClipboardApp {
                 });
             });
 
-            if !path_display.is_empty() {
+            if invisible_mode.is_enabled() {
+                ui.add_space(2.0);
+                let raw_preview =
+                    super::search_highlight::format_preview_for_search_with_invisibles(
+                        content,
+                        search_query,
+                        140,
+                        true,
+                    );
+                let mut base_format = egui::TextFormat::simple(
+                    egui::FontId::monospace(10.5),
+                    crate::theme::text_secondary(is_dark),
+                );
+                base_format.line_height = Some(15.0);
+                let mut job = super::search_highlight::build_highlighted_job(
+                    &raw_preview,
+                    search_query,
+                    base_format,
+                    is_dark,
+                );
+                super::search_highlight::reveal_invisibles_in_job(
+                    &mut job,
+                    invisible_mode,
+                    is_dark,
+                );
+                ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
+            } else if !path_display.is_empty() {
                 ui.add_space(2.0);
                 let display_path = super::search_highlight::format_preview_for_search(
                     &path_display,
@@ -1792,20 +1900,33 @@ impl ClipboardApp {
         }
     }
 
-    fn render_text_content(ui: &mut egui::Ui, content: &str, search_query: &str, is_dark: bool) {
-        let preview =
-            super::search_highlight::format_preview_for_search(content, search_query, 180);
-
-        Self::render_highlighted_label(
-            ui,
-            &preview,
+    fn render_text_content(
+        ui: &mut egui::Ui,
+        content: &str,
+        search_query: &str,
+        is_dark: bool,
+        invisible_mode: crate::settings::InvisibleCharsMode,
+    ) {
+        let preview = super::search_highlight::format_preview_for_search_with_invisibles(
+            content,
             search_query,
+            180,
+            invisible_mode.is_enabled(),
+        );
+
+        let mut base_format = egui::TextFormat::simple(
             egui::FontId::proportional(12.5),
             crate::theme::text_primary(is_dark),
-            Some(17.0),
-            is_dark,
-            egui::TextWrapMode::Wrap,
         );
+        base_format.line_height = Some(17.0);
+        let mut job = super::search_highlight::build_highlighted_job(
+            &preview,
+            search_query,
+            base_format,
+            is_dark,
+        );
+        super::search_highlight::reveal_invisibles_in_job(&mut job, invisible_mode, is_dark);
+        ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Wrap));
         Self::render_match_count_hint(ui, content, search_query, is_dark);
     }
 
