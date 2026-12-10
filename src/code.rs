@@ -139,11 +139,11 @@ pub(crate) fn detect_code_language(text: &str) -> Option<CodeLanguage> {
     if is_python_snippet(trimmed) {
         return Some(CodeLanguage::Python);
     }
-    if is_cpp_or_objc_snippet(trimmed) {
-        return Some(CodeLanguage::Cpp);
-    }
     if is_rust_snippet(trimmed) {
         return Some(CodeLanguage::Rust);
+    }
+    if is_cpp_or_objc_snippet(trimmed) {
+        return Some(CodeLanguage::Cpp);
     }
     if let Some(lang) = detect_js_or_ts(trimmed) {
         return Some(lang);
@@ -170,20 +170,46 @@ fn is_html_snippet(trimmed: &str) -> bool {
 }
 
 fn is_sql_snippet(trimmed: &str) -> bool {
-    const SQL_PREFIXES: &[&str] = &[
-        "SELECT ",
+    const UNAMBIGUOUS_SQL_PREFIXES: &[&str] = &[
         "INSERT INTO ",
-        "UPDATE ",
         "DELETE FROM ",
         "CREATE TABLE ",
         "ALTER TABLE ",
         "DROP TABLE ",
     ];
-    SQL_PREFIXES.iter().any(|p| {
+    if UNAMBIGUOUS_SQL_PREFIXES.iter().any(|p| {
         trimmed
             .get(..p.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(p))
-    })
+    }) {
+        return true;
+    }
+    if trimmed
+        .get(..7)
+        .is_some_and(|head| head.eq_ignore_ascii_case("SELECT "))
+    {
+        let rest = trimmed[7..].trim_start();
+        return contains_word_ci(rest, "FROM")
+            || rest.starts_with('*')
+            || rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            || rest
+                .get(..9)
+                .is_some_and(|h| h.eq_ignore_ascii_case("DISTINCT "))
+            || is_sql_select_expr_call(rest);
+    }
+    trimmed
+        .get(..7)
+        .is_some_and(|head| head.eq_ignore_ascii_case("UPDATE "))
+        && contains_word_ci(&trimmed[7..], "SET")
+}
+
+fn is_sql_select_expr_call(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && is_ascii_ident_byte(bytes[i]) {
+        i += 1;
+    }
+    i > 0 && bytes.get(i) == Some(&b'(')
 }
 
 fn is_toml_snippet(trimmed: &str) -> bool {
@@ -195,17 +221,92 @@ fn is_toml_snippet(trimmed: &str) -> bool {
             || trimmed.contains("[lints"))
 }
 
-fn is_python_snippet(trimmed: &str) -> bool {
-    let has_python_syntax = trimmed.contains("def ")
-        || (trimmed.contains("import ")
-            && (trimmed.contains("from ")
-                || trimmed.contains("def ")
-                || trimmed.contains("class ")))
-        || trimmed.contains("elif ")
-        || trimmed.contains("if __name__ == '__main__':")
-        || (trimmed.contains("class ") && trimmed.contains(':'));
+fn is_python_module_token(tok: &str) -> bool {
+    let bytes = tok.as_bytes();
+    !bytes.is_empty()
+        && (bytes[0].is_ascii_alphabetic() || bytes[0] == b'_' || bytes[0] == b'.')
+        && bytes.iter().all(|&b| is_ascii_ident_byte(b) || b == b'.')
+}
 
-    has_python_syntax && !trimmed.contains("fn ") && !trimmed.contains("pub ")
+fn is_python_line(raw_line: &str) -> bool {
+    let line = raw_line.trim_start();
+    let after_async = line.strip_prefix("async ").map_or(line, str::trim_start);
+    if let Some(rest) = after_async.strip_prefix("def ") {
+        return starts_with_ident_then(rest.trim_start(), |a| a.starts_with('('));
+    }
+    if let Some(rest) = line.strip_prefix("class ") {
+        return starts_with_ident_then(rest.trim_start(), |a| {
+            a.starts_with(':') || a.starts_with('(')
+        });
+    }
+    if let Some(rest) = line.strip_prefix("elif ") {
+        return rest.contains(':');
+    }
+    if line.starts_with("if __name__ == '__main__':")
+        || line.starts_with("if __name__ == \"__main__\":")
+    {
+        return true;
+    }
+    if let Some(rest) = line.strip_prefix("from ") {
+        let mut parts = rest.split_whitespace();
+        let module = parts.next().unwrap_or("");
+        let kw = parts.next().unwrap_or("");
+        return is_python_module_token(module) && kw == "import";
+    }
+    if let Some(rest) = line.strip_prefix("import ") {
+        let code = rest.split('#').next().unwrap_or("").trim();
+        return !code.is_empty()
+            && code.split(',').all(|part| {
+                let mut words = part.split_whitespace();
+                let mod_name = words.next().unwrap_or("");
+                if !is_python_module_token(mod_name) {
+                    return false;
+                }
+                match (words.next(), words.next(), words.next()) {
+                    (None, _, _) => true,
+                    (Some("as"), Some(alias), None) => is_python_module_token(alias),
+                    _ => false,
+                }
+            });
+    }
+    false
+}
+
+fn is_python_snippet(trimmed: &str) -> bool {
+    !trimmed.contains("fn ") && !trimmed.contains("pub ") && trimmed.lines().any(is_python_line)
+}
+
+/// Checks if `s` starts with an ASCII identifier (`[A-Za-z_][A-Za-z0-9_]*`) and `pred` holds
+/// on the trimmed remainder after the identifier.
+fn starts_with_ident_then<F>(s: &str, pred: F) -> bool
+where
+    F: FnOnce(&str) -> bool,
+{
+    let bytes = s.as_bytes();
+    if !bytes
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+    {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() && is_ascii_ident_byte(bytes[i]) {
+        i += 1;
+    }
+    pred(s[i..].trim_start())
+}
+
+/// Matches C/C++ member-pointer dereference `ident->ident` without spaces around `->`,
+/// avoiding prose arrows (`Settings -> General`) and Rust return types (`fn foo() -> Bar`).
+fn has_cpp_member_arrow(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 4
+        && (1..bytes.len() - 2).any(|i| {
+            bytes[i] == b'-'
+                && bytes[i + 1] == b'>'
+                && is_ascii_ident_byte(bytes[i - 1])
+                && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_')
+        })
 }
 
 fn is_cpp_or_objc_snippet(trimmed: &str) -> bool {
@@ -226,14 +327,12 @@ fn is_cpp_or_objc_snippet(trimmed: &str) -> bool {
         "NSArray",
         "NSError",
         "NSObject",
-        "[[",
         "alloc]",
         "initWith",
         "UTF8String",
         "@interface",
         "@implementation",
         "@autoreleasepool",
-        "->",
         "static_cast<",
         "dynamic_cast<",
         "reinterpret_cast<",
@@ -244,6 +343,7 @@ fn is_cpp_or_objc_snippet(trimmed: &str) -> bool {
     ];
 
     let has_cpp_token = CPP_TOKENS.iter().any(|t| trimmed.contains(t))
+        || has_cpp_member_arrow(trimmed)
         || ((trimmed.contains("public:") || trimmed.contains("private:"))
             && trimmed.contains("class "))
         || (trimmed.contains("void ") && trimmed.contains('(') && trimmed.contains(')'));
@@ -254,19 +354,60 @@ fn is_cpp_or_objc_snippet(trimmed: &str) -> bool {
         && !trimmed.contains("let mut ")
 }
 
+fn is_rust_declaration_line(raw_line: &str) -> bool {
+    let mut line = raw_line.trim_start();
+    if let Some(after_pub) = line.strip_prefix("pub") {
+        if let Some(rest) = after_pub.strip_prefix(' ') {
+            line = rest.trim_start();
+        } else if let Some(close) = after_pub
+            .strip_prefix('(')
+            .and_then(|s| s.find(')').map(|idx| &s[idx + 1..]))
+        {
+            line = close.trim_start();
+        }
+    }
+    for prefix in ["async ", "const ", "unsafe "] {
+        if let Some(stripped) = line.strip_prefix(prefix) {
+            line = stripped.trim_start();
+        }
+    }
+    if let Some(rest) = line.strip_prefix("fn ") {
+        return starts_with_ident_then(rest.trim_start(), |a| {
+            a.starts_with('(') || a.starts_with('<')
+        });
+    }
+    if line.starts_with("impl ") || line.starts_with("impl<") {
+        return true;
+    }
+    if let Some(rest) = line
+        .strip_prefix("struct ")
+        .or_else(|| line.strip_prefix("enum "))
+    {
+        return starts_with_ident_then(rest.trim_start(), |a| {
+            a.starts_with('{') || a.starts_with('(') || a.starts_with('<') || a.starts_with(';')
+        });
+    }
+    false
+}
+
 fn is_rust_snippet(trimmed: &str) -> bool {
     const RUST_TOKENS: &[&str] = &[
-        "fn ",
         "pub fn ",
         "let mut ",
-        "impl ",
         "-> Result<",
         "println!(",
         "#[derive(",
+        "pub struct ",
+        "pub enum ",
+        "pub trait ",
     ];
-    RUST_TOKENS.iter().any(|t| trimmed.contains(t))
-        || (trimmed.contains("struct ") && trimmed.contains('{'))
-        || (trimmed.contains("enum ") && trimmed.contains('{'))
+    if trimmed.contains("#include") || trimmed.contains("std::") || trimmed.contains("typedef ") {
+        return false;
+    }
+    if RUST_TOKENS.iter().any(|t| trimmed.contains(t)) {
+        return true;
+    }
+    trimmed.lines().any(is_rust_declaration_line) && trimmed.contains('{')
 }
 
 const fn is_js_ident_start(b: u8) -> bool {
@@ -345,37 +486,107 @@ fn is_js_declaration_line(raw_line: &str) -> bool {
     false
 }
 
+fn is_ts_declaration_line(raw_line: &str) -> bool {
+    let mut line = raw_line.trim_start();
+    for prefix in ["export ", "declare "] {
+        if let Some(stripped) = line.strip_prefix(prefix) {
+            line = stripped.trim_start();
+        }
+    }
+    if let Some(rest) = line.strip_prefix("interface ") {
+        return starts_with_ident_then(rest.trim_start(), |a| {
+            a.starts_with('{') || a.starts_with('<') || a.starts_with("extends ")
+        });
+    }
+    if let Some(rest) = line.strip_prefix("type ") {
+        return starts_with_ident_then(rest.trim_start(), |a| {
+            a.starts_with('=') || a.starts_with('<')
+        });
+    }
+    false
+}
+
 fn detect_js_or_ts(trimmed: &str) -> Option<CodeLanguage> {
     const UNAMBIGUOUS_JS_TOKENS: &[&str] = &["console.log(", "export default ", "=> {"];
-    const TS_TOKENS: &[&str] = &[
-        "interface ",
+    const TS_TYPE_ANNOTATIONS: &[&str] = &[
         ": string",
         ": number",
         ": boolean",
         ": any",
-        "type ",
+        ": unknown",
+        ": void",
+        ": never",
     ];
+
+    let has_ts_decl = trimmed.lines().any(is_ts_declaration_line);
+    if has_ts_decl {
+        return Some(CodeLanguage::TypeScript);
+    }
 
     let is_js = UNAMBIGUOUS_JS_TOKENS.iter().any(|t| trimmed.contains(t))
         || trimmed.lines().any(is_js_declaration_line);
     if !is_js {
         return None;
     }
-    if TS_TOKENS.iter().any(|t| trimmed.contains(t)) {
+    if TS_TYPE_ANNOTATIONS.iter().any(|t| trimmed.contains(t)) {
         Some(CodeLanguage::TypeScript)
     } else {
         Some(CodeLanguage::JavaScript)
     }
 }
 
-fn is_yaml_snippet(trimmed: &str) -> bool {
-    trimmed.starts_with("---")
-        || (trimmed.contains(": ")
-            && trimmed.lines().count() >= 3
-            && trimmed.lines().any(|l| l.trim_start().starts_with("- ")))
+fn is_yaml_kv_line(raw_line: &str) -> bool {
+    let trimmed = raw_line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return false;
+    }
+    let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
+    let Some((key, rest)) = body.split_once(':') else {
+        return false;
+    };
+    if key.is_empty()
+        || !key
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    {
+        return false;
+    }
+    rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t')
 }
 
-const KNOWN_SHELL_COMMANDS: &[&str] = &[
+fn is_yaml_snippet(trimmed: &str) -> bool {
+    let mut kv_count = 0_usize;
+    let mut has_indented_kv = false;
+    let mut has_list_item = false;
+    let mut first_non_empty = "";
+
+    for line in trimmed.lines() {
+        let stripped = line.trim_start();
+        if first_non_empty.is_empty() && !stripped.is_empty() {
+            first_non_empty = stripped;
+        }
+        if stripped.starts_with("- ") {
+            has_list_item = true;
+        }
+        if is_yaml_kv_line(line) {
+            kv_count += 1;
+            if line.len() > stripped.len() {
+                has_indented_kv = true;
+            }
+        }
+    }
+
+    if first_non_empty == "---" && kv_count >= 1 {
+        return true;
+    }
+    kv_count >= 2 && (has_list_item || has_indented_kv)
+}
+
+const UNAMBIGUOUS_SHELL_COMMANDS: &[&str] = &[
     // Version control & GitHub CLI
     "git",
     "gh",
@@ -400,7 +611,6 @@ const KNOWN_SHELL_COMMANDS: &[&str] = &[
     "ruby",
     "gem",
     "bundle",
-    "go",
     "composer",
     "php",
     "mvn",
@@ -429,26 +639,91 @@ const KNOWN_SHELL_COMMANDS: &[&str] = &[
     // Network & transfer
     "curl",
     "wget",
-    "http",
     "ssh",
     "scp",
     "rsync",
     // Scripting & common utilities
-    "export",
-    "source",
     "chmod",
     "chown",
     "grep",
     "awk",
     "sed",
-    "cat",
-    "find",
-    "make",
     "cmake",
-    "echo",
-    "kill",
     "pkill",
 ];
+
+const AMBIGUOUS_SHELL_COMMANDS: &[&str] = &[
+    "go", "http", "export", "source", "cat", "find", "make", "echo", "kill",
+];
+
+fn has_general_shell_arg_syntax(rest: &str) -> bool {
+    rest.contains(" -")
+        || rest.starts_with('-')
+        || rest.contains('/')
+        || rest.contains('~')
+        || rest.contains('$')
+        || rest.contains('=')
+        || rest.contains('|')
+        || rest.contains('>')
+        || rest.contains("&&")
+        || rest.contains("||")
+        || rest.contains('"')
+        || rest.contains('\'')
+}
+
+fn has_ambiguous_shell_syntax(cmd: &str, rest: &str) -> bool {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return false;
+    }
+    let first_arg = rest.split_whitespace().next().unwrap_or("");
+    match cmd {
+        "export" => {
+            !matches!(
+                first_arg,
+                "default"
+                    | "async"
+                    | "function"
+                    | "const"
+                    | "let"
+                    | "var"
+                    | "class"
+                    | "interface"
+                    | "type"
+                    | "enum"
+            ) && !first_arg.starts_with('{')
+                && !first_arg.starts_with('*')
+                && (rest.contains('=') || rest.starts_with('-'))
+        }
+        "go" => matches!(
+            first_arg,
+            "build"
+                | "test"
+                | "run"
+                | "mod"
+                | "get"
+                | "fmt"
+                | "vet"
+                | "install"
+                | "env"
+                | "version"
+                | "generate"
+                | "work"
+                | "doc"
+                | "clean"
+                | "list"
+                | "tool"
+        ),
+        "kill" => first_arg.starts_with('-') || first_arg.bytes().all(|b| b.is_ascii_digit()),
+        "make" => {
+            has_general_shell_arg_syntax(rest)
+                || (!rest.contains(' ')
+                    && rest.bytes().all(|b| is_ascii_ident_byte(b) || b == b'-'))
+        }
+        "http" => has_general_shell_arg_syntax(rest) || rest.starts_with(':'),
+        _ => has_general_shell_arg_syntax(rest),
+    }
+}
 
 fn strip_shell_wrappers(text: &str) -> &str {
     let mut s = text.trim();
@@ -508,30 +783,13 @@ fn is_explicit_shell_command(text: &str) -> bool {
     let after_env = strip_leading_env_assignments(s);
     let base_cmd =
         strip_leading_env_assignments(after_env.strip_prefix("sudo ").unwrap_or(after_env));
-    let mut words = base_cmd.split_whitespace();
-    let first_word = words.next().unwrap_or("");
-    if first_word == "export" {
-        let second = words.next().unwrap_or("");
-        if matches!(
-            second,
-            "default"
-                | "async"
-                | "function"
-                | "const"
-                | "let"
-                | "var"
-                | "class"
-                | "interface"
-                | "type"
-                | "enum"
-        ) || second.starts_with('{')
-            || second.starts_with('*')
-        {
-            return false;
-        }
+    let first_word = base_cmd.split_whitespace().next().unwrap_or("");
+    let rest = &base_cmd[first_word.len()..];
+
+    if UNAMBIGUOUS_SHELL_COMMANDS.contains(&first_word) {
+        return base_cmd.contains(' ') || base_cmd.contains('-') || base_cmd.contains('/');
     }
-    KNOWN_SHELL_COMMANDS.contains(&first_word)
-        && (base_cmd.contains(' ') || base_cmd.contains('-') || base_cmd.contains('/'))
+    AMBIGUOUS_SHELL_COMMANDS.contains(&first_word) && has_ambiguous_shell_syntax(first_word, rest)
 }
 
 fn is_plausible_shell_command_token(word: &str) -> bool {
@@ -1966,6 +2224,144 @@ Suggestion: Before the token check, skip leading NAME=value assignment tokens.";
         assert_eq!(
             detect_code_language("const greeting: string = 'hello';"),
             Some(CodeLanguage::TypeScript)
+        );
+    }
+
+    #[test]
+    fn test_strengthened_language_detectors_and_prose_guards() {
+        // 1. YAML: Markdown bullet lists and bare horizontal rules must stay plain text
+        assert_eq!(
+            detect_code_language("Action items:\n- Review PR\n- Ship 0.8.0"),
+            None
+        );
+        assert_eq!(
+            detect_code_language("---\nJust a Markdown separator."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("name: CI\non:\n  push:\n    branches:\n      - main"),
+            Some(CodeLanguage::Yaml)
+        );
+        assert_eq!(
+            detect_code_language("---\ntitle: Release Notes\nversion: 0.8.0"),
+            Some(CodeLanguage::Yaml)
+        );
+
+        // 2. C++ / ObjC: ASCII arrows and wiki links must not trigger C++
+        assert_eq!(
+            detect_code_language("Settings -> General -> Appearance"),
+            None
+        );
+        assert_eq!(
+            detect_code_language("See [[Meeting Notes]] for details."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("if (node->next != nullptr) {\n    node = node->next;\n}"),
+            Some(CodeLanguage::Cpp)
+        );
+
+        // 3. SQL: English imperatives starting with Select / Update must stay plain text
+        assert_eq!(
+            detect_code_language("Select the file you want to upload."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("Update your password before Friday."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("UPDATE users SET active = 0 WHERE id = 42;"),
+            Some(CodeLanguage::Sql)
+        );
+        assert_eq!(
+            detect_code_language("SELECT COUNT(*) FROM orders;"),
+            Some(CodeLanguage::Sql)
+        );
+
+        // 4. Shell: English sentences starting with find/make/go/source/kill/echo must stay plain text
+        assert_eq!(
+            detect_code_language("find the latest invoice and send it"),
+            None
+        );
+        assert_eq!(
+            detect_code_language("make sure you save before closing"),
+            None
+        );
+        assert_eq!(
+            detect_code_language("go to Settings and enable autostart"),
+            None
+        );
+        assert_eq!(
+            detect_code_language("source of truth for customer data"),
+            None
+        );
+        assert_eq!(
+            detect_code_language("find . -name '*.rs' -type f"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("make release"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("go test ./..."),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("kill -9 12345"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("export RUST_LOG=debug"),
+            Some(CodeLanguage::Shell)
+        );
+    }
+
+    #[test]
+    fn test_python_ts_rust_detection_guards() {
+        // 5. Python: prose containing "class ... :" or "import ... from" must stay plain text
+        assert_eq!(
+            detect_code_language("Note: the class starts at 9am tomorrow."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("We import goods from France every quarter."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("from pathlib import Path\nimport json as js"),
+            Some(CodeLanguage::Python)
+        );
+        assert_eq!(
+            detect_code_language("class User(BaseModel):\n    name: str"),
+            Some(CodeLanguage::Python)
+        );
+
+        // 6. TypeScript: pure interface/type snippets detected; JS comments with "type " stay JS
+        assert_eq!(
+            detect_code_language("export interface User {\n  id: string;\n  age: number;\n}"),
+            Some(CodeLanguage::TypeScript)
+        );
+        assert_eq!(
+            detect_code_language("type Status = 'pending' | 'done';"),
+            Some(CodeLanguage::TypeScript)
+        );
+        assert_eq!(
+            detect_code_language("const x = 1; // check the type of user interface"),
+            Some(CodeLanguage::JavaScript)
+        );
+
+        // 7. Rust: prose with "impl " stays plain text; Rust with -> beats C++
+        assert_eq!(
+            detect_code_language("We discussed the impl details in the meeting."),
+            None
+        );
+        assert_eq!(
+            detect_code_language(
+                "impl Foo {\n    fn bar(&self) -> Option<usize> {\n        None\n    }\n}"
+            ),
+            Some(CodeLanguage::Rust)
         );
     }
 }
