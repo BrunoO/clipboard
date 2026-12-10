@@ -1,3 +1,5 @@
+// Inherited by the Windows FFI backend submodules (`autostart`, `clipboard`, `dpapi`, `drag`, `tray`).
+// Pure-safe Windows submodules (such as `ocr`) explicitly opt back into `#![deny(unsafe_code)]`.
 #![allow(unsafe_code)]
 
 mod autostart;

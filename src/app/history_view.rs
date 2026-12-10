@@ -697,7 +697,7 @@ impl ClipboardApp {
         self.show_toast(&msg);
     }
 
-    fn open_url_in_browser(&mut self, raw_url: &str) {
+    pub(super) fn open_url_in_browser(&mut self, raw_url: &str) {
         let Some(safe_url) = sanitize_browser_url(raw_url) else {
             self.show_warning_toast(&format!(
                 "{} Blocked invalid or unsupported URL scheme.",
@@ -706,7 +706,7 @@ impl ClipboardApp {
             return;
         };
         if let Err(e) = webbrowser::open(&safe_url) {
-            eprintln!("Failed to open link in browser: {e}");
+            crate::logging::log_message("WARN", &format!("Failed to open link in browser: {e}"));
             self.show_warning_toast(&format!("{} Failed to open browser.", icons::WARNING));
         } else {
             self.show_toast(&format!(

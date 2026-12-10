@@ -267,6 +267,7 @@ fn handle_clipboard_files_read(
     match db.insert_files_source(&serialized, capture_source_app(db).as_ref()) {
         Ok(Some(id)) => {
             log_captured_files(id, urls.len());
+            // Coalesced wakeup: Full/Disconnected means a refresh or shutdown is already pending.
             let _ = notify_tx.try_send(());
             ctx.request_repaint();
         }

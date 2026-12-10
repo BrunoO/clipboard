@@ -262,7 +262,7 @@ impl ClipboardApp {
                             SettingsSection::Diagnostics => {
                                 self.render_logging_settings_group(ui, is_dark);
                                 ui.add_space(10.0);
-                                Self::render_about_settings_group(ui, is_dark);
+                                self.render_about_settings_group(ui, is_dark);
                             }
                         }
                         ui.add_space(8.0);
@@ -2592,7 +2592,8 @@ impl ClipboardApp {
         }
     }
 
-    fn render_about_settings_group(ui: &mut egui::Ui, is_dark: bool) {
+    fn render_about_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let mut open_github = false;
         Self::settings_card(ui, is_dark, |ui| {
             Self::settings_card_header(
                 ui,
@@ -2616,11 +2617,14 @@ impl ClipboardApp {
                         .button(format!("{} GitHub", icons::ARROW_SQUARE_OUT))
                         .clicked()
                     {
-                        let _ = webbrowser::open("https://github.com/BrunoO/clipboard");
+                        open_github = true;
                     }
                 },
             );
         });
+        if open_github {
+            self.open_url_in_browser("https://github.com/BrunoO/clipboard");
+        }
     }
 }
 

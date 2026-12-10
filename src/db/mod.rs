@@ -520,7 +520,7 @@ impl Database {
     /// Acquires the database mutex, recovering from poison if a previous thread panicked.
     fn lock_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.0.conn.lock().unwrap_or_else(|poisoned| {
-            eprintln!("⚠️ Database mutex recovered from poison");
+            crate::logging::log_message("WARN", "Database mutex recovered from poison");
             poisoned.into_inner()
         })
     }
@@ -528,7 +528,7 @@ impl Database {
     /// Acquires the skip-capture mutex, recovering from poison if a previous thread panicked.
     fn lock_skip_capture(&self) -> std::sync::MutexGuard<'_, Option<SkipCaptureTarget>> {
         self.0.skip_capture.lock().unwrap_or_else(|poisoned| {
-            eprintln!("⚠️ Skip-capture mutex recovered from poison");
+            crate::logging::log_message("WARN", "Skip-capture mutex recovered from poison");
             poisoned.into_inner()
         })
     }

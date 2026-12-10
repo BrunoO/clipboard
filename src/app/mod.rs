@@ -1428,7 +1428,10 @@ impl ClipboardApp {
     }
 
     fn handle_escape_key(&mut self, ctx: &egui::Context) {
-        if self.dialogs.recording_toggle_hotkey || self.dialogs.recording_paste_next_hotkey {
+        if self.dialogs.recording_toggle_hotkey
+            || self.dialogs.recording_paste_next_hotkey
+            || self.dialogs.recording_quick_transform_hotkey
+        {
             return;
         }
         if self.dialogs.shell_history_import.open {
