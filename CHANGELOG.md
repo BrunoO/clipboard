@@ -11,6 +11,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 - **DAX & Power Query (M) language detection and syntax highlighting:** Added dedicated detection and zero-dependency in-tree syntax highlighting (with WCAG AA contrast enforcement) for Power BI **DAX** (`.dax`, ```` ```dax ````) and **Power Query (M)** (`.pq`, ```` ```powerquery ````). Decoupled outbound drag-and-drop file extensions from `syntect` syntax names and moved the loose shell-operator fallback (`&&`, `||`, `>`) after programming-language detectors so DAX and Power Query snippets are not misclassified as Shell, TypeScript, or YAML.
 - **Power BI offline transformations:** Added a **Power BI** transform category (available in the card menu, Transform Workbench, and Quick Transform settings, plus a one-click **Prettify** header button on DAX and Power Query cards) with **Format / Prettify DAX**, **Extract DAX Columns & Measures**, **Wrap as DAX `DEFINE` / `EVALUATE`**, **Format / Prettify Power Query**, **Sanitize Power Query Data Sources**, and **Extract Power Query Step Outline**, plus **Table → Power Query `#table`** under **Excel / Table**.
 
+### Fixed
+- **Shell false positives on tables and prose:** Tightened the fallback shell-operator detector in `src/code.rs` to ignore tab-separated tables (such as transposed Excel/Google Sheets ranges) and require a plausible lowercase shell command token plus a valid redirection target, preventing prose and UI menu paths like `Format > Mise en forme conditionnelle` or `Settings > General` from being misclassified as **Shell**.
+
 ## [0.8.0] - 2026-12-09
 
 ### Added

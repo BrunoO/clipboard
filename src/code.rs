@@ -416,32 +416,80 @@ fn is_explicit_shell_command(text: &str) -> bool {
         && (base_cmd.contains(' ') || base_cmd.contains('-') || base_cmd.contains('/'))
 }
 
+fn is_plausible_shell_command_token(word: &str) -> bool {
+    let Some(first) = word.bytes().next() else {
+        return false;
+    };
+    // Shell commands/paths start with lowercase ASCII or path/var sigils (not capitalized prose or dates like "07/09").
+    let starts_ok = first.is_ascii_lowercase() || matches!(first, b'.' | b'/' | b'~' | b'$');
+    starts_ok
+        && word.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'_' | b'-' | b'.' | b'/' | b'~' | b'$' | b'=')
+        })
+}
+
+/// Returns true if `line` contains a plausible shell output redirection (`cmd > file.txt`),
+/// rejecting prose or UI menu paths like `Format > Mise en forme conditionnelle`.
+fn has_valid_shell_redirect(line: &str) -> bool {
+    let Some((_, rhs)) = line.split_once(" > ") else {
+        return false;
+    };
+    let target = rhs.trim();
+    if target.is_empty() {
+        return false;
+    }
+    if target.starts_with('"') || target.starts_with('\'') {
+        return true;
+    }
+    let mut parts = target.split_whitespace();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let rest_ok = parts.all(|p| p == "&" || p.starts_with("2>") || p.starts_with('&'));
+    rest_ok && !first.ends_with('.')
+}
+
 /// Lower-confidence shell fallback for pipelines, redirections, and `$VAR --flag` invocations.
 /// Runs after programming language detectors so `&&`, `||`, and `>` in DAX/Power Query/etc. are not hijacked.
 fn is_shell_operator_snippet(text: &str) -> bool {
     let s = strip_shell_wrappers(text);
 
-    if (s.contains(" | ")
-        || s.contains(" && ")
-        || s.contains(" || ")
-        || s.contains(" 2>&1")
-        || s.contains(" > "))
-        && !s.contains("class ")
-        && !s.contains("fn ")
-        && !s.contains(';')
-    {
-        return true;
+    // Tab-separated tables (Excel / Google Sheets / SQL exports) are never shell one-liners.
+    if s.contains('\t') || s.contains("class ") || s.contains("fn ") || s.contains(';') {
+        return false;
+    }
+
+    for line in s.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let first_word = trimmed
+            .strip_prefix("sudo ")
+            .unwrap_or(trimmed)
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        if !is_plausible_shell_command_token(first_word) {
+            continue;
+        }
+        if trimmed.contains(" | ")
+            || trimmed.contains(" && ")
+            || trimmed.contains(" || ")
+            || trimmed.contains(" 2>&1")
+            || has_valid_shell_redirect(trimmed)
+        {
+            return true;
+        }
     }
 
     if (s.contains('$') || s.contains("${"))
         && (s.contains(" --") || s.contains(" -") || s.contains('/'))
     {
         let word = s.split_whitespace().next().unwrap_or("");
-        if !word.is_empty()
-            && word
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
-        {
+        if is_plausible_shell_command_token(word) {
             return true;
         }
     }
@@ -1678,5 +1726,42 @@ mod tests {
         assert_eq!(CodeLanguage::PowerQuery.file_extension(), "pq");
         assert_eq!(CodeLanguage::Dax.markdown_fence_tag(), "dax");
         assert_eq!(CodeLanguage::PowerQuery.markdown_fence_tag(), "powerquery");
+    }
+
+    #[test]
+    fn test_shell_false_positive_guards_for_tables_and_prose() {
+        // Google Sheets TSV table (original and transposed) containing "Format > Mise en forme"
+        let gsheets_tsv = "07/09\tSaisissez le caractère de votre choix dans la colonne A pour marquer un élément comme terminé.\n08/09\tPour modifier la mise en forme des éléments terminés, sélectionnez Format > Mise en forme conditionnelle (sur le Web).\n09/09\tPour trier les éléments d'une liste, utilisez les flèches déroulantes situées à côté des en-têtes de colonnes (sur le Web).";
+        assert_eq!(detect_code_language(gsheets_tsv), None);
+
+        let transposed_tsv = "07/09\t08/09\t09/09\nSaisissez le caractère de votre choix dans la colonne A pour marquer un élément comme terminé.\tPour modifier la mise en forme des éléments terminés, sélectionnez Format > Mise en forme conditionnelle (sur le Web).\tPour trier les éléments d'une liste, utilisez les flèches déroulantes situées à côté des en-têtes de colonnes (sur le Web).";
+        assert_eq!(detect_code_language(transposed_tsv), None);
+
+        // UI breadcrumbs and prose containing '>' or '|'
+        assert_eq!(
+            detect_code_language(
+                "Pour modifier la mise en forme, sélectionnez Format > Mise en forme conditionnelle."
+            ),
+            None
+        );
+        assert_eq!(
+            detect_code_language("Settings > Privacy & Secret Protection"),
+            None
+        );
+        assert_eq!(detect_code_language("Home | Documentation | Pricing"), None);
+
+        // Legitimate shell pipelines and redirects must still be detected as Shell
+        assert_eq!(
+            detect_code_language("mytool --verbose | jq '.items'"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("./build.sh && ./deploy.sh"),
+            Some(CodeLanguage::Shell)
+        );
+        assert_eq!(
+            detect_code_language("my_exporter --csv > report.csv"),
+            Some(CodeLanguage::Shell)
+        );
     }
 }
