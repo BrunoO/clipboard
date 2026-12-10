@@ -80,7 +80,8 @@ item with the **Next** control on a card. You can change this shortcut in
   empty **Pinned** view.
 - **Rhai scripts:** Copy the pinned **Rhai Script Generation Prompt** into an
   AI assistant, replace its final placeholder, then save the generated `.rhai`
-  file in `<app_data>/transforms/`.
+  file in `<app_data>/transforms/`. Browse or share community scripts in
+  [`contrib/rhai-scripts/`](../contrib/rhai-scripts/).
 - **Workbench** lets you transform text in steps and run on-device OCR on
   supported platforms.
 - **Settings → Vault & Security** lets you adjust the unpinned storage limit,

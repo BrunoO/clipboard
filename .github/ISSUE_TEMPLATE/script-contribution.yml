@@ -1,0 +1,76 @@
+name: Script contribution / idea
+description: Share a Rhai custom transform script or propose one for CipherClipboard
+title: "[Script]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share a CipherClipboard Rhai script (`.rhai`) or propose an idea.
+        Please do **not** include secrets, tokens, personal data, or proprietary clipboard content.
+
+  - type: input
+    id: script_name
+    attributes:
+      label: Script name
+      description: The `// @name:` value shown in CipherClipboard.
+      placeholder: "Filter Errors (±2 lines)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - AI & Prompt
+        - Cleanup
+        - Case
+        - Lines
+        - Developer & Encode
+        - URL & Web
+        - Excel / Table
+        - Power BI (DAX / Power Query)
+        - Image
+        - Custom
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What it does
+      description: Describe the transformation and when it should apply.
+      placeholder: "Keeps only ERROR/WARN/PANIC lines with 2 lines of context..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Example input/output
+      description: Provide a small, redacted example.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: script
+    attributes:
+      label: Script (.rhai)
+      description: Paste the full script. It must follow the sandbox rules.
+      render: rhai
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I tested this script locally in `<app_data>/transforms/` and reloaded scripts.
+          required: false
+        - label: The script contains no secrets, tokens, personal data, or proprietary content.
+          required: true
+        - label: I have the right to share this script and agree to license it under the repository MIT license.
+          required: true

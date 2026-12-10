@@ -48,14 +48,16 @@ Open the `⋯` menu on any text clipboard card to copy a transformed version wit
 * **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace.
 * **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `camelCase`, `snake_case`, `kebab-case`, sort, deduplicate, remove empty lines, join with commas.
 * **Developer & URL:** Prettify/minify JSON, Base64 encode/decode, OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
-* **Custom Scripts (Rhai):** Drop sandboxed `*.rhai` scripts into `<app_data>/transforms/` (owner-only permissions, no filesystem/network/env access, bounded operation/memory limits) and reload them live from **Settings → Developer Tools → Custom Transform Scripts (Rhai)**. Scripts declare `fn transform(text)` (and optional `fn applies_to(text)` plus `// @name:`, `// @category:`, `// @tooltip:` headers) and can call built-in helpers (`strip_ansi`, `strip_formatting`, `dedent`, `strip_local_paths`, `redact_secrets`, `redact_secrets_and_ips`, `add_line_numbers`, `unwrap_lines`, `collapse_whitespace`, `parse_json`, `to_json_pretty`, `to_json_compact`). A bundled demo script (`filter_errors.rhai` — *"Filter Errors (±2 lines)"*) is seeded automatically on first launch.
+* **Custom Scripts (Rhai):** Drop sandboxed `*.rhai` scripts into `<app_data>/transforms/` (owner-only permissions, no filesystem/network/env access, bounded operation/memory limits) and reload them live from **Settings → Developer Tools → Custom Transform Scripts (Rhai)**. Scripts declare `fn transform(text)` (and optional `fn applies_to(text)` plus `// @name:`, `// @category:`, `// @tooltip:` headers) and can call built-in helpers (`strip_ansi`, `strip_formatting`, `dedent`, `strip_local_paths`, `redact_secrets`, `redact_secrets_and_ips`, `add_line_numbers`, `unwrap_lines`, `collapse_whitespace`, `parse_json`, `to_json_pretty`, `to_json_compact`). A bundled demo script (`filter_errors.rhai` — *"Filter Errors (±2 lines)"*) is seeded automatically on first launch. Browse/share community scripts in [`contrib/rhai-scripts/`](contrib/rhai-scripts/).
 
 ### Generating Custom Rhai Scripts with an AI Assistant
 
 Copy the [Rhai script generation prompt](docs/RHAI_SCRIPT_PROMPT.md) into
 Copilot, ChatGPT, Claude, or Gemini and replace the final placeholder with your
 requirement. The prompt is also available as a pinned **Rhai Script Generation
-Prompt** card in CipherClipboard.
+Prompt** card in CipherClipboard. To contribute a script, see
+[`contrib/rhai-scripts/README.md`](contrib/rhai-scripts/README.md) and the
+[script contribution issue template](.github/ISSUE_TEMPLATE/script-contribution.yml).
 
 ---
 
