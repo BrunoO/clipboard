@@ -15,6 +15,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Fixed
 - **Shell false positives on tables and prose:** Tightened the fallback shell-operator detector in `src/code.rs` to ignore tab-separated tables (such as transposed Excel/Google Sheets ranges) and require a plausible lowercase shell command token plus a valid redirection target, preventing prose and UI menu paths like `Format > Mise en forme conditionnelle` or `Settings > General` from being misclassified as **Shell**.
+- **Filter tab label wrapping:** Prevented quick-filter tab labels from wrapping vertically on narrow widths.
 
 ## [0.8.0] - 2026-12-09
 
