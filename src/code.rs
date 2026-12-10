@@ -269,15 +269,84 @@ fn is_rust_snippet(trimmed: &str) -> bool {
         || (trimmed.contains("enum ") && trimmed.contains('{'))
 }
 
+const fn is_js_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
+}
+
+const fn is_js_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+fn is_js_var_decl(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    if rest.starts_with('{') || rest.starts_with('[') {
+        return rest.contains('=');
+    }
+    let bytes = rest.as_bytes();
+    if !bytes.first().copied().is_some_and(is_js_ident_start) {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() && is_js_ident_continue(bytes[i]) {
+        i += 1;
+    }
+    let after = rest[i..].trim_start();
+    after.starts_with('=')
+        || after.starts_with(':')
+        || after.starts_with(';')
+        || after.starts_with("of ")
+        || after.starts_with("in ")
+}
+
+fn is_js_function_decl(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('*').map_or(rest, str::trim_start);
+    if rest.starts_with('(') {
+        return true;
+    }
+    let bytes = rest.as_bytes();
+    if !bytes.first().copied().is_some_and(is_js_ident_start) {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() && is_js_ident_continue(bytes[i]) {
+        i += 1;
+    }
+    let after = rest[i..].trim_start();
+    after.starts_with('(') || after.starts_with('<')
+}
+
+fn is_js_declaration_line(raw_line: &str) -> bool {
+    let mut line = raw_line.trim_start();
+    for prefix in ["export ", "default ", "async "] {
+        if let Some(stripped) = line.strip_prefix(prefix) {
+            line = stripped.trim_start();
+        }
+    }
+    if let Some(rest) = line.strip_prefix("const ") {
+        return is_js_var_decl(rest);
+    }
+    if let Some(rest) = line.strip_prefix("let ") {
+        return is_js_var_decl(rest);
+    }
+    if let Some(rest) = line.strip_prefix("function") {
+        let valid_sep =
+            rest.starts_with('(') || rest.starts_with('*') || rest.starts_with(char::is_whitespace);
+        return valid_sep && is_js_function_decl(rest);
+    }
+    if let Some(rest) = line.strip_prefix("for") {
+        let after_for = rest.trim_start();
+        if let Some(inner) = after_for.strip_prefix('(') {
+            let inner = inner.trim_start();
+            return inner.strip_prefix("const ").is_some_and(is_js_var_decl)
+                || inner.strip_prefix("let ").is_some_and(is_js_var_decl);
+        }
+    }
+    false
+}
+
 fn detect_js_or_ts(trimmed: &str) -> Option<CodeLanguage> {
-    const JS_TOKENS: &[&str] = &[
-        "const ",
-        "let ",
-        "function ",
-        "console.log(",
-        "export default ",
-        "=> {",
-    ];
+    const UNAMBIGUOUS_JS_TOKENS: &[&str] = &["console.log(", "export default ", "=> {"];
     const TS_TOKENS: &[&str] = &[
         "interface ",
         ": string",
@@ -287,7 +356,9 @@ fn detect_js_or_ts(trimmed: &str) -> Option<CodeLanguage> {
         "type ",
     ];
 
-    if !JS_TOKENS.iter().any(|t| trimmed.contains(t)) {
+    let is_js = UNAMBIGUOUS_JS_TOKENS.iter().any(|t| trimmed.contains(t))
+        || trimmed.lines().any(is_js_declaration_line);
+    if !is_js {
         return None;
     }
     if TS_TOKENS.iter().any(|t| trimmed.contains(t)) {
@@ -437,7 +508,28 @@ fn is_explicit_shell_command(text: &str) -> bool {
     let after_env = strip_leading_env_assignments(s);
     let base_cmd =
         strip_leading_env_assignments(after_env.strip_prefix("sudo ").unwrap_or(after_env));
-    let first_word = base_cmd.split_whitespace().next().unwrap_or("");
+    let mut words = base_cmd.split_whitespace();
+    let first_word = words.next().unwrap_or("");
+    if first_word == "export" {
+        let second = words.next().unwrap_or("");
+        if matches!(
+            second,
+            "default"
+                | "async"
+                | "function"
+                | "const"
+                | "let"
+                | "var"
+                | "class"
+                | "interface"
+                | "type"
+                | "enum"
+        ) || second.starts_with('{')
+            || second.starts_with('*')
+        {
+            return false;
+        }
+    }
     KNOWN_SHELL_COMMANDS.contains(&first_word)
         && (base_cmd.contains(' ') || base_cmd.contains('-') || base_cmd.contains('/'))
 }
@@ -1828,6 +1920,52 @@ mod tests {
         assert_eq!(
             detect_code_language("RUST_LOG=info RUST_BACKTRACE=1 cargo test"),
             Some(CodeLanguage::Shell)
+        );
+    }
+
+    #[test]
+    fn test_js_false_positive_guards_for_prose() {
+        // Code-review prose containing "function " and code identifiers must stay plain text
+        let review_note = "\
+Findings
+[Low] Shell classification regresses for env-prefixed pipelines/chains (29a05c1, src/code.rs:456-520)
+What: is_shell_operator_snippet now skips a line unless is_plausible_shell_command_token(first_word) passes.
+Why it matters: previously returned Shell; with this change the line is skipped and the function falls through to false.
+Suggestion: Before the token check, skip leading NAME=value assignment tokens.";
+        assert_eq!(detect_code_language(review_note), None);
+
+        // Ordinary English prose with "let ", "function ", or "const " must not be classified as JS
+        assert_eq!(
+            detect_code_language("Please let me know when the function is ready for review."),
+            None
+        );
+        assert_eq!(
+            detect_code_language("let us check the const value in the documentation."),
+            None
+        );
+
+        // Legitimate JavaScript and TypeScript declarations must still be detected
+        assert_eq!(
+            detect_code_language("const total = items.reduce((a, b) => a + b, 0);"),
+            Some(CodeLanguage::JavaScript)
+        );
+        assert_eq!(
+            detect_code_language(
+                "export async function fetchUsers(url) {\n  return fetch(url);\n}"
+            ),
+            Some(CodeLanguage::JavaScript)
+        );
+        assert_eq!(
+            detect_code_language("const { id, name } = user;"),
+            Some(CodeLanguage::JavaScript)
+        );
+        assert_eq!(
+            detect_code_language("for (const item of items) {\n  process(item);\n}"),
+            Some(CodeLanguage::JavaScript)
+        );
+        assert_eq!(
+            detect_code_language("const greeting: string = 'hello';"),
+            Some(CodeLanguage::TypeScript)
         );
     }
 }
