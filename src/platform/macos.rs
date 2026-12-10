@@ -1232,6 +1232,89 @@ pub(super) fn set_autostart(enabled: bool) -> Result<(), String> {
     }
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn normalized_channel_to_u8(value: f64) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Reads the live macOS accent color (`NSColor.controlAccentColor`) converted to sRGB.
+pub(super) fn system_accent_color() -> Option<(u8, u8, u8)> {
+    let _mtm = MainThreadMarker::new()?;
+    autoreleasepool(|_| {
+        let color_cls = AnyClass::get(c"NSColor")?;
+        let space_cls = AnyClass::get(c"NSColorSpace")?;
+        // SAFETY: `NSColor.controlAccentColor` and `NSColorSpace.sRGBColorSpace` are standard
+        // AppKit class properties on macOS 10.14+, called on the main thread inside an autoreleasepool.
+        let accent: Option<Retained<AnyObject>> =
+            unsafe { msg_send![color_cls, controlAccentColor] };
+        let accent = accent?;
+        // SAFETY: `sRGBColorSpace` returns a singleton `NSColorSpace` instance.
+        let srgb: Option<Retained<AnyObject>> = unsafe { msg_send![space_cls, sRGBColorSpace] };
+        let srgb = srgb?;
+        // SAFETY: Both `accent` and `srgb` are valid retained AppKit objects.
+        let converted: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*accent, colorUsingColorSpace: &*srgb] };
+        let converted = converted?;
+        // SAFETY: `converted` is guaranteed to be in the sRGB color space, so RGB component
+        // accessors are valid and return `CGFloat` (`f64` on 64-bit macOS).
+        let (r, g, b): (f64, f64, f64) = unsafe {
+            (
+                msg_send![&*converted, redComponent],
+                msg_send![&*converted, greenComponent],
+                msg_send![&*converted, blueComponent],
+            )
+        };
+        Some((
+            normalized_channel_to_u8(r),
+            normalized_channel_to_u8(g),
+            normalized_channel_to_u8(b),
+        ))
+    })
+}
+
+/// Syncs main `NSWindow` appearance (`DarkAqua`/`Aqua`) and opaque backing `backgroundColor`
+/// to match the active app theme without enabling full window transparency.
+pub(super) fn set_title_bar_dark_mode(is_dark: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    autoreleasepool(|_| {
+        let appearance_name = if is_dark {
+            ns_string!("NSAppearanceNameDarkAqua")
+        } else {
+            ns_string!("NSAppearanceNameAqua")
+        };
+        // SAFETY: `NSAppearance.appearanceNamed:` accepts a valid `NSString` and returns a nullable `NSAppearance`.
+        let appearance: Option<Retained<AnyObject>> = AnyClass::get(c"NSAppearance")
+            .and_then(|cls| unsafe { msg_send![cls, appearanceNamed: appearance_name] });
+
+        let (r, g, b): (f64, f64, f64) = if is_dark {
+            (30.0 / 255.0, 30.0 / 255.0, 30.0 / 255.0)
+        } else {
+            (242.0 / 255.0, 242.0 / 255.0, 247.0 / 255.0)
+        };
+        // SAFETY: `colorWithSRGBRed:green:blue:alpha:` is a standard `NSColor` factory method taking four `CGFloat`s.
+        let bg_color: Option<Retained<AnyObject>> =
+            AnyClass::get(c"NSColor").and_then(|cls| unsafe {
+                msg_send![cls, colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0_f64]
+            });
+
+        let ns_app = NSApplication::sharedApplication(mtm);
+        for window in ns_app.windows() {
+            if window.canBecomeMainWindow() {
+                if let Some(ref app_appearance) = appearance {
+                    // SAFETY: `window` is a live main-capable `NSWindow` and `app_appearance` is a valid `NSAppearance`.
+                    let _: () = unsafe { msg_send![&*window, setAppearance: &**app_appearance] };
+                }
+                if let Some(ref color) = bg_color {
+                    // SAFETY: `window` is a live main-capable `NSWindow` and `color` is a valid `NSColor`.
+                    let _: () = unsafe { msg_send![&*window, setBackgroundColor: &**color] };
+                }
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

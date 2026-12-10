@@ -7,6 +7,7 @@ use eframe::egui::{
 
 /// Applies the platform-adaptive theme visuals (Dark or Light) to the egui context.
 pub(crate) fn setup_theme(ctx: &egui::Context, is_dark: bool) {
+    refresh_os_accent_color();
     let mut visuals = if is_dark {
         egui::Visuals::dark()
     } else {
@@ -75,16 +76,19 @@ pub(crate) fn setup_theme(ctx: &egui::Context, is_dark: bool) {
 #[derive(Debug)]
 pub(crate) struct LoadedFontsSummary {
     pub(crate) primary: Option<std::path::PathBuf>,
+    pub(crate) monospace: Option<std::path::PathBuf>,
     pub(crate) scale: f32,
     pub(crate) fallbacks: Vec<std::path::PathBuf>,
 }
 
-/// Probes for native system fonts (San Francisco on macOS, Segoe UI on Windows, `DejaVu` Sans on Linux)
-/// and registers them into `FontDefinitions` as the primary proportional font family,
-/// along with platform symbol/emoji fallbacks, while keeping Material Symbols icon glyphs intact.
+/// Probes for native system UI and monospace fonts (San Francisco / SF Mono on macOS,
+/// Segoe UI / Cascadia Mono / Consolas on Windows, `DejaVu` Sans / `JetBrains` Mono on Linux)
+/// and registers them into `FontDefinitions`, along with platform symbol/emoji fallbacks,
+/// while keeping Material Symbols icon glyphs intact.
 pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
     let scale = crate::platform::system_font_scale();
     let mut primary = None;
+    let mut monospace = None;
     let mut proportional_insert_idx = 0;
 
     for path in crate::platform::system_font_candidates() {
@@ -102,6 +106,22 @@ pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
                     mono.push(font_name);
                 }
                 primary = Some(path);
+                break;
+            }
+        }
+    }
+
+    for path in crate::platform::system_mono_font_candidates() {
+        if path.exists() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                let font_name = "system_mono".to_owned();
+                let mut font_data = FontData::from_owned(bytes);
+                font_data.tweak.scale = scale;
+                fonts.font_data.insert(font_name.clone(), font_data.into());
+                if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+                    mono.insert(0, font_name);
+                }
+                monospace = Some(path);
                 break;
             }
         }
@@ -133,6 +153,7 @@ pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
 
     LoadedFontsSummary {
         primary,
+        monospace,
         scale,
         fallbacks,
     }
@@ -354,9 +375,44 @@ pub(crate) const fn selection_stroke(is_dark: bool) -> Stroke {
     }
 }
 
-/// Primary accent color.
+/// Lock-free cache for the live OS accent color (`0` = none/unavailable,
+/// `0xFF00_0000 | (r << 16) | (g << 8) | b` = cached sRGB accent).
+static CACHED_OS_ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Refreshes the cached live OS accent color from the platform backend.
+pub(crate) fn refresh_os_accent_color() {
+    let packed = crate::platform::system_accent_color().map_or(0, |(r, g, b)| {
+        0xFF00_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+    });
+    CACHED_OS_ACCENT.store(packed, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn cached_os_accent_rgb() -> Option<(u8, u8, u8)> {
+    let packed = CACHED_OS_ACCENT.load(std::sync::atomic::Ordering::Relaxed);
+    if packed == 0 {
+        None
+    } else {
+        Some((
+            ((packed >> 16) & 0xFF) as u8,
+            ((packed >> 8) & 0xFF) as u8,
+            (packed & 0xFF) as u8,
+        ))
+    }
+}
+
+/// Adapts a raw OS accent color so it satisfies WCAG AA contrast (`>= 4.5:1`)
+/// against our active card/panel surface in both Dark and Light modes.
 #[must_use]
-pub(crate) const fn accent_color(is_dark: bool) -> Color32 {
+fn adapt_os_accent_color(rgb: (u8, u8, u8), is_dark: bool) -> Color32 {
+    let raw = Color32::from_rgb(rgb.0, rgb.1, rgb.2);
+    let surface = card_fill(is_dark, false);
+    ensure_contrast(raw, surface, 4.5_f32)
+}
+
+/// Fallback platform-native accent color when the OS does not expose a live accent color.
+#[must_use]
+const fn default_accent_color(is_dark: bool) -> Color32 {
     themed_platform_color(
         is_dark,
         (
@@ -369,6 +425,16 @@ pub(crate) const fn accent_color(is_dark: bool) -> Color32 {
             Color32::from_rgb(0, 103, 184),
             Color32::from_rgb(40, 110, 200),
         ),
+    )
+}
+
+/// Primary accent color (uses the live OS accent color clamped to WCAG AA contrast when available,
+/// falling back to the platform-native default).
+#[must_use]
+pub(crate) fn accent_color(is_dark: bool) -> Color32 {
+    cached_os_accent_rgb().map_or_else(
+        || default_accent_color(is_dark),
+        |rgb| adapt_os_accent_color(rgb, is_dark),
     )
 }
 
@@ -1177,6 +1243,48 @@ mod tests {
             for stop in stops {
                 assert_ne!(stop, Color32::TRANSPARENT);
                 assert!(relative_luminance(stop) > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn test_native_mono_fonts_dwm_colors_and_os_accent_contrast() {
+        let mono = crate::platform::windows_mono_font_candidates(Some(r"D:\WinOS"));
+        assert_eq!(mono.len(), 4);
+        assert!(mono[0].to_string_lossy().starts_with(r"D:\WinOS"));
+        assert!(mono[0].ends_with("CascadiaMono.ttf"));
+        assert!(mono[2].ends_with("consola.ttf"));
+
+        // Windows DWM AccentColor is little-endian ABGR (0xAABBGGRR)
+        assert_eq!(
+            crate::platform::parse_dwm_accent_abgr(0xFF_D4_78_00),
+            (0x00, 0x78, 0xD4)
+        );
+        // Win32 COLORREF is 0x00BBGGRR
+        assert_eq!(
+            crate::platform::rgb_to_win32_colorref(32, 32, 32),
+            0x0020_2020
+        );
+        assert_eq!(
+            crate::platform::rgb_to_win32_colorref(0x12, 0x34, 0x56),
+            0x0056_3412
+        );
+
+        // Extreme OS accent colors must still satisfy WCAG AA (>= 4.5:1) on both dark and light cards
+        for raw in [
+            (0, 122, 255),   // macOS blue
+            (142, 142, 147), // macOS graphite
+            (255, 230, 50),  // bright yellow
+            (20, 20, 40),    // very dark navy
+            (220, 38, 38),   // vivid red
+        ] {
+            for is_dark in [true, false] {
+                let adapted = adapt_os_accent_color(raw, is_dark);
+                let ratio = contrast_ratio(adapted, card_fill(is_dark, false));
+                assert!(
+                    ratio >= 4.5,
+                    "Adapted OS accent {raw:?} (is_dark={is_dark}) had contrast {ratio:.2} < 4.5"
+                );
             }
         }
     }

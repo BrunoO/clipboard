@@ -1064,29 +1064,112 @@ pub(crate) fn target_is_elevated() -> bool {
 
 pub(super) fn set_title_bar_dark_mode(is_dark: bool) {
     const DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1: u32 = 19;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWCP_ROUND: i32 = 2;
 
     let Some(target_hwnd) = find_main_window() else {
         return;
     };
 
-    // SAFETY: The HWND came from enumeration, the value is a live local i32, and the pointer/size passed to `DwmSetWindowAttribute` match that storage.
+    let dark_val: i32 = i32::from(is_dark);
+    let corner_pref: i32 = DWMWCP_ROUND;
+    let caption_color: u32 = if is_dark {
+        super::rgb_to_win32_colorref(32, 32, 32)
+    } else {
+        super::rgb_to_win32_colorref(243, 243, 243)
+    };
+
+    // SAFETY: `target_hwnd` came from enumeration, and each value is a live local 4-byte integer
+    // whose pointer and size match the `DwmSetWindowAttribute` contract. Unsupported attributes on
+    // older Windows versions return an error HRESULT which is safely ignored.
     unsafe {
-        let value: i32 = i32::from(is_dark);
         let attr = DWMWA_USE_IMMERSIVE_DARK_MODE.cast_unsigned();
         if DwmSetWindowAttribute(
             target_hwnd,
             attr,
-            std::ptr::addr_of!(value).cast::<std::ffi::c_void>(),
+            (&raw const dark_val).cast::<std::ffi::c_void>(),
             4,
         ) != 0
         {
             let _ = DwmSetWindowAttribute(
                 target_hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1,
-                std::ptr::addr_of!(value).cast::<std::ffi::c_void>(),
+                (&raw const dark_val).cast::<std::ffi::c_void>(),
                 4,
             );
         }
+        let _ = DwmSetWindowAttribute(
+            target_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const corner_pref).cast::<std::ffi::c_void>(),
+            4,
+        );
+        let _ = DwmSetWindowAttribute(
+            target_hwnd,
+            DWMWA_CAPTION_COLOR,
+            (&raw const caption_color).cast::<std::ffi::c_void>(),
+            4,
+        );
+    }
+}
+
+/// Reads the live Windows DWM accent color from `HKCU\Software\Microsoft\Windows\DWM\AccentColor`.
+pub(super) fn system_accent_color() -> Option<(u8, u8, u8)> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+        REG_DWORD, REG_VALUE_TYPE,
+    };
+
+    let subkey: Vec<u16> = r"Software\Microsoft\Windows\DWM"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let value_name: Vec<u16> = "AccentColor"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: `subkey` is NUL-terminated UTF-16 and `hkey` is a valid out-pointer.
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &raw mut hkey,
+        )
+    };
+    if open_status != ERROR_SUCCESS || hkey.is_null() {
+        return None;
+    }
+
+    let mut value_type: REG_VALUE_TYPE = 0;
+    let mut abgr: u32 = 0;
+    let mut data_len: u32 = 4;
+    // SAFETY: `hkey` is an open registry handle, `value_name` is NUL-terminated UTF-16,
+    // and `abgr` has 4 bytes of writable storage matching `data_len`.
+    let query_status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            std::ptr::null(),
+            &raw mut value_type,
+            (&raw mut abgr).cast::<u8>(),
+            &raw mut data_len,
+        )
+    };
+    // SAFETY: `hkey` was opened by `RegOpenKeyExW` above and is closed exactly once.
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+
+    if query_status == ERROR_SUCCESS && value_type == REG_DWORD && data_len == 4 {
+        Some(super::parse_dwm_accent_abgr(abgr))
+    } else {
+        None
     }
 }
 

@@ -300,11 +300,15 @@ fn log_font_and_display_diagnostics(ctx: &egui::Context, font_summary: &theme::L
         .iter()
         .map(|p| p.display().to_string())
         .collect();
+    let mono_display = font_summary
+        .monospace
+        .as_ref()
+        .map_or_else(|| "bundled".to_string(), |p| p.display().to_string());
     if let Some(primary) = &font_summary.primary {
         logging::log_message(
             "INFO",
             &format!(
-                "Fonts initialized: primary={}, scale={:.2}, fallbacks=[{}]",
+                "Fonts initialized: primary={}, mono={mono_display}, scale={:.2}, fallbacks=[{}]",
                 primary.display(),
                 font_summary.scale,
                 fallbacks_display.join(", ")
@@ -313,7 +317,9 @@ fn log_font_and_display_diagnostics(ctx: &egui::Context, font_summary: &theme::L
     } else {
         logging::log_message(
             "WARN",
-            "Fonts initialized: no system UI font found; using bundled egui default font",
+            &format!(
+                "Fonts initialized: no system UI font found; using bundled egui default font (mono={mono_display})"
+            ),
         );
     }
     logging::log_message(

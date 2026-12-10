@@ -824,15 +824,56 @@ pub(crate) fn open_auto_paste_permission_settings() {
     macos::open_accessibility_settings();
 }
 
-/// Applies the platform title-bar dark mode attribute where supported (Windows DWM).
+/// Applies native window chrome styling (dark/light title bar, matching backdrop color,
+/// and Windows 11 rounded corners) where supported (Windows DWM and macOS `NSWindow`).
 pub(crate) fn set_title_bar_dark_mode(is_dark: bool) {
     #[cfg(target_os = "windows")]
     {
         windows::set_title_bar_dark_mode(is_dark);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::set_title_bar_dark_mode(is_dark);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = is_dark;
+    }
+}
+
+/// Decodes a Windows DWM `AccentColor` `REG_DWORD` (`0xAABBGGRR`) into `(r, g, b)`.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) const fn parse_dwm_accent_abgr(abgr: u32) -> (u8, u8, u8) {
+    (
+        (abgr & 0xFF) as u8,
+        ((abgr >> 8) & 0xFF) as u8,
+        ((abgr >> 16) & 0xFF) as u8,
+    )
+}
+
+/// Encodes `(r, g, b)` into a Win32 `COLORREF` (`0x00BBGGRR`) for `DwmSetWindowAttribute`.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) const fn rgb_to_win32_colorref(r: u8, g: u8, b: u8) -> u32 {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+/// Reads the live OS accent color as `(r, g, b)` when supported
+/// (macOS `NSColor.controlAccentColor`, Windows `HKCU\...\DWM\AccentColor`).
+#[must_use]
+pub(crate) fn system_accent_color() -> Option<(u8, u8, u8)> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::system_accent_color()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::system_accent_color()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
     }
 }
 
@@ -1145,6 +1186,64 @@ pub(crate) fn system_font_candidates() -> Vec<std::path::PathBuf> {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        ]
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .collect()
+    }
+}
+
+/// Builds candidate monospace font paths under the Windows `Fonts` directory.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) fn windows_mono_font_candidates(windir: Option<&str>) -> Vec<std::path::PathBuf> {
+    let base = windir
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(r"C:\Windows");
+    let fonts_dir = std::path::PathBuf::from(base).join("Fonts");
+    [
+        "CascadiaMono.ttf",
+        "CascadiaCode.ttf",
+        "consola.ttf",
+        "lucon.ttf",
+    ]
+    .into_iter()
+    .map(|name| fonts_dir.join(name))
+    .collect()
+}
+
+/// Returns candidate paths for native system monospace fonts on the current platform
+/// (`SF Mono`/`Menlo` on macOS, `Cascadia Mono`/`Consolas` on Windows, `JetBrains Mono`/`DejaVu Sans Mono` on Linux).
+#[must_use]
+pub(crate) fn system_mono_font_candidates() -> Vec<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        [
+            "/System/Library/Fonts/SFNSMono.ttf",
+            "/System/Library/Fonts/Menlo.ttc",
+            "/System/Library/Fonts/Monaco.ttf",
+            "/System/Library/Fonts/Courier.ttc",
+        ]
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .collect()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let windir = std::env::var("WINDIR")
+            .ok()
+            .or_else(|| std::env::var("SystemRoot").ok());
+        windows_mono_font_candidates(windir.as_deref())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        [
+            "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+            "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
         ]
         .into_iter()
         .map(std::path::PathBuf::from)
