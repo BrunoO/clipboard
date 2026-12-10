@@ -3,8 +3,24 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+      - 'LICENSE'
+      - 'docs/FEATURE_*.md'
+      - 'docs/*_LESSONS.md'
+      - 'docs/architecture/**'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+      - 'LICENSE'
+      - 'docs/FEATURE_*.md'
+      - 'docs/*_LESSONS.md'
+      - 'docs/architecture/**'
 
 permissions:
   contents: read
