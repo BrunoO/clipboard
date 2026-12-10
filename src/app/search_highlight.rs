@@ -809,6 +809,136 @@ pub(super) fn summarize_hidden_warning_chars(text: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy)]
+struct InvisiblePalette {
+    subtle_fg: egui::Color32,
+    warn_text: egui::Color32,
+    warn_fill: egui::Color32,
+}
+
+impl InvisiblePalette {
+    const fn for_theme(is_dark: bool) -> Self {
+        if is_dark {
+            Self {
+                subtle_fg: egui::Color32::from_rgb(138, 152, 174),
+                warn_text: egui::Color32::from_rgb(255, 196, 92),
+                warn_fill: egui::Color32::from_rgb(66, 48, 18),
+            }
+        } else {
+            Self {
+                subtle_fg: egui::Color32::from_rgb(96, 108, 126),
+                warn_text: egui::Color32::from_rgb(148, 66, 0),
+                warn_fill: egui::Color32::from_rgb(255, 238, 204),
+            }
+        }
+    }
+}
+
+fn flush_plain_slice(
+    job: &mut egui::text::LayoutJob,
+    orig_text: &str,
+    plain_start: usize,
+    cursor: usize,
+    leading: &mut f32,
+    base_fmt: &egui::TextFormat,
+) {
+    if plain_start < cursor {
+        job.append(&orig_text[plain_start..cursor], *leading, base_fmt.clone());
+        *leading = 0.0;
+    }
+}
+
+fn append_invisible_marker(
+    job: &mut egui::text::LayoutJob,
+    base_fmt: &egui::TextFormat,
+    leading: &mut f32,
+    marker: InvisibleMarker,
+    palette: InvisiblePalette,
+) {
+    let mut fmt = base_fmt.clone();
+    match marker {
+        InvisibleMarker::Subtle(sym, add_nl) => {
+            fmt.color = palette.subtle_fg;
+            job.append(sym, *leading, fmt);
+            *leading = 0.0;
+            if add_nl {
+                job.append("\n", 0.0, base_fmt.clone());
+            }
+        }
+        InvisibleMarker::Warning(tag) => {
+            fmt.color = palette.warn_text;
+            if fmt.background == egui::Color32::TRANSPARENT {
+                fmt.background = palette.warn_fill;
+            }
+            job.append(&tag, *leading, fmt);
+            *leading = 0.0;
+        }
+    }
+}
+
+fn reveal_invisibles_in_section(
+    job: &mut egui::text::LayoutJob,
+    orig_text: &str,
+    section: egui::text::LayoutSection,
+    mode: crate::settings::InvisibleCharsMode,
+    palette: InvisiblePalette,
+    skip_next_lf: &mut bool,
+) {
+    let sec_start = section.byte_range.start.0;
+    let sec_end = section.byte_range.end.0;
+    if sec_start >= sec_end || sec_end > orig_text.len() {
+        return;
+    }
+
+    let mut leading = section.leading_space;
+    let mut plain_start = sec_start;
+    let mut cursor = sec_start;
+
+    while cursor < sec_end {
+        let Some(ch) = orig_text[cursor..sec_end].chars().next() else {
+            break;
+        };
+        let ch_len = ch.len_utf8();
+
+        if *skip_next_lf && ch == '\n' {
+            *skip_next_lf = false;
+            flush_plain_slice(
+                job,
+                orig_text,
+                plain_start,
+                cursor,
+                &mut leading,
+                &section.format,
+            );
+            cursor += ch_len;
+            plain_start = cursor;
+            continue;
+        }
+        *skip_next_lf = false;
+
+        if let Some((marker, consumed_lf)) = classify_invisible_char(ch, orig_text, cursor, mode) {
+            flush_plain_slice(
+                job,
+                orig_text,
+                plain_start,
+                cursor,
+                &mut leading,
+                &section.format,
+            );
+            append_invisible_marker(job, &section.format, &mut leading, marker, palette);
+            *skip_next_lf = consumed_lf;
+            cursor += ch_len;
+            plain_start = cursor;
+        } else {
+            cursor += ch_len;
+        }
+    }
+
+    if plain_start < sec_end {
+        job.append(&orig_text[plain_start..sec_end], leading, section.format);
+    }
+}
+
 /// Post-processes an `egui::text::LayoutJob` to visually reveal whitespace, line endings,
 /// and hidden Unicode/control characters while preserving syntax and search-match highlights.
 pub(super) fn reveal_invisibles_in_job(
@@ -820,102 +950,13 @@ pub(super) fn reveal_invisibles_in_job(
         return;
     }
 
-    let subtle_fg = if is_dark {
-        egui::Color32::from_rgb(138, 152, 174)
-    } else {
-        egui::Color32::from_rgb(96, 108, 126)
-    };
-    let (warn_text, warn_fill) = if is_dark {
-        (
-            egui::Color32::from_rgb(255, 196, 92),
-            egui::Color32::from_rgb(66, 48, 18),
-        )
-    } else {
-        (
-            egui::Color32::from_rgb(148, 66, 0),
-            egui::Color32::from_rgb(255, 238, 204),
-        )
-    };
-
+    let palette = InvisiblePalette::for_theme(is_dark);
     let orig_text = std::mem::take(&mut job.text);
     let orig_sections = std::mem::take(&mut job.sections);
     let mut skip_next_lf = false;
 
     for section in orig_sections {
-        let sec_start = section.byte_range.start.0;
-        let sec_end = section.byte_range.end.0;
-        if sec_start >= sec_end || sec_end > orig_text.len() {
-            continue;
-        }
-
-        let mut leading = section.leading_space;
-        let mut plain_start = sec_start;
-        let mut cursor = sec_start;
-
-        while cursor < sec_end {
-            let Some(ch) = orig_text[cursor..sec_end].chars().next() else {
-                break;
-            };
-            let ch_len = ch.len_utf8();
-
-            if skip_next_lf && ch == '\n' {
-                skip_next_lf = false;
-                if plain_start < cursor {
-                    job.append(
-                        &orig_text[plain_start..cursor],
-                        leading,
-                        section.format.clone(),
-                    );
-                    leading = 0.0;
-                }
-                cursor += ch_len;
-                plain_start = cursor;
-                continue;
-            }
-            skip_next_lf = false;
-
-            if let Some((marker, consumed_lf)) =
-                classify_invisible_char(ch, &orig_text, cursor, mode)
-            {
-                if plain_start < cursor {
-                    job.append(
-                        &orig_text[plain_start..cursor],
-                        leading,
-                        section.format.clone(),
-                    );
-                    leading = 0.0;
-                }
-                match marker {
-                    InvisibleMarker::Subtle(sym, add_nl) => {
-                        let mut fmt = section.format.clone();
-                        fmt.color = subtle_fg;
-                        job.append(sym, leading, fmt);
-                        leading = 0.0;
-                        if add_nl {
-                            job.append("\n", 0.0, section.format.clone());
-                        }
-                    }
-                    InvisibleMarker::Warning(tag) => {
-                        let mut fmt = section.format.clone();
-                        fmt.color = warn_text;
-                        if fmt.background == egui::Color32::TRANSPARENT {
-                            fmt.background = warn_fill;
-                        }
-                        job.append(&tag, leading, fmt);
-                        leading = 0.0;
-                    }
-                }
-                skip_next_lf = consumed_lf;
-                cursor += ch_len;
-                plain_start = cursor;
-            } else {
-                cursor += ch_len;
-            }
-        }
-
-        if plain_start < sec_end {
-            job.append(&orig_text[plain_start..sec_end], leading, section.format);
-        }
+        reveal_invisibles_in_section(job, &orig_text, section, mode, palette, &mut skip_next_lf);
     }
 }
 

@@ -708,6 +708,22 @@ const PQ_NAMESPACES: &[&str] = &[
     "Function.",
 ];
 
+fn matches_pq_stdlib_call_at(bytes: &[u8], i: usize, nsb: &[u8]) -> bool {
+    if &bytes[i..i + nsb.len()] != nsb {
+        return false;
+    }
+    let before_ok = i == 0 || (!is_ascii_ident_byte(bytes[i - 1]) && bytes[i - 1] != b'.');
+    let start = i + nsb.len();
+    if !before_ok || !bytes.get(start).is_some_and(u8::is_ascii_uppercase) {
+        return false;
+    }
+    let mut j = start + 1;
+    while j < bytes.len() && is_ascii_ident_byte(bytes[j]) && j - start < 48 {
+        j += 1;
+    }
+    bytes.get(j) == Some(&b'(')
+}
+
 /// Matches Power Query standard library calls like `Table.SelectRows(`, `Date.AddDays(`, etc.
 /// Requiring an uppercase letter after `.` avoids JS calls like `Date.now(` or `Number.isNaN(`.
 fn has_power_query_stdlib_call(s: &str) -> bool {
@@ -717,25 +733,8 @@ fn has_power_query_stdlib_call(s: &str) -> bool {
         if bytes.len() <= nsb.len() + 1 {
             continue;
         }
-        let mut i = 0;
-        while i + nsb.len() < bytes.len() {
-            if &bytes[i..i + nsb.len()] == nsb {
-                let before_ok =
-                    i == 0 || (!is_ascii_ident_byte(bytes[i - 1]) && bytes[i - 1] != b'.');
-                if before_ok {
-                    let start = i + nsb.len();
-                    if bytes.get(start).is_some_and(u8::is_ascii_uppercase) {
-                        let mut j = start + 1;
-                        while j < bytes.len() && is_ascii_ident_byte(bytes[j]) && j - start < 48 {
-                            j += 1;
-                        }
-                        if bytes.get(j) == Some(&b'(') {
-                            return true;
-                        }
-                    }
-                }
-            }
-            i += 1;
+        if (0..bytes.len() - nsb.len()).any(|i| matches_pq_stdlib_call_at(bytes, i, nsb)) {
+            return true;
         }
     }
     false
@@ -774,34 +773,32 @@ fn has_power_query_intrinsic(s: &str) -> bool {
     false
 }
 
+fn is_pq_quoted_ident_at(bytes: &[u8], i: usize) -> bool {
+    if bytes[i] != b'#' || bytes[i + 1] != b'"' {
+        return false;
+    }
+    if i > 0 && matches!(bytes[i - 1], b'r' | b'b' | b'c') {
+        return false;
+    }
+    let mut j = i + 2;
+    while j < bytes.len() && bytes[j] != b'\n' {
+        if bytes[j] == b'"' {
+            if bytes.get(j + 1) == Some(&b'"') {
+                j += 2;
+                continue;
+            }
+            // Ensure there is at least one char inside and not Rust raw string terminator `"#`
+            return j > i + 2 && bytes.get(j + 1) != Some(&b'#');
+        }
+        j += 1;
+    }
+    false
+}
+
 /// Matches Power Query quoted step identifiers like `#"Changed Type"` while excluding Rust `r#"..."#`.
 fn has_power_query_quoted_ident(s: &str) -> bool {
     let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 2 < bytes.len() {
-        if bytes[i] == b'#' && bytes[i + 1] == b'"' {
-            let preceded_by_raw_prefix = i > 0 && matches!(bytes[i - 1], b'r' | b'b' | b'c');
-            if !preceded_by_raw_prefix {
-                let mut j = i + 2;
-                while j < bytes.len() && bytes[j] != b'\n' {
-                    if bytes[j] == b'"' {
-                        if bytes.get(j + 1) == Some(&b'"') {
-                            j += 2;
-                            continue;
-                        }
-                        // Ensure there is at least one char inside and not Rust raw string terminator `"#`
-                        if j > i + 2 && bytes.get(j + 1) != Some(&b'#') {
-                            return true;
-                        }
-                        break;
-                    }
-                    j += 1;
-                }
-            }
-        }
-        i += 1;
-    }
-    false
+    bytes.len() > 2 && (0..bytes.len() - 2).any(|i| is_pq_quoted_ident_at(bytes, i))
 }
 
 fn has_power_query_let_in(expr: &str) -> bool {
@@ -912,25 +909,27 @@ fn is_power_query_snippet(trimmed: &str) -> bool {
     score >= 2
 }
 
+/// Returns true if `s` has a single-line `[...]` group starting at `open_idx`
+/// whose inner text contains at least one alphabetic character and no `;`.
+fn is_alpha_bracket_group_at(s: &str, open_idx: usize) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.get(open_idx) != Some(&b'[') {
+        return false;
+    }
+    let mut j = open_idx + 1;
+    while j < bytes.len() && !matches!(bytes[j], b']' | b'\n' | b'[') {
+        j += 1;
+    }
+    if j <= open_idx + 1 || bytes.get(j) != Some(&b']') {
+        return false;
+    }
+    let inner = &s[open_idx + 1..j];
+    inner.chars().any(char::is_alphabetic) && !inner.contains(';')
+}
+
 fn has_bracketed_field(s: &str) -> bool {
     let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 2 < bytes.len() {
-        if bytes[i] == b'[' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' && bytes[j] != b'[' {
-                j += 1;
-            }
-            if j > i + 1 && bytes.get(j) == Some(&b']') {
-                let inner = &s[i + 1..j];
-                if inner.chars().any(char::is_alphabetic) && !inner.contains(';') {
-                    return true;
-                }
-            }
-        }
-        i += 1;
-    }
-    false
+    bytes.len() > 2 && (0..bytes.len() - 2).any(|i| is_alpha_bracket_group_at(s, i))
 }
 
 /// DAX-exclusive functions (virtually never appear as standalone calls in other languages).
@@ -1057,58 +1056,71 @@ const DAX_GENERIC_FUNCTIONS: &[&str] = &[
     "LEN",
 ];
 
+fn has_nonempty_bracket_at(bytes: &[u8], open_idx: usize) -> bool {
+    if bytes.get(open_idx) != Some(&b'[') {
+        return false;
+    }
+    let mut k = open_idx + 1;
+    while k < bytes.len() && bytes[k] != b']' && bytes[k] != b'\n' {
+        k += 1;
+    }
+    k > open_idx + 1 && bytes.get(k) == Some(&b']')
+}
+
+fn is_quoted_dax_col_ref_at(bytes: &[u8], i: usize) -> bool {
+    if bytes[i] != b'\'' {
+        return false;
+    }
+    let mut j = i + 1;
+    while j < bytes.len() && bytes[j] != b'\n' {
+        if bytes[j] == b'\'' {
+            if bytes.get(j + 1) == Some(&b'\'') {
+                j += 2;
+                continue;
+            }
+            return j > i + 1 && has_nonempty_bracket_at(bytes, j + 1);
+        }
+        j += 1;
+    }
+    false
+}
+
 /// Matches `'Table Name'[Column]` single-quoted table references unique to DAX.
 fn has_quoted_dax_col_ref(s: &str) -> bool {
     let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 4 < bytes.len() {
-        if bytes[i] == b'\'' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != b'\n' {
-                if bytes[j] == b'\'' {
-                    if bytes.get(j + 1) == Some(&b'\'') {
-                        j += 2;
-                        continue;
-                    }
-                    if j > i + 1 && bytes.get(j + 1) == Some(&b'[') {
-                        let mut k = j + 2;
-                        while k < bytes.len() && bytes[k] != b']' && bytes[k] != b'\n' {
-                            k += 1;
-                        }
-                        if k > j + 2 && bytes.get(k) == Some(&b']') {
-                            return true;
-                        }
-                    }
-                    break;
-                }
-                j += 1;
-            }
-        }
-        i += 1;
-    }
-    false
+    bytes.len() > 4 && (0..bytes.len() - 4).any(|i| is_quoted_dax_col_ref_at(bytes, i))
 }
 
 /// Matches unquoted `Table[Column]` references where `Column` contains at least one letter.
 fn has_unquoted_dax_col_ref(s: &str) -> bool {
     let bytes = s.as_bytes();
-    let mut i = 0;
-    while i + 3 < bytes.len() {
-        if bytes[i] == b'[' && i > 0 && is_ascii_ident_byte(bytes[i - 1]) {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' && bytes[j] != b'[' {
-                j += 1;
-            }
-            if j > i + 1 && bytes.get(j) == Some(&b']') {
-                let inner = &s[i + 1..j];
-                if inner.chars().any(char::is_alphabetic) && !inner.contains(';') {
-                    return true;
-                }
-            }
-        }
-        i += 1;
+    bytes.len() > 3
+        && (1..bytes.len() - 3)
+            .any(|i| is_ascii_ident_byte(bytes[i - 1]) && is_alpha_bracket_group_at(s, i))
+}
+
+fn dax_var_assign_end(hb: &[u8], i: usize) -> Option<usize> {
+    if !hb[i..i + 3].eq_ignore_ascii_case(b"VAR")
+        || (i > 0 && is_ascii_ident_byte(hb[i - 1]))
+        || !hb.get(i + 3).is_some_and(u8::is_ascii_whitespace)
+    {
+        return None;
     }
-    false
+    let mut j = i + 4;
+    while j < hb.len() && matches!(hb[j], b' ' | b'\t') {
+        j += 1;
+    }
+    let ident_start = j;
+    while j < hb.len() && is_ascii_ident_byte(hb[j]) {
+        j += 1;
+    }
+    if j == ident_start {
+        return None;
+    }
+    while j < hb.len() && matches!(hb[j], b' ' | b'\t') {
+        j += 1;
+    }
+    (hb.get(j) == Some(&b'=') && hb.get(j + 1) != Some(&b'=')).then_some(j + 1)
 }
 
 /// Matches DAX `VAR <name> = ... RETURN ...` blocks while excluding JS `var x = 1; return x;`.
@@ -1117,38 +1129,11 @@ fn has_dax_var_return(s: &str) -> bool {
         return false;
     }
     let hb = s.as_bytes();
-    let mut i = 0;
-    let mut found_var_assign = false;
-    while i + 5 < hb.len() {
-        if hb[i..i + 3].eq_ignore_ascii_case(b"VAR")
-            && (i == 0 || !is_ascii_ident_byte(hb[i - 1]))
-            && hb.get(i + 3).is_some_and(u8::is_ascii_whitespace)
-        {
-            let mut j = i + 4;
-            while j < hb.len() && matches!(hb[j], b' ' | b'\t') {
-                j += 1;
-            }
-            let ident_start = j;
-            while j < hb.len() && is_ascii_ident_byte(hb[j]) {
-                j += 1;
-            }
-            if j > ident_start {
-                while j < hb.len() && matches!(hb[j], b' ' | b'\t') {
-                    j += 1;
-                }
-                if hb.get(j) == Some(&b'=') && hb.get(j + 1) != Some(&b'=') {
-                    found_var_assign = true;
-                    // Look for RETURN after this VAR assignment
-                    if contains_word_ci(&s[j + 1..], "RETURN") {
-                        return true;
-                    }
-                }
-            }
-        }
-        i += 1;
-    }
-    let _ = found_var_assign;
-    false
+    hb.len() > 5
+        && (0..hb.len() - 5).any(|i| {
+            dax_var_assign_end(hb, i)
+                .is_some_and(|after_eq| contains_word_ci(&s[after_eq..], "RETURN"))
+        })
 }
 
 fn is_dax_snippet(trimmed: &str) -> bool {
@@ -1405,6 +1390,133 @@ fn scan_quoted_span(bytes: &[u8], start: usize, quote: u8) -> usize {
     bytes.len()
 }
 
+fn scan_powerbi_comment(text: &str, bytes: &[u8], i: usize, is_dax: bool) -> Option<usize> {
+    let b = bytes[i];
+    let next = bytes.get(i + 1).copied();
+    if (b == b'/' && next == Some(b'/')) || (is_dax && b == b'-' && next == Some(b'-')) {
+        return Some(text[i..].find('\n').map_or(bytes.len(), |off| i + off));
+    }
+    if b == b'/' && next == Some(b'*') {
+        return Some(
+            text[i + 2..]
+                .find("*/")
+                .map_or(bytes.len(), |off| i + 2 + off + 2),
+        );
+    }
+    None
+}
+
+fn scan_powerbi_ref_or_string(
+    bytes: &[u8],
+    i: usize,
+    is_dax: bool,
+) -> Option<(usize, PowerBiTokenKind)> {
+    let b = bytes[i];
+    if b == b'"' {
+        return Some((scan_quoted_span(bytes, i, b'"'), PowerBiTokenKind::String));
+    }
+    if is_dax && b == b'\'' {
+        return Some((
+            scan_quoted_span(bytes, i, b'\''),
+            PowerBiTokenKind::Reference,
+        ));
+    }
+    if !is_dax && b == b'#' {
+        if bytes.get(i + 1) == Some(&b'"') {
+            return Some((
+                scan_quoted_span(bytes, i + 1, b'"'),
+                PowerBiTokenKind::Reference,
+            ));
+        }
+        if bytes.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            return Some((j, PowerBiTokenKind::Reference));
+        }
+    }
+    if b == b'[' {
+        let mut j = i + 1;
+        while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' {
+            j += 1;
+        }
+        let close = if bytes.get(j) == Some(&b']') {
+            j + 1
+        } else {
+            i + 1
+        };
+        return Some((close, PowerBiTokenKind::Reference));
+    }
+    None
+}
+
+fn scan_powerbi_word(
+    text: &str,
+    bytes: &[u8],
+    i: usize,
+    is_dax: bool,
+) -> (usize, PowerBiTokenKind) {
+    let mut j = i + 1;
+    while j < bytes.len() && is_ascii_ident_byte(bytes[j]) {
+        j += 1;
+    }
+    // Allow dotted identifiers like `Table.SelectRows` (PQ) or `STDEVX.P` (DAX)
+    if bytes.get(j) == Some(&b'.') && bytes.get(j + 1).is_some_and(u8::is_ascii_alphabetic) {
+        let mut k = j + 2;
+        while k < bytes.len() && is_ascii_ident_byte(bytes[k]) {
+            k += 1;
+        }
+        let kind = if !is_dax && text[i..k].ends_with(".Type") {
+            PowerBiTokenKind::Keyword
+        } else {
+            PowerBiTokenKind::Function
+        };
+        return (k, kind);
+    }
+
+    let word = &text[i..j];
+    let mut look = j;
+    while look < bytes.len() && matches!(bytes[look], b' ' | b'\t') {
+        look += 1;
+    }
+    let kind = if (is_dax && is_dax_keyword(word)) || (!is_dax && is_pq_keyword(word)) {
+        PowerBiTokenKind::Keyword
+    } else if bytes.get(look) == Some(&b'(') {
+        PowerBiTokenKind::Function
+    } else {
+        PowerBiTokenKind::Plain
+    };
+    (j, kind)
+}
+
+fn scan_powerbi_token(
+    text: &str,
+    bytes: &[u8],
+    i: usize,
+    is_dax: bool,
+) -> (usize, PowerBiTokenKind) {
+    if let Some(end) = scan_powerbi_comment(text, bytes, i, is_dax) {
+        return (end, PowerBiTokenKind::Comment);
+    }
+    if let Some(tok) = scan_powerbi_ref_or_string(bytes, i, is_dax) {
+        return tok;
+    }
+    let b = bytes[i];
+    if b.is_ascii_digit() {
+        let mut j = i + 1;
+        while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
+            j += 1;
+        }
+        return (j, PowerBiTokenKind::Number);
+    }
+    if b.is_ascii_alphabetic() || b == b'_' {
+        return scan_powerbi_word(text, bytes, i, is_dax);
+    }
+    let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+    (i + ch_len, PowerBiTokenKind::Plain)
+}
+
 /// Lightweight, zero-dependency in-tree syntax highlighter for DAX (`is_dax = true`)
 /// and Power Query M (`is_dax = false`).
 fn highlight_powerbi(style: &egui::Style, text: &str, is_dax: bool) -> egui::text::LayoutJob {
@@ -1415,93 +1527,7 @@ fn highlight_powerbi(style: &egui::Style, text: &str, is_dax: bool) -> egui::tex
     let mut i = 0;
 
     while i < bytes.len() {
-        let b = bytes[i];
-        let (end, kind) = if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            let nl = text[i..].find('\n').map_or(bytes.len(), |off| i + off);
-            (nl, PowerBiTokenKind::Comment)
-        } else if is_dax && b == b'-' && bytes.get(i + 1) == Some(&b'-') {
-            let nl = text[i..].find('\n').map_or(bytes.len(), |off| i + off);
-            (nl, PowerBiTokenKind::Comment)
-        } else if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let close = text[i + 2..]
-                .find("*/")
-                .map_or(bytes.len(), |off| i + 2 + off + 2);
-            (close, PowerBiTokenKind::Comment)
-        } else if b == b'"' {
-            (scan_quoted_span(bytes, i, b'"'), PowerBiTokenKind::String)
-        } else if is_dax && b == b'\'' {
-            (
-                scan_quoted_span(bytes, i, b'\''),
-                PowerBiTokenKind::Reference,
-            )
-        } else if !is_dax && b == b'#' && bytes.get(i + 1) == Some(&b'"') {
-            (
-                scan_quoted_span(bytes, i + 1, b'"'),
-                PowerBiTokenKind::Reference,
-            )
-        } else if !is_dax && b == b'#' && bytes.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
-            let mut j = i + 2;
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            (j, PowerBiTokenKind::Reference)
-        } else if b == b'[' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' {
-                j += 1;
-            }
-            let close = if bytes.get(j) == Some(&b']') {
-                j + 1
-            } else {
-                i + 1
-            };
-            (close, PowerBiTokenKind::Reference)
-        } else if b.is_ascii_digit() {
-            let mut j = i + 1;
-            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
-                j += 1;
-            }
-            (j, PowerBiTokenKind::Number)
-        } else if b.is_ascii_alphabetic() || b == b'_' {
-            let mut j = i + 1;
-            while j < bytes.len() && is_ascii_ident_byte(bytes[j]) {
-                j += 1;
-            }
-            // Allow dotted identifiers like `Table.SelectRows` (PQ) or `STDEVX.P` (DAX)
-            if bytes.get(j) == Some(&b'.') && bytes.get(j + 1).is_some_and(u8::is_ascii_alphabetic)
-            {
-                let mut k = j + 2;
-                while k < bytes.len() && is_ascii_ident_byte(bytes[k]) {
-                    k += 1;
-                }
-                let dotted = &text[i..k];
-                let kind = if !is_dax && dotted.ends_with(".Type") {
-                    PowerBiTokenKind::Keyword
-                } else {
-                    PowerBiTokenKind::Function
-                };
-                (k, kind)
-            } else {
-                let word = &text[i..j];
-                let mut look = j;
-                while look < bytes.len() && matches!(bytes[look], b' ' | b'\t') {
-                    look += 1;
-                }
-                let is_call = bytes.get(look) == Some(&b'(');
-                let kind = if (is_dax && is_dax_keyword(word)) || (!is_dax && is_pq_keyword(word)) {
-                    PowerBiTokenKind::Keyword
-                } else if is_call {
-                    PowerBiTokenKind::Function
-                } else {
-                    PowerBiTokenKind::Plain
-                };
-                (j, kind)
-            }
-        } else {
-            let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
-            (i + ch_len, PowerBiTokenKind::Plain)
-        };
-
+        let (end, kind) = scan_powerbi_token(text, bytes, i, is_dax);
         let color = powerbi_token_color(kind, dark);
         push_colored_span(&mut job, &font_id, &text[i..end], color);
         i = end;

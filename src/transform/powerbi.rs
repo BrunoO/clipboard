@@ -71,101 +71,115 @@ enum DaxTok {
     Other(String),
 }
 
+fn scan_dax_comment_or_literal(input: &str, bytes: &[u8], i: usize) -> Option<(usize, DaxTok)> {
+    let b = bytes[i];
+    let next = bytes.get(i + 1).copied();
+    if (b == b'-' && next == Some(b'-')) || (b == b'/' && next == Some(b'/')) {
+        let end = input[i..].find('\n').map_or(bytes.len(), |off| i + off);
+        return Some((end, DaxTok::Comment(input[i..end].trim_end().to_string())));
+    }
+    if b == b'/' && next == Some(b'*') {
+        let end = input[i + 2..]
+            .find("*/")
+            .map_or(bytes.len(), |off| i + 2 + off + 2);
+        return Some((end, DaxTok::Comment(input[i..end].to_string())));
+    }
+    if b == b'"' {
+        let end = scan_quoted(bytes, i, b'"');
+        return Some((end, DaxTok::StringLit(input[i..end].to_string())));
+    }
+    if b == b'\'' {
+        let end = scan_quoted(bytes, i, b'\'');
+        return Some((end, DaxTok::QuotedRef(input[i..end].to_string())));
+    }
+    if b == b'[' {
+        let mut j = i + 1;
+        while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' {
+            j += 1;
+        }
+        let end = if bytes.get(j) == Some(&b']') {
+            j + 1
+        } else {
+            j
+        };
+        return Some((end, DaxTok::BracketRef(input[i..end].to_string())));
+    }
+    None
+}
+
+fn scan_dax_punct_or_op(input: &str, bytes: &[u8], i: usize) -> Option<(usize, DaxTok)> {
+    let b = bytes[i];
+    let single = match b {
+        b'(' => Some(DaxTok::LParen),
+        b')' => Some(DaxTok::RParen),
+        b'{' => Some(DaxTok::LBrace),
+        b'}' => Some(DaxTok::RBrace),
+        b',' | b';' => Some(DaxTok::Sep(b as char)),
+        _ => None,
+    };
+    if let Some(tok) = single {
+        return Some((i + 1, tok));
+    }
+    if matches!(
+        (b, bytes.get(i + 1).copied()),
+        (b'<', Some(b'>' | b'='))
+            | (b'>' | b'=', Some(b'='))
+            | (b'&', Some(b'&'))
+            | (b'|', Some(b'|'))
+    ) {
+        return Some((i + 2, DaxTok::Op(input[i..i + 2].to_string())));
+    }
+    if matches!(
+        b,
+        b'=' | b'+' | b'-' | b'*' | b'/' | b'&' | b'<' | b'>' | b'^'
+    ) {
+        return Some((i + 1, DaxTok::Op(input[i..=i].to_string())));
+    }
+    None
+}
+
+fn scan_dax_token(input: &str, bytes: &[u8], i: usize) -> (usize, DaxTok) {
+    if let Some(tok) = scan_dax_comment_or_literal(input, bytes, i) {
+        return tok;
+    }
+    if let Some(tok) = scan_dax_punct_or_op(input, bytes, i) {
+        return tok;
+    }
+    let b = bytes[i];
+    if b.is_ascii_digit() {
+        let mut j = i + 1;
+        while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
+            j += 1;
+        }
+        return (j, DaxTok::Number(input[i..j].to_string()));
+    }
+    if b.is_ascii_alphabetic() || b == b'_' {
+        let mut j = i + 1;
+        while j < bytes.len()
+            && (is_ident_byte(bytes[j])
+                || (bytes[j] == b'.' && bytes.get(j + 1).is_some_and(u8::is_ascii_alphabetic)))
+        {
+            j += 1;
+        }
+        return (j, DaxTok::Word(input[i..j].to_string()));
+    }
+    let ch_len = input[i..].chars().next().map_or(1, char::len_utf8);
+    (i + ch_len, DaxTok::Other(input[i..i + ch_len].to_string()))
+}
+
 fn tokenize_dax(input: &str) -> Vec<DaxTok> {
     let bytes = input.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
 
     while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_whitespace() {
+        if bytes[i].is_ascii_whitespace() {
             i += 1;
             continue;
         }
-        if (b == b'-' && bytes.get(i + 1) == Some(&b'-'))
-            || (b == b'/' && bytes.get(i + 1) == Some(&b'/'))
-        {
-            let end = input[i..].find('\n').map_or(bytes.len(), |off| i + off);
-            tokens.push(DaxTok::Comment(input[i..end].trim_end().to_string()));
-            i = end;
-        } else if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            let end = input[i + 2..]
-                .find("*/")
-                .map_or(bytes.len(), |off| i + 2 + off + 2);
-            tokens.push(DaxTok::Comment(input[i..end].to_string()));
-            i = end;
-        } else if b == b'"' {
-            let end = scan_quoted(bytes, i, b'"');
-            tokens.push(DaxTok::StringLit(input[i..end].to_string()));
-            i = end;
-        } else if b == b'\'' {
-            let end = scan_quoted(bytes, i, b'\'');
-            tokens.push(DaxTok::QuotedRef(input[i..end].to_string()));
-            i = end;
-        } else if b == b'[' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != b']' && bytes[j] != b'\n' {
-                j += 1;
-            }
-            let end = if bytes.get(j) == Some(&b']') {
-                j + 1
-            } else {
-                j
-            };
-            tokens.push(DaxTok::BracketRef(input[i..end].to_string()));
-            i = end;
-        } else if b == b'(' {
-            tokens.push(DaxTok::LParen);
-            i += 1;
-        } else if b == b')' {
-            tokens.push(DaxTok::RParen);
-            i += 1;
-        } else if b == b'{' {
-            tokens.push(DaxTok::LBrace);
-            i += 1;
-        } else if b == b'}' {
-            tokens.push(DaxTok::RBrace);
-            i += 1;
-        } else if b == b',' || b == b';' {
-            tokens.push(DaxTok::Sep(b as char));
-            i += 1;
-        } else if matches!(
-            (b, bytes.get(i + 1).copied()),
-            (b'<', Some(b'>' | b'='))
-                | (b'>' | b'=', Some(b'='))
-                | (b'&', Some(b'&'))
-                | (b'|', Some(b'|'))
-        ) {
-            tokens.push(DaxTok::Op(input[i..i + 2].to_string()));
-            i += 2;
-        } else if matches!(
-            b,
-            b'=' | b'+' | b'-' | b'*' | b'/' | b'&' | b'<' | b'>' | b'^'
-        ) {
-            tokens.push(DaxTok::Op(input[i..=i].to_string()));
-            i += 1;
-        } else if b.is_ascii_digit() {
-            let mut j = i + 1;
-            while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
-                j += 1;
-            }
-            tokens.push(DaxTok::Number(input[i..j].to_string()));
-            i = j;
-        } else if b.is_ascii_alphabetic() || b == b'_' {
-            let mut j = i + 1;
-            while j < bytes.len()
-                && (is_ident_byte(bytes[j])
-                    || (bytes[j] == b'.' && bytes.get(j + 1).is_some_and(u8::is_ascii_alphabetic)))
-            {
-                j += 1;
-            }
-            tokens.push(DaxTok::Word(input[i..j].to_string()));
-            i = j;
-        } else {
-            let ch_len = input[i..].chars().next().map_or(1, char::len_utf8);
-            tokens.push(DaxTok::Other(input[i..i + ch_len].to_string()));
-            i += ch_len;
-        }
+        let (next_i, tok) = scan_dax_token(input, bytes, i);
+        tokens.push(tok);
+        i = next_i;
     }
 
     tokens
@@ -311,6 +325,38 @@ impl DaxFormatter {
         }
     }
 
+    fn push_spaced(&mut self, text: &str, at_line_start: bool, suppress_space: bool) {
+        if at_line_start {
+            push_indent(&mut self.out, self.indent);
+        } else if !suppress_space && !self.out.ends_with(' ') {
+            self.out.push(' ');
+        }
+        self.out.push_str(text);
+    }
+
+    fn push_word(
+        &mut self,
+        w: &str,
+        prev: Option<&DaxTok>,
+        next: Option<&DaxTok>,
+        at_line_start: bool,
+    ) {
+        let is_call = matches!(next, Some(DaxTok::LParen));
+        let upper = w.to_ascii_uppercase();
+        let rendered = if is_call || is_dax_keyword(w) {
+            upper.as_str()
+        } else {
+            w
+        };
+        if self.paren_expanded.is_empty()
+            && self.handle_top_level_keyword(upper.as_str(), rendered, next)
+        {
+            return;
+        }
+        let suppress_space = matches!(prev, Some(DaxTok::LParen | DaxTok::LBrace));
+        self.push_spaced(rendered, at_line_start, suppress_space);
+    }
+
     fn push_token(&mut self, tokens: &[DaxTok], idx: usize) {
         let tok = &tokens[idx];
         let prev = idx.checked_sub(1).and_then(|p| tokens.get(p));
@@ -327,35 +373,11 @@ impl DaxFormatter {
                 self.out.push_str(c);
                 self.out.push('\n');
             }
-            DaxTok::Word(w) => {
-                let is_call = matches!(next, Some(DaxTok::LParen));
-                let upper = w.to_ascii_uppercase();
-                let rendered = if is_call || is_dax_keyword(w) {
-                    upper.as_str()
-                } else {
-                    w.as_str()
-                };
-                if self.paren_expanded.is_empty()
-                    && self.handle_top_level_keyword(upper.as_str(), rendered, next)
-                {
-                    return;
-                }
-                if at_line_start {
-                    push_indent(&mut self.out, self.indent);
-                } else if !matches!(prev, Some(DaxTok::LParen | DaxTok::LBrace))
-                    && !self.out.ends_with(' ')
-                {
-                    self.out.push(' ');
-                }
-                self.out.push_str(rendered);
-            }
+            DaxTok::Word(w) => self.push_word(w, prev, next, at_line_start),
             DaxTok::LParen => {
                 let expand = should_expand_dax_parens(tokens, idx);
                 self.paren_expanded.push(expand);
-                if at_line_start {
-                    push_indent(&mut self.out, self.indent);
-                }
-                self.out.push('(');
+                self.push_spaced("(", at_line_start, true);
                 if expand {
                     self.indent += 1;
                     self.out.push('\n');
@@ -369,12 +391,7 @@ impl DaxFormatter {
                 self.out.push(')');
             }
             DaxTok::LBrace => {
-                if at_line_start {
-                    push_indent(&mut self.out, self.indent);
-                } else if !self.out.ends_with(' ') && !matches!(prev, Some(DaxTok::LParen)) {
-                    self.out.push(' ');
-                }
-                self.out.push_str("{ ");
+                self.push_spaced("{ ", at_line_start, matches!(prev, Some(DaxTok::LParen)));
             }
             DaxTok::RBrace => {
                 if !self.out.ends_with(' ') && !self.out.ends_with('\n') {
@@ -384,32 +401,23 @@ impl DaxFormatter {
             }
             DaxTok::Sep(ch) => {
                 self.out.push(*ch);
-                if self.paren_expanded.last().copied().unwrap_or(false) {
-                    self.out.push('\n');
+                let trailing = if self.paren_expanded.last().copied().unwrap_or(false) {
+                    '\n'
                 } else {
-                    self.out.push(' ');
-                }
+                    ' '
+                };
+                self.out.push(trailing);
             }
             DaxTok::Op(op) => self.push_op(op, prev, next, at_line_start),
             DaxTok::BracketRef(r) => {
-                if at_line_start {
-                    push_indent(&mut self.out, self.indent);
-                } else if !matches!(
+                let suppress = matches!(
                     prev,
                     Some(DaxTok::QuotedRef(_) | DaxTok::Word(_) | DaxTok::LParen)
-                ) && !self.out.ends_with(' ')
-                {
-                    self.out.push(' ');
-                }
-                self.out.push_str(r);
+                );
+                self.push_spaced(r, at_line_start, suppress);
             }
             DaxTok::StringLit(s) | DaxTok::QuotedRef(s) | DaxTok::Number(s) | DaxTok::Other(s) => {
-                if at_line_start {
-                    push_indent(&mut self.out, self.indent);
-                } else if !matches!(prev, Some(DaxTok::LParen)) && !self.out.ends_with(' ') {
-                    self.out.push(' ');
-                }
-                self.out.push_str(s);
+                self.push_spaced(s, at_line_start, matches!(prev, Some(DaxTok::LParen)));
             }
         }
     }
@@ -681,6 +689,62 @@ fn find_pq_let_start(input: &str) -> Option<usize> {
     None
 }
 
+fn skip_pq_comment_or_string(input: &str, bytes: &[u8], cur: usize) -> Option<usize> {
+    let b = bytes[cur];
+    let next = bytes.get(cur + 1).copied();
+    if b == b'/' && next == Some(b'/') {
+        return Some(
+            input[cur..]
+                .find('\n')
+                .map_or(bytes.len(), |off| cur + off + 1),
+        );
+    }
+    if b == b'/' && next == Some(b'*') {
+        return Some(
+            input[cur + 2..]
+                .find("*/")
+                .map_or(bytes.len(), |off| cur + 2 + off + 2),
+        );
+    }
+    if b == b'"' {
+        return Some(scan_quoted(bytes, cur, b'"'));
+    }
+    if b == b'#' && next == Some(b'"') {
+        return Some(scan_quoted(bytes, cur + 1, b'"'));
+    }
+    None
+}
+
+#[derive(Default)]
+struct PqDelimDepths {
+    paren: usize,
+    brace: usize,
+    bracket: usize,
+    let_nesting: usize,
+}
+
+impl PqDelimDepths {
+    const fn is_flat_delims(&self) -> bool {
+        self.paren == 0 && self.brace == 0 && self.bracket == 0
+    }
+
+    const fn is_top_level(&self) -> bool {
+        self.is_flat_delims() && self.let_nesting == 0
+    }
+
+    const fn update_delim(&mut self, b: u8) {
+        match b {
+            b'(' => self.paren += 1,
+            b')' => self.paren = self.paren.saturating_sub(1),
+            b'{' => self.brace += 1,
+            b'}' => self.brace = self.brace.saturating_sub(1),
+            b'[' => self.bracket += 1,
+            b']' => self.bracket = self.bracket.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
 /// Splits a Power Query `let ... in ...` block into prefix, bindings, and `in` expression at top-level depth.
 fn parse_pq_let_block(input: &str) -> Option<PqLetBlock> {
     let bytes = input.as_bytes();
@@ -688,78 +752,46 @@ fn parse_pq_let_block(input: &str) -> Option<PqLetBlock> {
     let prefix = input[..let_pos].trim().to_string();
     let body_start = let_pos + 3;
 
-    let mut depth_paren = 0_usize;
-    let mut depth_brace = 0_usize;
-    let mut depth_bracket = 0_usize;
-    let mut depth_let = 0_usize;
+    let mut depths = PqDelimDepths::default();
     let mut cur = body_start;
     let mut step_start = body_start;
     let mut raw_steps = Vec::new();
     let mut in_pos = None;
 
     while cur < bytes.len() {
+        if let Some(next_cur) = skip_pq_comment_or_string(input, bytes, cur) {
+            cur = next_cur;
+            continue;
+        }
         let b = bytes[cur];
-        if b == b'/' && bytes.get(cur + 1) == Some(&b'/') {
-            cur = input[cur..]
-                .find('\n')
-                .map_or(bytes.len(), |off| cur + off + 1);
+        if b == b',' && depths.is_top_level() {
+            raw_steps.push(input[step_start..cur].trim());
+            step_start = cur + 1;
+            cur += 1;
             continue;
         }
-        if b == b'/' && bytes.get(cur + 1) == Some(&b'*') {
-            cur = input[cur + 2..]
-                .find("*/")
-                .map_or(bytes.len(), |off| cur + 2 + off + 2);
-            continue;
-        }
-        if b == b'"' {
-            cur = scan_quoted(bytes, cur, b'"');
-            continue;
-        }
-        if b == b'#' && bytes.get(cur + 1) == Some(&b'"') {
-            cur = scan_quoted(bytes, cur + 1, b'"');
-            continue;
-        }
-
-        match b {
-            b'(' => depth_paren += 1,
-            b')' => depth_paren = depth_paren.saturating_sub(1),
-            b'{' => depth_brace += 1,
-            b'}' => depth_brace = depth_brace.saturating_sub(1),
-            b'[' => depth_bracket += 1,
-            b']' => depth_bracket = depth_bracket.saturating_sub(1),
-            b',' if depth_paren == 0
-                && depth_brace == 0
-                && depth_bracket == 0
-                && depth_let == 0 =>
-            {
-                raw_steps.push(input[step_start..cur].trim());
-                step_start = cur + 1;
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let mut end = cur + 1;
+            while end < bytes.len() && is_ident_byte(bytes[end]) {
+                end += 1;
             }
-            _ if b.is_ascii_alphabetic() || b == b'_' => {
-                let mut end = cur + 1;
-                while end < bytes.len() && is_ident_byte(bytes[end]) {
-                    end += 1;
-                }
-                let word = &input[cur..end];
-                if depth_paren == 0 && depth_brace == 0 && depth_bracket == 0 {
-                    if word == "let" {
-                        depth_let += 1;
-                    } else if word == "in" {
-                        if depth_let == 0 {
-                            raw_steps.push(input[step_start..cur].trim());
-                            in_pos = Some(end);
-                            break;
-                        }
-                        depth_let -= 1;
+            if depths.is_flat_delims() {
+                match &input[cur..end] {
+                    "let" => depths.let_nesting += 1,
+                    "in" if depths.let_nesting == 0 => {
+                        raw_steps.push(input[step_start..cur].trim());
+                        in_pos = Some(end);
+                        break;
                     }
+                    "in" => depths.let_nesting -= 1,
+                    _ => {}
                 }
-                cur = end;
-                continue;
             }
-            _ => {}
+            cur = end;
+            continue;
         }
-        let ch_len = input[cur..].chars().next().map_or(1, char::len_utf8);
-        cur += ch_len;
+        depths.update_delim(b);
+        cur += input[cur..].chars().next().map_or(1, char::len_utf8);
     }
 
     let in_end = in_pos?;
