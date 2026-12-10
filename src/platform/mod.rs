@@ -2341,7 +2341,7 @@ pub(crate) fn suggested_drag_filename(
     );
     match kind {
         crate::db::ItemKind::Code => {
-            let ext = code_lang.map_or("txt", crate::code::CodeLanguage::syntect_name);
+            let ext = code_lang.map_or("txt", crate::code::CodeLanguage::file_extension);
             format!("clipboard-snippet-{ts}.{ext}")
         }
         crate::db::ItemKind::Url => {
@@ -3065,6 +3065,26 @@ mod tests {
                 "url"
             ),
             "clipboard-snippet-20261201-204509.json"
+        );
+        assert_eq!(
+            suggested_drag_filename(
+                crate::db::ItemKind::Code,
+                Some(crate::code::CodeLanguage::Dax),
+                false,
+                now,
+                "url"
+            ),
+            "clipboard-snippet-20261201-204509.dax"
+        );
+        assert_eq!(
+            suggested_drag_filename(
+                crate::db::ItemKind::Code,
+                Some(crate::code::CodeLanguage::PowerQuery),
+                false,
+                now,
+                "url"
+            ),
+            "clipboard-snippet-20261201-204509.pq"
         );
         assert_eq!(
             suggested_drag_filename(crate::db::ItemKind::Code, None, false, now, "url"),
