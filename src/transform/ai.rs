@@ -349,8 +349,8 @@ fn match_windows_users_root(rest: &str) -> Option<usize> {
 }
 
 #[derive(Default)]
-struct RedactionStats {
-    secrets: usize,
+pub(super) struct RedactionStats {
+    pub(super) secrets: usize,
     ips: usize,
 }
 
@@ -360,7 +360,7 @@ pub(crate) fn redact_secrets(input: &str, redact_ips: bool) -> String {
     redact_secrets_counted(input, redact_ips).0
 }
 
-fn redact_secrets_counted(input: &str, redact_ips: bool) -> (String, RedactionStats) {
+pub(super) fn redact_secrets_counted(input: &str, redact_ips: bool) -> (String, RedactionStats) {
     let mut out_lines = Vec::new();
     let mut in_pem_block = false;
     let mut stats = RedactionStats::default();

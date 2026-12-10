@@ -794,3 +794,147 @@ fn test_excel_single_column_preserves_internal_empty_cells() {
     assert_eq!(cleaned.text, "A\n\nC");
     assert_eq!(cleaned.summary.as_deref(), Some("cleaned 2 cells"));
 }
+
+#[test]
+fn test_dax_prettify_formats_measure_and_var_return() {
+    let raw = "margin % = var rev = calculate(sum('Sales Fact'[Revenue]), 'Date'[Year] = 2026) return divide(rev, [Total Cost])";
+    let out = TextTransform::DaxPrettify.apply_with_summary(raw).unwrap();
+    assert!(out.text.contains("VAR rev = CALCULATE("));
+    assert!(out.text.contains("SUM('Sales Fact'[Revenue])"));
+    assert!(out.text.contains("'Date'[Year] = 2026"));
+    assert!(out.text.contains("RETURN\n"));
+    assert!(out.text.contains("DIVIDE(rev, [Total Cost])"));
+    assert!(out.summary.is_some());
+}
+
+#[test]
+fn test_dax_extract_refs_separates_columns_and_measures() {
+    let dax = "-- ignore [CommentRef]\nMargin % =\nVAR Rev = CALCULATE(SUM('Sales Fact'[Revenue]), Sales[Status] = \"Closed [Ignored]\")\nRETURN DIVIDE(Rev - [Total Cost], [Total Revenue])";
+    let out = TextTransform::DaxExtractRefs
+        .apply_with_summary(dax)
+        .unwrap();
+    assert!(out.text.contains("-- Columns (2)"));
+    assert!(out.text.contains("'Sales Fact'[Revenue]"));
+    assert!(out.text.contains("Sales[Status]"));
+    assert!(out.text.contains("-- Measures (2)"));
+    assert!(out.text.contains("[Total Cost]"));
+    assert!(out.text.contains("[Total Revenue]"));
+    assert!(!out.text.contains("CommentRef"));
+    assert!(!out.text.contains("Ignored"));
+    assert_eq!(out.summary.as_deref(), Some("2 columns, 2 measures"));
+}
+
+fn make_powerbi_item(content: &str) -> ClipboardItem {
+    ClipboardItem {
+        id: 42,
+        kind: ItemKind::Text,
+        content: content.to_string(),
+        width: None,
+        height: None,
+        created_at: "2026-12-10".to_string(),
+        embedded_colors: vec![],
+        file_refs: Vec::new(),
+        label: None,
+        notes: None,
+        is_pinned: false,
+        is_excel: false,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn test_dax_wrap_define_evaluate_measure_and_bare_expr() {
+    let named = "Total Sales = SUM(Sales[Amount])";
+    let out = TextTransform::DaxWrapDefineEvaluate
+        .apply_with_summary(named)
+        .unwrap();
+    assert!(out
+        .text
+        .starts_with("DEFINE\n    MEASURE 'Table'[Total Sales] =\n"));
+    assert!(out.text.contains("        SUM(Sales[Amount])"));
+    assert!(out.text.ends_with("EVALUATE\n    { [Total Sales] }"));
+    assert_eq!(out.summary.as_deref(), Some("wrapped [Total Sales]"));
+
+    let bare = "CALCULATE(SUM(Sales[Amount]), Sales[Year] = 2026)";
+    let bare_out = TextTransform::DaxWrapDefineEvaluate
+        .apply_with_summary(bare)
+        .unwrap();
+    assert!(bare_out.text.contains("MEASURE 'Table'[Measure] ="));
+    assert!(bare_out.text.ends_with("EVALUATE\n    { [Measure] }"));
+
+    // Existing EVALUATE query is rejected and not applicable
+    let query = "EVALUATE SUMMARIZECOLUMNS('Date'[Year], \"Sales\", [Total Sales])";
+    assert!(TextTransform::DaxWrapDefineEvaluate.apply(query).is_err());
+    let query_item = make_powerbi_item(query);
+    assert!(!TextTransform::DaxWrapDefineEvaluate.applies_to(&query_item));
+    assert!(TextTransform::DaxPrettify.applies_to(&query_item));
+}
+
+#[test]
+fn test_power_query_prettify_and_step_outline() {
+    let raw = "let Source = Sql.Database(\"srv\", \"db\"), #\"Filtered Rows\" = Table.SelectRows(Source, each [Amount] > 100), #\"Changed Type\" = Table.TransformColumnTypes(#\"Filtered Rows\", {{\"Amount\", Currency.Type}}) in #\"Changed Type\"";
+    let pretty = TextTransform::PowerQueryPrettify
+        .apply_with_summary(raw)
+        .unwrap();
+    assert!(pretty.text.starts_with("let\n    Source = Sql.Database("));
+    assert!(pretty
+        .text
+        .contains("\n    #\"Filtered Rows\" = Table.SelectRows("));
+    assert!(pretty.text.ends_with("\nin\n    #\"Changed Type\""));
+
+    let outline = TextTransform::PowerQueryStepOutline
+        .apply_with_summary(raw)
+        .unwrap();
+    assert_eq!(
+        outline.text,
+        "1. Source (Sql.Database)\n2. #\"Filtered Rows\" (Table.SelectRows)\n3. #\"Changed Type\" (Table.TransformColumnTypes)\n→ Output: #\"Changed Type\""
+    );
+    assert_eq!(outline.summary.as_deref(), Some("3 steps"));
+
+    // Single-step formula bar snippet has Prettify/Sanitize applicable, but not StepOutline
+    let single_step = make_powerbi_item("= Table.SelectRows(Source, each [Amount] > 100)");
+    assert!(TextTransform::PowerQueryPrettify.applies_to(&single_step));
+    assert!(TextTransform::PowerQuerySanitizeSources.applies_to(&single_step));
+    assert!(!TextTransform::PowerQueryStepOutline.applies_to(&single_step));
+}
+
+#[test]
+fn test_power_query_sanitize_sources() {
+    let pq = r#"let
+    SqlSrc = Sql.Database("prod-sql-01.corp.local", "FinanceDW"),
+    SpSrc = SharePoint.Files("https://contoso.sharepoint.com/sites/Finance"),
+    Local = Excel.Workbook(File.Contents("C:\Users\bruno\Documents\budget.xlsx"))
+in
+    SqlSrc"#;
+
+    let out = TextTransform::PowerQuerySanitizeSources
+        .apply_with_summary(pq)
+        .unwrap();
+    assert!(out
+        .text
+        .contains(r#"Sql.Database("<SERVER>", "<DATABASE>")"#));
+    assert!(out.text.contains(r#"SharePoint.Files("<SHAREPOINT_URL>")"#));
+    assert!(out.text.contains(r#"File.Contents("<FILE_PATH>")"#));
+    assert!(!out.text.contains("prod-sql-01"));
+    assert!(!out.text.contains("FinanceDW"));
+    assert!(!out.text.contains("contoso.sharepoint.com"));
+    assert!(!out.text.contains("budget.xlsx"));
+    assert_eq!(out.summary.as_deref(), Some("4 sources redacted"));
+}
+
+#[test]
+fn test_excel_to_power_query_table() {
+    let tsv =
+        "Customer Name\tAmount\tActive\tZip\nAlice \"A\"\t120.5\tTRUE\t00123\nBob\t\tfalse\t04567";
+    let item = make_powerbi_item(tsv);
+    assert!(TextTransform::ExcelToPowerQueryTable.applies_to(&item));
+
+    let out = TextTransform::ExcelToPowerQueryTable
+        .apply_with_summary(tsv)
+        .unwrap();
+    assert_eq!(
+        out.text,
+        "#table(\n    type table [#\"Customer Name\" = text, Amount = number, Active = logical, Zip = text],\n    {\n        {\"Alice \"\"A\"\"\", 120.5, true, \"00123\"},\n        {\"Bob\", null, false, \"04567\"}\n    }\n)"
+    );
+    assert_eq!(out.summary.as_deref(), Some("2 rows × 4 cols"));
+}

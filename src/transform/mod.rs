@@ -13,6 +13,7 @@ use crate::icons;
 mod ai;
 mod cleanup;
 mod excel;
+mod powerbi;
 mod text;
 
 #[cfg(test)]
@@ -35,6 +36,12 @@ use excel::{
     is_likely_tabular, list_to_excel_column_detailed, list_to_excel_row_detailed,
     markdown_table_to_excel_detailed, parse_markdown_table,
 };
+use powerbi::{
+    dax_extract_refs_detailed, dax_has_evaluate, dax_prettify_detailed,
+    dax_wrap_define_evaluate_detailed, excel_to_power_query_table_detailed,
+    power_query_prettify_detailed, power_query_sanitize_sources_detailed,
+    power_query_step_outline_detailed, pq_has_let_steps,
+};
 use text::{
     base64_decode, base64_encode, deduplicate_lines, has_tracking_params, is_json_heuristic,
     is_likely_base64_text, is_likely_file_path_list, join_with_comma, join_with_semicolon,
@@ -47,6 +54,7 @@ use text::{
 pub(crate) enum TransformCategory {
     AiPrompt,
     Excel,
+    PowerBi,
     Cleanup,
     Case,
     Lines,
@@ -61,6 +69,7 @@ impl TransformCategory {
         match self {
             Self::AiPrompt => "AI & Prompt",
             Self::Excel => "Excel / Table",
+            Self::PowerBi => "Power BI",
             Self::Cleanup => "Cleanup",
             Self::Case => "Case",
             Self::Lines => "Lines",
@@ -78,6 +87,9 @@ impl TransformCategory {
             }
             Self::Excel => {
                 "Transpose, clean, and deduplicate spreadsheet data, or convert lists and Markdown tables for Excel"
+            }
+            Self::PowerBi => {
+                "Format DAX and Power Query (M), extract references or step outlines, wrap DAX queries, and sanitize data sources"
             }
             Self::Cleanup => {
                 "Strip source formatting, unwrap hard line breaks, or collapse whitespace"
@@ -146,6 +158,15 @@ pub(crate) enum TextTransform {
     ListToExcelColumn,
     ListToExcelRow,
     MarkdownTableToExcel,
+    ExcelToPowerQueryTable,
+
+    // Power BI (DAX & Power Query)
+    DaxPrettify,
+    DaxExtractRefs,
+    DaxWrapDefineEvaluate,
+    PowerQueryPrettify,
+    PowerQuerySanitizeSources,
+    PowerQueryStepOutline,
 
     // Cleanup
     StripFormatting,
@@ -193,6 +214,14 @@ impl TextTransform {
         Self::ListToExcelColumn,
         Self::ListToExcelRow,
         Self::MarkdownTableToExcel,
+        Self::ExcelToPowerQueryTable,
+        // Power BI
+        Self::DaxPrettify,
+        Self::DaxExtractRefs,
+        Self::DaxWrapDefineEvaluate,
+        Self::PowerQueryPrettify,
+        Self::PowerQuerySanitizeSources,
+        Self::PowerQueryStepOutline,
         // Cleanup
         Self::StripFormatting,
         Self::UnwrapLines,
@@ -233,6 +262,23 @@ impl TextTransform {
             Self::ListToExcelColumn => ("list_to_excel_column", "List → Excel Column"),
             Self::ListToExcelRow => ("list_to_excel_row", "List → Excel Row"),
             Self::MarkdownTableToExcel => ("markdown_table_to_excel", "Markdown Table → Excel"),
+            Self::ExcelToPowerQueryTable => {
+                ("excel_to_power_query_table", "Table → Power Query #table")
+            }
+            Self::DaxPrettify => ("dax_prettify", "Format / Prettify DAX"),
+            Self::DaxExtractRefs => ("dax_extract_refs", "Extract DAX Columns & Measures"),
+            Self::DaxWrapDefineEvaluate => {
+                ("dax_wrap_define_evaluate", "Wrap as DAX DEFINE / EVALUATE")
+            }
+            Self::PowerQueryPrettify => ("power_query_prettify", "Format / Prettify Power Query"),
+            Self::PowerQuerySanitizeSources => (
+                "power_query_sanitize_sources",
+                "Sanitize Power Query Data Sources",
+            ),
+            Self::PowerQueryStepOutline => (
+                "power_query_step_outline",
+                "Extract Power Query Step Outline",
+            ),
             Self::StripFormatting => ("strip_formatting", "Strip Formatting"),
             Self::UnwrapLines => ("unwrap_lines", "Unwrap Hard Line Breaks"),
             Self::CollapseWhitespace => ("collapse_whitespace", "Collapse Whitespace"),
@@ -287,7 +333,14 @@ impl TextTransform {
             | Self::ExcelDeduplicateRows
             | Self::ListToExcelColumn
             | Self::ListToExcelRow
-            | Self::MarkdownTableToExcel => TransformCategory::Excel,
+            | Self::MarkdownTableToExcel
+            | Self::ExcelToPowerQueryTable => TransformCategory::Excel,
+            Self::DaxPrettify
+            | Self::DaxExtractRefs
+            | Self::DaxWrapDefineEvaluate
+            | Self::PowerQueryPrettify
+            | Self::PowerQuerySanitizeSources
+            | Self::PowerQueryStepOutline => TransformCategory::PowerBi,
             Self::StripFormatting | Self::UnwrapLines | Self::CollapseWhitespace => {
                 TransformCategory::Cleanup
             }
@@ -345,6 +398,27 @@ impl TextTransform {
             Self::MarkdownTableToExcel => {
                 "Convert a Markdown pipe table into tab-separated cells ready to paste into Excel"
             }
+            Self::ExcelToPowerQueryTable => {
+                "Convert a copied Excel, TSV, or CSV table into a Power Query #table(...) literal with inferred column types"
+            }
+            Self::DaxPrettify => {
+                "Format DAX offline with uppercase keywords, aligned VAR/RETURN blocks, and clean indentation"
+            }
+            Self::DaxExtractRefs => {
+                "Extract a sorted, deduplicated list of all 'Table'[Column] and [Measure] references in a DAX snippet"
+            }
+            Self::DaxWrapDefineEvaluate => {
+                "Wrap a DAX measure or expression in a ready-to-run DEFINE MEASURE ... EVALUATE query for DAX Studio"
+            }
+            Self::PowerQueryPrettify => {
+                "Format Power Query (M) let ... in blocks with clean 4-space step indentation"
+            }
+            Self::PowerQuerySanitizeSources => {
+                "Redact server names, databases, SharePoint URLs, local file paths, and secrets in Power Query scripts"
+            }
+            Self::PowerQueryStepOutline => {
+                "Extract a numbered pipeline outline of steps and operations from a Power Query let ... in script"
+            }
             Self::StripFormatting => {
                 "Strip HTML tags, Markdown syntax, ANSI escape codes, and zero-width characters"
             }
@@ -386,85 +460,49 @@ impl TextTransform {
     /// Confirmation toast message on successful copy.
     #[must_use]
     pub(crate) fn toast_success(self) -> String {
-        match self {
-            Self::PrepareCodeForAi => {
-                format!("{} Copied AI-ready code block to clipboard!", icons::CHECK)
-            }
-            Self::PrepareLogForAi => {
-                format!("{} Copied AI-ready log block to clipboard!", icons::CHECK)
-            }
-            Self::PrepareTableForAi => {
-                format!("{} Copied Markdown table to clipboard!", icons::CHECK)
-            }
-            Self::AddLineNumbers => {
-                format!("{} Copied numbered lines to clipboard!", icons::CHECK)
-            }
-            Self::ExcelTranspose => {
-                format!(
-                    "{} Copied transposed Excel cells to clipboard!",
-                    icons::CHECK
-                )
-            }
-            Self::ExcelTrimCleanCells => {
-                format!("{} Copied cleaned Excel cells to clipboard!", icons::CHECK)
-            }
-            Self::ExcelDeduplicateRows => {
-                format!(
-                    "{} Copied deduplicated Excel rows to clipboard!",
-                    icons::CHECK
-                )
-            }
-            Self::ListToExcelColumn => {
-                format!("{} Copied Excel column to clipboard!", icons::CHECK)
-            }
-            Self::ListToExcelRow => {
-                format!("{} Copied Excel row to clipboard!", icons::CHECK)
-            }
-            Self::MarkdownTableToExcel => {
-                format!("{} Copied Excel table to clipboard!", icons::CHECK)
-            }
-            Self::StripFormatting => {
-                format!("{} Copied raw plain text to clipboard!", icons::CHECK)
-            }
-            Self::UnwrapLines => format!("{} Copied unwrapped text to clipboard!", icons::CHECK),
-            Self::CollapseWhitespace => {
-                format!("{} Copied collapsed text to clipboard!", icons::CHECK)
-            }
-            Self::Uppercase => format!("{} Copied uppercase text to clipboard!", icons::CHECK),
-            Self::Lowercase => format!("{} Copied lowercase text to clipboard!", icons::CHECK),
-            Self::TitleCase => format!("{} Copied Title Case text to clipboard!", icons::CHECK),
-            Self::CamelCase => format!("{} Copied camelCase text to clipboard!", icons::CHECK),
-            Self::SnakeCase => format!("{} Copied snake_case text to clipboard!", icons::CHECK),
-            Self::KebabCase => format!("{} Copied kebab-case text to clipboard!", icons::CHECK),
-            Self::SortLinesAsc => format!("{} Copied sorted lines to clipboard!", icons::CHECK),
-            Self::DeduplicateLines => {
-                format!("{} Copied deduplicated lines to clipboard!", icons::CHECK)
-            }
-            Self::RemoveEmptyLines => {
-                format!("{} Copied text without empty lines!", icons::CHECK)
-            }
-            Self::JoinWithComma => {
-                format!("{} Copied comma-joined lines to clipboard!", icons::CHECK)
-            }
-            Self::JoinWithSemicolon => {
-                format!(
-                    "{} Copied semicolon-joined lines to clipboard!",
-                    icons::CHECK
-                )
-            }
-            Self::JsonPrettify => format!("{} Copied formatted JSON to clipboard!", icons::CHECK),
-            Self::JsonMinify => format!("{} Copied minified JSON to clipboard!", icons::CHECK),
-            Self::Base64Encode => {
-                format!("{} Copied Base64 encoded text to clipboard!", icons::CHECK)
-            }
-            Self::Base64Decode => {
-                format!("{} Copied Base64 decoded text to clipboard!", icons::CHECK)
-            }
-            Self::QuotePathForShell => {
-                format!("{} Copied shell-quoted path to clipboard!", icons::CHECK)
-            }
-            Self::StripTrackingParams => format!("{} Copied clean URL to clipboard!", icons::CHECK),
+        if self == Self::RemoveEmptyLines {
+            return format!("{} Copied text without empty lines!", icons::CHECK);
         }
+        let subject = match self {
+            Self::PrepareCodeForAi => "AI-ready code block",
+            Self::PrepareLogForAi => "AI-ready log block",
+            Self::PrepareTableForAi => "Markdown table",
+            Self::AddLineNumbers => "numbered lines",
+            Self::ExcelTranspose => "transposed Excel cells",
+            Self::ExcelTrimCleanCells => "cleaned Excel cells",
+            Self::ExcelDeduplicateRows => "deduplicated Excel rows",
+            Self::ListToExcelColumn => "Excel column",
+            Self::ListToExcelRow => "Excel row",
+            Self::MarkdownTableToExcel => "Excel table",
+            Self::ExcelToPowerQueryTable => "Power Query #table",
+            Self::DaxPrettify => "formatted DAX",
+            Self::DaxExtractRefs => "DAX references",
+            Self::DaxWrapDefineEvaluate => "DAX EVALUATE query",
+            Self::PowerQueryPrettify => "formatted Power Query",
+            Self::PowerQuerySanitizeSources => "sanitized Power Query",
+            Self::PowerQueryStepOutline => "Power Query step outline",
+            Self::StripFormatting => "raw plain text",
+            Self::UnwrapLines => "unwrapped text",
+            Self::CollapseWhitespace => "collapsed text",
+            Self::Uppercase => "uppercase text",
+            Self::Lowercase => "lowercase text",
+            Self::TitleCase => "Title Case text",
+            Self::CamelCase => "camelCase text",
+            Self::SnakeCase => "snake_case text",
+            Self::KebabCase => "kebab-case text",
+            Self::SortLinesAsc => "sorted lines",
+            Self::DeduplicateLines => "deduplicated lines",
+            Self::RemoveEmptyLines => unreachable!(),
+            Self::JoinWithComma => "comma-joined lines",
+            Self::JoinWithSemicolon => "semicolon-joined lines",
+            Self::JsonPrettify => "formatted JSON",
+            Self::JsonMinify => "minified JSON",
+            Self::Base64Encode => "Base64 encoded text",
+            Self::Base64Decode => "Base64 decoded text",
+            Self::QuotePathForShell => "shell-quoted path",
+            Self::StripTrackingParams => "clean URL",
+        };
+        format!("{} Copied {subject} to clipboard!", icons::CHECK)
     }
 
     /// Checks if this transform is applicable to the given clipboard item.
@@ -476,7 +514,7 @@ impl TextTransform {
         let text = &item.content;
         match self {
             Self::PrepareLogForAi => text.contains('\n') || text.contains('\x1b'),
-            Self::PrepareTableForAi => is_likely_tabular(text),
+            Self::PrepareTableForAi | Self::ExcelToPowerQueryTable => is_likely_tabular(text),
             Self::ExcelTranspose => is_excel_transposable(text, item.is_excel),
             Self::ExcelTrimCleanCells => is_excel_cleanable(text, item.is_excel),
             Self::ExcelDeduplicateRows => is_excel_deduplicatable(text, item.is_excel),
@@ -484,6 +522,20 @@ impl TextTransform {
                 !matches!(item.kind, ItemKind::Code | ItemKind::Url) && is_convertible_list(text)
             }
             Self::MarkdownTableToExcel => parse_markdown_table(text).is_some(),
+            Self::DaxPrettify | Self::DaxExtractRefs => {
+                item.code_language() == Some(crate::code::CodeLanguage::Dax)
+            }
+            Self::DaxWrapDefineEvaluate => {
+                item.code_language() == Some(crate::code::CodeLanguage::Dax)
+                    && !dax_has_evaluate(text)
+            }
+            Self::PowerQueryPrettify | Self::PowerQuerySanitizeSources => {
+                item.code_language() == Some(crate::code::CodeLanguage::PowerQuery)
+            }
+            Self::PowerQueryStepOutline => {
+                item.code_language() == Some(crate::code::CodeLanguage::PowerQuery)
+                    && pq_has_let_steps(text)
+            }
             Self::StripFormatting => has_strippable_formatting(item),
             Self::AddLineNumbers
             | Self::UnwrapLines
@@ -551,6 +603,30 @@ impl TextTransform {
             Self::MarkdownTableToExcel => {
                 format!("{} Copied Excel table ({summary})", icons::CHECK)
             }
+            Self::ExcelToPowerQueryTable => {
+                format!("{} Copied Power Query #table ({summary})", icons::CHECK)
+            }
+            Self::DaxPrettify => {
+                format!("{} Copied formatted DAX ({summary})", icons::CHECK)
+            }
+            Self::DaxExtractRefs => {
+                format!("{} Copied DAX references ({summary})", icons::CHECK)
+            }
+            Self::DaxWrapDefineEvaluate => {
+                format!("{} Copied DAX EVALUATE query ({summary})", icons::CHECK)
+            }
+            Self::PowerQueryPrettify => {
+                format!("{} Copied formatted Power Query ({summary})", icons::CHECK)
+            }
+            Self::PowerQuerySanitizeSources => {
+                format!("{} Copied sanitized Power Query ({summary})", icons::CHECK)
+            }
+            Self::PowerQueryStepOutline => {
+                format!(
+                    "{} Copied Power Query step outline ({summary})",
+                    icons::CHECK
+                )
+            }
             Self::QuotePathForShell => {
                 format!("{} Copied shell-quoted path ({summary})", icons::CHECK)
             }
@@ -571,6 +647,13 @@ impl TextTransform {
             Self::ListToExcelColumn => list_to_excel_column_detailed(input),
             Self::ListToExcelRow => list_to_excel_row_detailed(input),
             Self::MarkdownTableToExcel => markdown_table_to_excel_detailed(input),
+            Self::ExcelToPowerQueryTable => excel_to_power_query_table_detailed(input),
+            Self::DaxPrettify => Ok(dax_prettify_detailed(input)),
+            Self::DaxExtractRefs => dax_extract_refs_detailed(input),
+            Self::DaxWrapDefineEvaluate => dax_wrap_define_evaluate_detailed(input),
+            Self::PowerQueryPrettify => Ok(power_query_prettify_detailed(input)),
+            Self::PowerQuerySanitizeSources => Ok(power_query_sanitize_sources_detailed(input)),
+            Self::PowerQueryStepOutline => power_query_step_outline_detailed(input),
             Self::QuotePathForShell => Ok(quote_paths_for_shell_detailed(
                 input,
                 crate::platform::DEFAULT_SHELL_PATH_STYLE,
@@ -595,6 +678,17 @@ impl TextTransform {
             Self::ListToExcelColumn => list_to_excel_column_detailed(input).map(|o| o.text),
             Self::ListToExcelRow => list_to_excel_row_detailed(input).map(|o| o.text),
             Self::MarkdownTableToExcel => markdown_table_to_excel_detailed(input).map(|o| o.text),
+            Self::ExcelToPowerQueryTable => {
+                excel_to_power_query_table_detailed(input).map(|o| o.text)
+            }
+            Self::DaxPrettify => Ok(dax_prettify_detailed(input).text),
+            Self::DaxExtractRefs => dax_extract_refs_detailed(input).map(|o| o.text),
+            Self::DaxWrapDefineEvaluate => dax_wrap_define_evaluate_detailed(input).map(|o| o.text),
+            Self::PowerQueryPrettify => Ok(power_query_prettify_detailed(input).text),
+            Self::PowerQuerySanitizeSources => {
+                Ok(power_query_sanitize_sources_detailed(input).text)
+            }
+            Self::PowerQueryStepOutline => power_query_step_outline_detailed(input).map(|o| o.text),
             Self::StripFormatting => Ok(strip_source_formatting(input)),
             Self::UnwrapLines => Ok(unwrap_lines(input)),
             Self::CollapseWhitespace => Ok(collapse_whitespace(input)),

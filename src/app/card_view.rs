@@ -1126,20 +1126,40 @@ impl ClipboardApp {
                     .color(crate::theme::text_secondary(is_dark)),
             );
 
-            if lang == crate::code::CodeLanguage::Json {
+            if matches!(
+                lang,
+                crate::code::CodeLanguage::Json
+                    | crate::code::CodeLanguage::Dax
+                    | crate::code::CodeLanguage::PowerQuery
+            ) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let hover = match lang {
+                        crate::code::CodeLanguage::Dax => {
+                            "Copy formatted DAX with indentation and uppercase keywords"
+                        }
+                        crate::code::CodeLanguage::PowerQuery => {
+                            "Copy formatted Power Query (M) with clean step indentation"
+                        }
+                        _ => "Copy formatted JSON with indentation",
+                    };
                     if ui
                         .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
-                        .on_hover_text("Copy formatted JSON with indentation")
+                        .on_hover_text(hover)
                         .clicked()
                     {
-                        if let Some(pretty) = crate::code::format_json(&item.content) {
+                        let transform = match lang {
+                            crate::code::CodeLanguage::Dax => {
+                                crate::transform::TextTransform::DaxPrettify
+                            }
+                            crate::code::CodeLanguage::PowerQuery => {
+                                crate::transform::TextTransform::PowerQueryPrettify
+                            }
+                            _ => crate::transform::TextTransform::JsonPrettify,
+                        };
+                        if let Ok(out) = transform.apply_with_summary(&item.content) {
                             action = ItemAction::CopyTransformed {
-                                content: pretty,
-                                toast: format!(
-                                    "{} Copied formatted JSON to clipboard!",
-                                    icons::CHECK
-                                ),
+                                content: out.text,
+                                toast: transform.toast_for_output(out.summary.as_deref()),
                                 is_secret: item.kind == ItemKind::Secret,
                             };
                         }

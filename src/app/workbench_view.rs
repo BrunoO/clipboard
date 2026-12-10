@@ -12,6 +12,7 @@ const WORKBENCH_CATEGORIES: &[TransformCategory] = &[
     TransformCategory::Cleanup,
     TransformCategory::Developer,
     TransformCategory::Excel,
+    TransformCategory::PowerBi,
     TransformCategory::Lines,
     TransformCategory::Case,
     TransformCategory::Url,

@@ -921,6 +921,7 @@ fn parse_category_name(raw: &str) -> TransformCategory {
     match raw.to_ascii_lowercase().as_str() {
         "ai" | "ai & prompt" | "prompt" => TransformCategory::AiPrompt,
         "excel" | "excel / table" | "table" | "spreadsheet" => TransformCategory::Excel,
+        "powerbi" | "power bi" | "dax" | "powerquery" => TransformCategory::PowerBi,
         "cleanup" => TransformCategory::Cleanup,
         "case" => TransformCategory::Case,
         "lines" => TransformCategory::Lines,

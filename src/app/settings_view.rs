@@ -732,6 +732,7 @@ impl ClipboardApp {
         const CATEGORIES: &[crate::transform::TransformCategory] = &[
             crate::transform::TransformCategory::AiPrompt,
             crate::transform::TransformCategory::Excel,
+            crate::transform::TransformCategory::PowerBi,
             crate::transform::TransformCategory::Cleanup,
             crate::transform::TransformCategory::Case,
             crate::transform::TransformCategory::Lines,
