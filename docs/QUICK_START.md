@@ -48,9 +48,9 @@ when you no longer need it; it will not be added again.
   extracted text** in the same menu, or configure the index in
   **Settings → Vault & Security**.
 - **Code and text:** Open the `⋯` menu for tools such as formatting cleanup,
-  case changes, line operations, JSON formatting, Base64, URL cleanup, or
-  **Prepare for AI**. These make a copy of the transformed text; the saved
-  original stays unchanged. You can also bind a **Quick Transform** global
+  case changes, line operations, JSON/DAX/Power Query formatting, Base64, URL
+  cleanup, or **Prepare for AI**. These make a copy of the transformed text; the
+  saved original stays unchanged. You can also bind a **Quick Transform** global
   shortcut in **Settings → Global Shortcuts** (defaults to **Prepare Code for
   AI** for text, with an optional image script) to transform and auto-paste in
   one step.
