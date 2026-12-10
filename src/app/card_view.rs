@@ -1944,12 +1944,90 @@ impl ClipboardApp {
         }
     }
 
+    /// Computes an adaptive OCR snippet character budget based on the available pane width
+    /// and height so wide windows display substantially more extracted text.
+    #[must_use]
+    pub(super) fn ocr_snippet_char_budget(
+        pane_width: f32,
+        max_height: f32,
+        side_by_side: bool,
+    ) -> usize {
+        let chars_per_line = (pane_width.max(120.0) / 6.2).floor();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        if side_by_side {
+            let lines = (max_height.max(48.0) / 15.0).floor().clamp(3.0, 8.0);
+            let raw = (chars_per_line * lines * 0.88) as usize;
+            raw.clamp(80, 480)
+        } else {
+            let raw = (chars_per_line * 2.0) as usize;
+            raw.clamp(60, 200)
+        }
+    }
+
+    fn render_image_qr_section(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        qr_scan_results: &std::collections::HashMap<i64, super::QrScanStatus>,
+        search_query: &str,
+        is_dark: bool,
+    ) -> ItemAction {
+        if let Some(status) = qr_scan_results.get(&item.id) {
+            match status {
+                super::QrScanStatus::Scanning => {
+                    ui.label("Scanning QR codes…");
+                    ItemAction::None
+                }
+                super::QrScanStatus::Complete(payloads) if payloads.is_empty() => {
+                    ui.label("No QR code found.");
+                    ItemAction::None
+                }
+                super::QrScanStatus::Complete(payloads) => {
+                    Self::render_qr_payloads(ui, payloads, search_query, is_dark)
+                }
+                super::QrScanStatus::Failed => {
+                    ui.label("QR scan failed. Select Scan QR to try again.");
+                    ItemAction::None
+                }
+            }
+        } else if !item.qr_payloads.is_empty() {
+            Self::render_qr_payloads(ui, &item.qr_payloads, search_query, is_dark)
+        } else {
+            ItemAction::None
+        }
+    }
+
+    fn render_image_thumbnail(
+        ui: &mut egui::Ui,
+        texture: Option<&egui::TextureHandle>,
+        item: &ClipboardItem,
+        is_dark: bool,
+    ) {
+        if let Some(texture) = texture {
+            ui.add(egui::Image::new(texture).max_size(egui::vec2(340.0, 160.0)));
+            if let (Some(w), Some(h)) = (item.width, item.height) {
+                ui.label(
+                    egui::RichText::new(format!("{w} × {h} px"))
+                        .size(10.0)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+            }
+        } else {
+            ui.label(
+                egui::RichText::new("Failed to load image preview")
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+    }
+
     fn render_image_content(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState<'_>,
     ) -> ItemAction {
+        const SIDE_GAP: f32 = 12.0;
+        const MIN_SIDE_WIDTH: f32 = 180.0;
+
         let mut action = ItemAction::None;
         let preview_size = Self::image_preview_size(item.width, item.height);
         let preview_rect = egui::Rect::from_min_size(ui.cursor().min, preview_size);
@@ -1987,51 +2065,53 @@ impl ClipboardApp {
         let texture = render_ctx
             .texture_cache
             .get_or_load(item.id, render_ctx.db, render_ctx.ctx);
+        let qr_scan_results = render_ctx.qr_scan_results;
+        let search_query = render_ctx.search_query;
 
-        if let Some(texture) = texture {
-            ui.add(egui::Image::new(texture).max_size(egui::vec2(340.0, 160.0)));
+        let has_side_content = item.ocr_text.is_some()
+            || !item.qr_payloads.is_empty()
+            || qr_scan_results.contains_key(&item.id);
+        let right_width = ui.available_width() - preview_size.x - SIDE_GAP;
 
-            if let (Some(w), Some(h)) = (item.width, item.height) {
-                ui.label(
-                    egui::RichText::new(format!("{w} × {h} px"))
-                        .size(10.0)
-                        .color(crate::theme::text_secondary(state.is_dark)),
+        if has_side_content && right_width >= MIN_SIDE_WIDTH {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    Self::render_image_thumbnail(ui, texture, item, state.is_dark);
+                });
+                ui.add_space(SIDE_GAP);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right_width, preview_size.y),
+                    egui::Layout::top_down(egui::Align::LEFT),
+                    |ui| {
+                        let budget =
+                            Self::ocr_snippet_char_budget(right_width, preview_size.y, true);
+                        Self::render_image_index_badge(
+                            ui,
+                            item,
+                            search_query,
+                            state.is_dark,
+                            budget,
+                            true,
+                        );
+                        action = Self::render_image_qr_section(
+                            ui,
+                            item,
+                            qr_scan_results,
+                            search_query,
+                            state.is_dark,
+                        );
+                    },
                 );
-            }
+            });
         } else {
-            ui.label(
-                egui::RichText::new("Failed to load image preview")
-                    .color(crate::theme::text_secondary(state.is_dark)),
-            );
-        }
-
-        Self::render_image_index_badge(ui, item, render_ctx.search_query, state.is_dark);
-
-        if let Some(status) = render_ctx.qr_scan_results.get(&item.id) {
-            match status {
-                super::QrScanStatus::Scanning => {
-                    ui.label("Scanning QR codes…");
-                }
-                super::QrScanStatus::Complete(payloads) if payloads.is_empty() => {
-                    ui.label("No QR code found.");
-                }
-                super::QrScanStatus::Complete(payloads) => {
-                    action = Self::render_qr_payloads(
-                        ui,
-                        payloads,
-                        render_ctx.search_query,
-                        state.is_dark,
-                    );
-                }
-                super::QrScanStatus::Failed => {
-                    ui.label("QR scan failed. Select Scan QR to try again.");
-                }
-            }
-        } else if !item.qr_payloads.is_empty() {
-            action = Self::render_qr_payloads(
+            Self::render_image_thumbnail(ui, texture, item, state.is_dark);
+            let budget = Self::ocr_snippet_char_budget(ui.available_width(), 32.0, false);
+            Self::render_image_index_badge(ui, item, search_query, state.is_dark, budget, false);
+            action = Self::render_image_qr_section(
                 ui,
-                &item.qr_payloads,
-                render_ctx.search_query,
+                item,
+                qr_scan_results,
+                search_query,
                 state.is_dark,
             );
         }
@@ -2107,14 +2187,23 @@ impl ClipboardApp {
         Some(out)
     }
 
-    /// Computes the derived-text badge for an image card.
+    /// Computes the derived-text badge for an image card using the default 60-character cap.
     /// Suppresses any OCR snippet when `item.ocr_looks_secret` is set.
+    #[cfg(test)]
     pub(super) fn image_index_badge_parts(
         item: &ClipboardItem,
         search_query: &str,
     ) -> Option<ImageIndexBadge> {
-        const MAX_OCR_SNIPPET_CHARS: usize = 60;
+        Self::image_index_badge_parts_with_budget(item, search_query, 60)
+    }
 
+    /// Computes the derived-text badge for an image card with a caller-supplied character budget.
+    /// Suppresses any OCR snippet when `item.ocr_looks_secret` is set.
+    pub(super) fn image_index_badge_parts_with_budget(
+        item: &ClipboardItem,
+        search_query: &str,
+        max_chars: usize,
+    ) -> Option<ImageIndexBadge> {
         if item.ocr_text.is_none() && item.qr_payloads.is_empty() {
             return None;
         }
@@ -2129,7 +2218,7 @@ impl ClipboardApp {
         let snippet = item
             .ocr_text
             .as_deref()
-            .and_then(|text| Self::format_ocr_snippet(text, search_query, MAX_OCR_SNIPPET_CHARS));
+            .and_then(|text| Self::format_ocr_snippet(text, search_query, max_chars));
         let (label, is_ocr_snippet) =
             snippet.map_or_else(|| ("Searchable text".to_string(), false), |s| (s, true));
         Some(ImageIndexBadge {
@@ -2140,15 +2229,19 @@ impl ClipboardApp {
         })
     }
 
-    /// Shows a single-line OCR preview (or fallback badge) when this image has derived text,
-    /// with a warning disclosure and no snippet when OCR text looks like a credential.
+    /// Shows a responsive OCR preview (wrapped side-by-side when space allows, or compact stacked)
+    /// when this image has derived text, with a warning disclosure and no snippet when OCR text
+    /// looks like a credential.
     fn render_image_index_badge(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         search_query: &str,
         is_dark: bool,
+        max_chars: usize,
+        wrap_multiline: bool,
     ) {
-        let Some(badge) = Self::image_index_badge_parts(item, search_query) else {
+        let Some(badge) = Self::image_index_badge_parts_with_budget(item, search_query, max_chars)
+        else {
             return;
         };
         let color = if badge.is_warning {
@@ -2168,9 +2261,9 @@ impl ClipboardApp {
             highlight_query,
             egui::FontId::proportional(10.5),
             color,
-            None,
+            wrap_multiline.then_some(15.0),
             is_dark,
-            egui::TextWrapMode::Truncate,
+            egui::TextWrapMode::Wrap,
         );
     }
 
@@ -2410,5 +2503,26 @@ mod tests {
         let text = format!("{} İstanbul connection error", "İ".repeat(25));
         let snippet = ClipboardApp::format_ocr_snippet(&text, "connection", 30).unwrap();
         assert!(snippet.contains("connection"));
+    }
+
+    #[test]
+    fn test_ocr_snippet_budget_scales_with_width_and_side_by_side() {
+        let narrow_stacked = ClipboardApp::ocr_snippet_char_budget(260.0, 32.0, false);
+        let wide_stacked = ClipboardApp::ocr_snippet_char_budget(600.0, 32.0, false);
+        let side_medium = ClipboardApp::ocr_snippet_char_budget(240.0, 140.0, true);
+        let side_wide = ClipboardApp::ocr_snippet_char_budget(500.0, 160.0, true);
+
+        assert!(narrow_stacked >= 60);
+        assert!(wide_stacked > narrow_stacked);
+        assert!(side_medium >= 150);
+        assert!(side_wide > side_medium);
+        assert!(side_wide <= 480);
+
+        let long_ocr = "Line ".repeat(60);
+        let img = sample_image_item(Some(&long_ocr), false, Vec::new());
+        let short_badge = ClipboardApp::image_index_badge_parts_with_budget(&img, "", 60).unwrap();
+        let wide_badge =
+            ClipboardApp::image_index_badge_parts_with_budget(&img, "", side_wide).unwrap();
+        assert!(wide_badge.label.chars().count() > short_badge.label.chars().count());
     }
 }
