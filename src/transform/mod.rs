@@ -23,7 +23,7 @@ pub(crate) use ai::{add_line_numbers, dedent, redact_secrets, strip_local_paths}
 pub(crate) use cleanup::{
     format_preview_snippet, has_strippable_formatting, strip_ansi, strip_source_formatting,
 };
-pub(crate) use excel::extract_form_mode_cells;
+pub(crate) use excel::{extract_form_mode_cells, tabular_dimensions};
 pub(crate) use text::{collapse_whitespace, unwrap_lines};
 
 use ai::{

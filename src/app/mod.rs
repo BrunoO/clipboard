@@ -402,12 +402,13 @@ impl OcrWorker {
     }
 }
 
-/// Cached per-item code metadata so rendering code cards avoids re-running language
-/// detection (e.g. `serde_json` parsing) and full line counts every frame.
+/// Cached per-item code/table metadata so rendering cards avoids re-running language
+/// detection (e.g. `serde_json` parsing), tabular parsing, and full line counts every frame.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CodeCardMeta {
     pub(super) lang: Option<crate::code::CodeLanguage>,
     pub(super) line_count: usize,
+    pub(super) table_dims: Option<(usize, usize)>,
 }
 
 pub(crate) struct ClipboardApp {

@@ -52,21 +52,38 @@ pub(super) struct ImageIndexBadge {
 }
 
 impl ClipboardApp {
+    fn cached_card_meta(
+        item: &ClipboardItem,
+        cache: &mut std::collections::HashMap<i64, super::CodeCardMeta>,
+    ) -> Option<super::CodeCardMeta> {
+        matches!(item.kind, ItemKind::Code | ItemKind::Text).then(|| {
+            *cache.entry(item.id).or_insert_with(|| match item.kind {
+                ItemKind::Code => super::CodeCardMeta {
+                    lang: item.code_language(),
+                    line_count: item.content.lines().count(),
+                    table_dims: None,
+                },
+                ItemKind::Text => super::CodeCardMeta {
+                    lang: None,
+                    line_count: 0,
+                    table_dims: crate::transform::tabular_dimensions(&item.content, item.is_excel),
+                },
+                _ => super::CodeCardMeta {
+                    lang: None,
+                    line_count: 0,
+                    table_dims: None,
+                },
+            })
+        })
+    }
+
     fn render_item_card_inner(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState<'_>,
     ) -> ItemAction {
-        let code_meta = (item.kind == ItemKind::Code).then(|| {
-            *render_ctx
-                .code_meta_cache
-                .entry(item.id)
-                .or_insert_with(|| super::CodeCardMeta {
-                    lang: item.code_language(),
-                    line_count: item.content.lines().count(),
-                })
-        });
+        let code_meta = Self::cached_card_meta(item, render_ctx.code_meta_cache);
 
         let mut action = Self::render_item_header_with_stack(
             ui,
@@ -447,16 +464,40 @@ impl ClipboardApp {
     ) -> Option<String> {
         match item.kind {
             ItemKind::Text => {
+                let table_dims = code_meta.map_or_else(
+                    || crate::transform::tabular_dimensions(&item.content, item.is_excel),
+                    |meta| meta.table_dims,
+                );
                 let embedded = item.embedded_colors();
                 let color_hint = match embedded.len() {
-                    0 => None,
-                    1 => Some(format!("• {} 1 color", icons::PALETTE)),
-                    n => Some(format!("• {} {n} colors", icons::PALETTE)),
+                    0 => String::new(),
+                    1 => format!(" • {} 1 color", icons::PALETTE),
+                    n => format!(" • {} {n} colors", icons::PALETTE),
                 };
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Text);
-                crate::theme::render_pill_tag(ui, icons::FILE_TEXT, "Text", text_c, bg_c, stroke_c);
-                color_hint
+                if let Some((rows, cols)) = table_dims {
+                    let (text_c, bg_c, stroke_c) = crate::theme::table_pill_colors(is_dark);
+                    crate::theme::render_pill_tag(
+                        ui,
+                        icons::STACK,
+                        "Table",
+                        text_c,
+                        bg_c,
+                        stroke_c,
+                    );
+                    Some(format!("• {rows}×{cols}{color_hint}"))
+                } else {
+                    let (text_c, bg_c, stroke_c) =
+                        crate::theme::category_pill_colors(is_dark, ItemKind::Text);
+                    crate::theme::render_pill_tag(
+                        ui,
+                        icons::FILE_TEXT,
+                        "Text",
+                        text_c,
+                        bg_c,
+                        stroke_c,
+                    );
+                    (!color_hint.is_empty()).then(|| color_hint.trim_start().to_string())
+                }
             }
             ItemKind::Url => {
                 let host = item.url_host().unwrap_or_else(|| "link".to_string());

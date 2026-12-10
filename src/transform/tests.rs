@@ -938,3 +938,24 @@ fn test_excel_to_power_query_table() {
     );
     assert_eq!(out.summary.as_deref(), Some("2 rows × 4 cols"));
 }
+
+#[test]
+fn test_tabular_dimensions_for_table_badge() {
+    let gsheets = "07/09\tSaisissez\n08/09\tFormat > Mise en forme\n09/09\tPour trier";
+    assert_eq!(tabular_dimensions(gsheets, false), Some((3, 2)));
+
+    let transposed = "07/09\t08/09\t09/09\nSaisissez\tFormat > Mise en forme\tPour trier";
+    assert_eq!(tabular_dimensions(transposed, false), Some((2, 3)));
+
+    // Single-row / single-column require native Excel flag
+    assert_eq!(tabular_dimensions("A\tB\tC", false), None);
+    assert_eq!(tabular_dimensions("A\tB\tC", true), Some((1, 3)));
+    assert_eq!(tabular_dimensions("A\nB\nC", false), None);
+    assert_eq!(tabular_dimensions("A\nB\nC", true), Some((3, 1)));
+
+    // Plain prose is not a table
+    assert_eq!(
+        tabular_dimensions("Hello world, this is plain text.", false),
+        None
+    );
+}

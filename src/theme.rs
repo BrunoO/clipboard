@@ -643,6 +643,24 @@ pub(crate) const fn top_padding() -> f32 {
 // Pill & Badge UI Components
 // ---------------------------------------------------------------------------
 
+/// Emerald pill palette for tabular / spreadsheet `Text` cards (`Table` badge).
+#[must_use]
+pub(crate) const fn table_pill_colors(is_dark: bool) -> (Color32, Color32, Color32) {
+    if is_dark {
+        (
+            Color32::from_rgb(104, 224, 152),
+            Color32::from_rgb(18, 52, 34),
+            Color32::from_rgb(38, 112, 72),
+        )
+    } else {
+        (
+            Color32::from_rgb(16, 110, 58),
+            Color32::from_rgb(228, 247, 236),
+            Color32::from_rgb(156, 214, 180),
+        )
+    }
+}
+
 /// Computes distinct (`text_color`, `bg_tint`, `border_color`) for each category badge.
 #[must_use]
 pub(crate) const fn category_pill_colors(

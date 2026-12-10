@@ -9,6 +9,37 @@ pub(super) fn is_likely_tabular(text: &str) -> bool {
     parse_tabular_rows(text).is_some()
 }
 
+/// Returns `(rows, cols)` if `text` is a recognized spreadsheet/tabular snippet
+/// (multi-row TSV/CSV/semicolon table, or single-row/single-column native Excel copy).
+#[must_use]
+pub(crate) fn tabular_dimensions(text: &str, is_excel: bool) -> Option<(usize, usize)> {
+    if let Some(rows) = parse_tabular_rows(text) {
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        if rows.len() >= 2 && cols >= 2 {
+            return Some((rows.len(), cols));
+        }
+    }
+    if is_excel {
+        let normalized = strip_invisible_and_normalize_newlines(text);
+        let trimmed = normalized.trim_end_matches('\n');
+        if trimmed.is_empty() {
+            return None;
+        }
+        if !trimmed.contains('\n') && trimmed.contains('\t') {
+            let cols = trimmed.split('\t').count();
+            if cols >= 2 {
+                return Some((1, cols));
+            }
+        } else if !trimmed.contains('\t') && trimmed.contains('\n') {
+            let rows = trimmed.lines().count();
+            if rows >= 2 {
+                return Some((rows, 1));
+            }
+        }
+    }
+    None
+}
+
 /// Parses TSV (with RFC 4180 Excel quoting for embedded newlines/tabs/quotes), CSV, or
 /// semicolon-separated tabular rows (requiring at least 2 rows and 2 columns).
 pub(super) fn parse_tabular_rows(input: &str) -> Option<Vec<Vec<String>>> {
