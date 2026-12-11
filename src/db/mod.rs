@@ -272,6 +272,15 @@ impl SkipCaptureTarget {
     }
 }
 
+/// Transient signal recorded whenever the clipboard monitor observes an exact
+/// byte-for-byte duplicate of an existing history entry (either a consecutive
+/// re-copy of the newest entry or a promotion of an older entry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DuplicateCopyNotice {
+    pub(crate) item_id: i64,
+    pub(crate) repeat_count: u32,
+}
+
 struct DatabaseInner {
     conn: Mutex<Connection>,
     max_db_bytes: AtomicU64,
@@ -280,6 +289,7 @@ struct DatabaseInner {
     auto_detect_secrets: AtomicBool,
     record_source_app: AtomicBool,
     skip_capture: Mutex<Option<SkipCaptureTarget>>,
+    last_duplicate_copy: Mutex<Option<DuplicateCopyNotice>>,
 }
 
 /// Thread-safe handle to the encrypted `SQLCipher` database.
@@ -514,6 +524,7 @@ impl Database {
             auto_detect_secrets: AtomicBool::new(true),
             record_source_app: AtomicBool::new(true),
             skip_capture: Mutex::new(None),
+            last_duplicate_copy: Mutex::new(None),
         })))
     }
 
@@ -531,6 +542,48 @@ impl Database {
             crate::logging::log_message("WARN", "Skip-capture mutex recovered from poison");
             poisoned.into_inner()
         })
+    }
+
+    fn lock_duplicate_copy(&self) -> std::sync::MutexGuard<'_, Option<DuplicateCopyNotice>> {
+        self.0
+            .last_duplicate_copy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Records that the latest clipboard copy was byte-for-byte identical to `item_id`.
+    pub(crate) fn record_duplicate_copy(&self, item_id: i64) {
+        let mut guard = self.lock_duplicate_copy();
+        let next_count = match *guard {
+            Some(prev) if prev.item_id == item_id => prev.repeat_count.saturating_add(1),
+            _ => 1,
+        };
+        *guard = Some(DuplicateCopyNotice {
+            item_id,
+            repeat_count: next_count,
+        });
+    }
+
+    /// Clears the transient duplicate-copy badge (called when a distinct new item is captured).
+    pub(crate) fn clear_duplicate_copy(&self) {
+        *self.lock_duplicate_copy() = None;
+    }
+
+    /// Returns the most recent duplicate-copy notice, if any.
+    #[must_use]
+    pub(crate) fn last_duplicate_copy(&self) -> Option<DuplicateCopyNotice> {
+        *self.lock_duplicate_copy()
+    }
+
+    /// Returns the ID of the newest history row, if the table is non-empty.
+    pub(crate) fn latest_item_id(&self) -> Result<Option<i64>, rusqlite::Error> {
+        let conn = self.lock_conn();
+        conn.query_row(
+            "SELECT id FROM clipboard_history ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
     }
 
     /// Sets the maximum unpinned storage budget in bytes (`0` = Unlimited).
@@ -896,6 +949,7 @@ impl Database {
         // 2. Remove any older duplicate so the item moves to the top of history,
         // preserving any existing vault annotation/metadata.
         let existing = Self::existing_text_metadata(&tx, content)?;
+        let was_promoted = existing.is_some();
         tx.execute(
             "DELETE FROM clipboard_history
              WHERE content = ?1 AND kind IN ('text', 'url', 'code', 'color', 'secret')",
@@ -925,6 +979,13 @@ impl Database {
         // 3. Automatically prune older entries beyond max_history
         Self::prune_in_tx(&tx, max_limit)?;
         tx.commit()?;
+        drop(conn);
+
+        if was_promoted {
+            self.record_duplicate_copy(new_id);
+        } else {
+            self.clear_duplicate_copy();
+        }
 
         Ok(Some(new_id))
     }
@@ -1211,6 +1272,7 @@ impl Database {
         }
 
         let existing = Self::existing_files_metadata(&tx, serialized_urls)?;
+        let was_promoted = existing.is_some();
         tx.execute(
             "DELETE FROM clipboard_history WHERE content = ?1 AND kind = 'files'",
             params![serialized_urls],
@@ -1236,6 +1298,13 @@ impl Database {
 
         Self::prune_in_tx(&tx, max_limit)?;
         tx.commit()?;
+        drop(conn);
+
+        if was_promoted {
+            self.record_duplicate_copy(new_id);
+        } else {
+            self.clear_duplicate_copy();
+        }
 
         Ok(Some(new_id))
     }
@@ -1299,6 +1368,7 @@ impl Database {
         // 2. Remove any older duplicate image so the new copy moves to the top,
         // preserving any existing vault annotation/pin metadata.
         let existing = Self::existing_image_metadata(&tx, width, height, png_bytes)?;
+        let was_promoted = existing.is_some();
         tx.execute(
             "DELETE FROM clipboard_history
              WHERE kind = 'image' AND width = ?1 AND height = ?2 AND image_data = ?3",
@@ -1341,6 +1411,13 @@ impl Database {
         // 3. Automatically prune older entries beyond max_history
         Self::prune_in_tx(&tx, max_limit)?;
         tx.commit()?;
+        drop(conn);
+
+        if was_promoted {
+            self.record_duplicate_copy(new_id);
+        } else {
+            self.clear_duplicate_copy();
+        }
 
         Ok(Some(new_id))
     }

@@ -138,6 +138,7 @@ struct MonitorState {
     last_copied_text: Option<Zeroizing<String>>,
     last_copied_image_hash: Option<u64>,
     last_copied_files: Option<String>,
+    last_captured_id: Option<i64>,
     change_token: Option<u64>,
     occupied_token: Option<u64>,
     occupied_retries: u8,
@@ -221,6 +222,29 @@ fn init_clipboard_with_retry(shutdown_rx: &std::sync::mpsc::Receiver<()>) -> Opt
     }
 }
 
+/// Records a consecutive byte-for-byte duplicate when the OS clipboard change counter
+/// confirmed a fresh copy event (macOS `changeCount` / Windows `GetClipboardSequenceNumber`).
+/// Platforms without a change counter (`state.change_token.is_none()`) skip this so idle
+/// polls do not falsely flag unchanged clipboard contents.
+fn record_consecutive_duplicate(
+    db: &Database,
+    state: &MonitorState,
+    notify_tx: &SyncSender<()>,
+    ctx: &egui::Context,
+) {
+    if state.change_token.is_none() {
+        return;
+    }
+    let target_id = state
+        .last_captured_id
+        .or_else(|| db.latest_item_id().ok().flatten());
+    if let Some(id) = target_id {
+        db.record_duplicate_copy(id);
+        let _ = notify_tx.try_send(());
+        ctx.request_repaint();
+    }
+}
+
 fn poll_clipboard_files(
     db: &Database,
     notify_tx: &SyncSender<()>,
@@ -253,6 +277,9 @@ fn handle_clipboard_files_read(
     };
 
     if state.last_copied_files.as_deref() == Some(serialized.as_str()) {
+        if !db.take_if_skipped(&SkipCaptureCandidate::Files(&serialized)) {
+            record_consecutive_duplicate(db, state, notify_tx, ctx);
+        }
         return PollOutcome::Handled;
     }
 
@@ -266,12 +293,15 @@ fn handle_clipboard_files_read(
 
     match db.insert_files_source(&serialized, capture_source_app(db).as_ref()) {
         Ok(Some(id)) => {
+            state.last_captured_id = Some(id);
             log_captured_files(id, urls.len());
             // Coalesced wakeup: Full/Disconnected means a refresh or shutdown is already pending.
             let _ = notify_tx.try_send(());
             ctx.request_repaint();
         }
-        Ok(None) => {}
+        Ok(None) => {
+            state.last_captured_id = db.latest_item_id().ok().flatten();
+        }
         Err(e) => {
             eprintln!("⚠️ Failed to save file references to database: {e}");
         }
@@ -316,6 +346,9 @@ fn poll_clipboard_text(
         .as_ref()
         .is_some_and(|last| last.as_str() == text)
     {
+        if !db.take_if_skipped(&SkipCaptureCandidate::Text(&text)) {
+            record_consecutive_duplicate(db, state, notify_tx, ctx);
+        }
         return PollOutcome::Handled;
     }
 
@@ -331,12 +364,15 @@ fn poll_clipboard_text(
     let source = capture_source_app(db);
     match db.insert_with_excel_source(&text, is_excel, source.as_ref()) {
         Ok(Some(id)) => {
+            state.last_captured_id = Some(id);
             log_captured_text(id, &text);
             // Best-effort coalesced wakeup; a full or closed channel needs no action.
             let _ = notify_tx.try_send(());
             ctx.request_repaint();
         }
-        Ok(None) => {}
+        Ok(None) => {
+            state.last_captured_id = db.latest_item_id().ok().flatten();
+        }
         Err(e) => {
             crate::logging::log_message(
                 "WARN",
@@ -372,6 +408,9 @@ fn poll_clipboard_image(
 
     let fingerprint = media::image_fingerprint(width, height, &img.bytes);
     if state.last_copied_image_hash == Some(fingerprint) {
+        if !db.take_if_skipped(&SkipCaptureCandidate::Image(fingerprint)) {
+            record_consecutive_duplicate(db, state, notify_tx, ctx);
+        }
         return PollOutcome::Handled;
     }
     state.last_copied_image_hash = Some(fingerprint);
@@ -395,15 +434,16 @@ fn poll_clipboard_image(
     let source = capture_source_app(db);
     match db.insert_image_source(width_u32, height_u32, &png_bytes, source.as_ref()) {
         Ok(Some(id)) => {
+            state.last_captured_id = Some(id);
             #[cfg(debug_assertions)]
             println!("🖼️ Captured new image clipboard entry [id: {id}] ({width}x{height})");
-            #[cfg(not(debug_assertions))]
-            let _ = id;
             // Best-effort coalesced wakeup; a full or closed channel needs no action.
             let _ = notify_tx.try_send(());
             ctx.request_repaint();
         }
-        Ok(None) => {}
+        Ok(None) => {
+            state.last_captured_id = db.latest_item_id().ok().flatten();
+        }
         Err(e) => {
             eprintln!("⚠️ Failed to save image to database: {e}");
         }
@@ -506,5 +546,91 @@ mod tests {
             PollOutcome::Handled
         );
         assert_eq!(db.get_recent(10, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn duplicate_copy_notice_tracks_os_recopies_promotions_and_skips_self_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("dup.db"), "test_key_dup").unwrap();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let ctx = egui::Context::default();
+        let mut state = MonitorState::default();
+
+        // Capture initial file list and latch an OS change token (macOS/Windows path).
+        let urls = vec!["file:///Users/alice/spec.md".to_string()];
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(urls.clone()),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert!(rx.try_recv().is_ok());
+        assert_eq!(db.last_duplicate_copy(), None);
+        let first_id = db.latest_item_id().unwrap().unwrap();
+        state.latch_token(Some(10));
+
+        // Self-copy (armed via skip_next_capture) must NOT trigger an Identical badge.
+        let serialized = crate::files::serialize_file_urls(&urls).unwrap();
+        db.skip_next_capture(SkipCaptureTarget::Files(serialized));
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(urls.clone()),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert_eq!(db.last_duplicate_copy(), None);
+        assert!(rx.try_recv().is_err());
+
+        // Real external re-copy with identical content sets repeat_count = 1, then 2.
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(urls.clone()),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert!(rx.try_recv().is_ok());
+        let notice = db.last_duplicate_copy().unwrap();
+        assert_eq!(notice.item_id, first_id);
+        assert_eq!(notice.repeat_count, 1);
+
+        assert_eq!(
+            handle_clipboard_files_read(
+                ClipboardFilesRead::Files(urls),
+                &db,
+                &tx,
+                &ctx,
+                &mut state,
+            ),
+            PollOutcome::Handled
+        );
+        assert!(rx.try_recv().is_ok());
+        let notice2 = db.last_duplicate_copy().unwrap();
+        assert_eq!(notice2.item_id, first_id);
+        assert_eq!(notice2.repeat_count, 2);
+
+        // Capturing a brand-new distinct text clears the Identical badge.
+        let alpha_id = db.insert("alpha").unwrap().unwrap();
+        assert_eq!(db.last_duplicate_copy(), None);
+        let _beta_id = db.insert("beta").unwrap().unwrap();
+        assert_eq!(db.last_duplicate_copy(), None);
+
+        // Promoting an older text ("alpha") sets the Identical badge on the promoted row.
+        let promoted_id = db.insert("alpha").unwrap().unwrap();
+        assert_ne!(promoted_id, alpha_id);
+        let promoted_notice = db.last_duplicate_copy().unwrap();
+        assert_eq!(promoted_notice.item_id, promoted_id);
+        assert_eq!(promoted_notice.repeat_count, 1);
     }
 }

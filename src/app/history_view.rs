@@ -433,8 +433,8 @@ impl ClipboardApp {
         allow_drag: bool,
         stack_mode: super::StackMode,
         now: jiff::civil::DateTime,
-        show_source_app: bool,
         own_source_id: Option<&'a str>,
+        duplicate_copy: Option<crate::db::DuplicateCopyNotice>,
     ) -> ItemRenderState<'a> {
         let pulse_remaining = self.copied_item_pulse.as_ref().and_then(|(id, at)| {
             (*id == item.id)
@@ -457,8 +457,10 @@ impl ClipboardApp {
             allow_drag,
             stack_mode,
             now,
-            show_source_app,
+            show_source_app: self.settings.show_source_app,
             own_source_id,
+            duplicate_match: duplicate_copy
+                .and_then(|d| (d.item_id == item.id).then_some(d.repeat_count)),
         }
     }
 
@@ -487,10 +489,8 @@ impl ClipboardApp {
         let mut image_decode_budget: usize = 2;
 
         let is_minimal = self.is_minimal_ui();
-        let (show_source_app, own_source_id) = (
-            self.settings.show_source_app,
-            crate::platform::own_source_app_id(),
-        );
+        let own_source_id = crate::platform::own_source_app_id();
+        let duplicate_copy = self.db.last_duplicate_copy();
         let visible_limit = self.resolve_visible_history_limit(
             filtered_indices,
             next_marker_id,
@@ -534,8 +534,8 @@ impl ClipboardApp {
                         allow_drag,
                         stack_mode,
                         now,
-                        show_source_app,
                         own_source_id.as_deref(),
+                        duplicate_copy,
                     );
 
                     let mut render_ctx = CardRenderCtx {

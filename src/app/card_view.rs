@@ -30,6 +30,8 @@ pub(super) struct ItemRenderState<'a> {
     pub(super) show_source_app: bool,
     /// This app's own source id, used to hide self-copies.
     pub(super) own_source_id: Option<&'a str>,
+    /// Set when the latest OS clipboard copy matched this entry byte-for-byte (`repeat_count`).
+    pub(super) duplicate_match: Option<u32>,
 }
 
 pub(super) struct CardRenderCtx<'a> {
@@ -504,6 +506,23 @@ impl ClipboardApp {
                 ));
             });
         }
+
+        if let Some(repeat_count) = state.duplicate_match {
+            let label = if repeat_count > 1 {
+                format!("• {} Identical ×{repeat_count}", icons::CHECK)
+            } else {
+                format!("• {} Identical", icons::CHECK)
+            };
+            ui.label(
+                egui::RichText::new(label)
+                    .size(10.0_f32)
+                    .color(crate::theme::success_color(state.is_dark))
+                    .strong(),
+            )
+            .on_hover_text(
+                "Last clipboard copy was byte-for-byte identical to this entry (deduplicated).",
+            );
+        }
     }
 
     fn render_kind_pill_and_meta(
@@ -648,6 +667,7 @@ impl ClipboardApp {
                 now,
                 show_source_app: false,
                 own_source_id: None,
+                duplicate_match: None,
             },
         )
     }

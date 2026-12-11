@@ -8,6 +8,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ## [Unreleased]
 
 ### Added
+- **Identical re-copy badge (`• ✓ Identical`):** When a new clipboard copy is byte-for-byte identical to the latest entry (via OS clipboard change counters on macOS and Windows) or promotes an older history entry, CipherClipboard keeps history deduplicated and displays a green `• ✓ Identical` (or `×N`) badge on that card until a distinct new item is copied, making it immediately obvious whether a second copy matched or differed.
 - **Rhai string & array toolbox helpers:** Registered `lines(s)`, `words(s)`, `join(arr, sep)`, `trimmed(s)`, `trim_start(s)`, `trim_end(s)`, `strip_prefix(s, prefix)`, `strip_suffix(s, suffix)`, and `repeat(s, n)` in the sandboxed Rhai scripting engine (all enforcing collection/string size caps) and updated the bundled Rhai script prompt.
 - **Rhai image toolbox helpers:** Registered `resize_to_fit(max_w, max_h)`, `pad(px, r, g, b, a)`, `flatten(r, g, b)`, `auto_crop(tolerance)`, `fill_rect(x, y, w, h, r, g, b, a)`, `pixelate_rect(x, y, w, h, block)`, `sharpen(sigma, threshold)`, `round_corners(radius)`, and `get_pixel(x, y)` for custom Rhai image scripts and documented the full image API in `docs/RHAI_SCRIPT_PROMPT.md`.
 
