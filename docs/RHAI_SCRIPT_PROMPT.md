@@ -13,6 +13,7 @@ Requirements & API contract:
    - String & array toolbox: `lines(s)` -> `Array<String>` (handles `\n` & `\r\n`), `words(s)` -> `Array<String>`, `arr.join(sep)` -> `String`, `trimmed(s)`, `trim_start(s)`, `trim_end(s)`, `strip_prefix(s, prefix)`, `strip_suffix(s, suffix)`, `repeat(s, n)`
    - Text transforms: `strip_ansi(s)`, `strip_formatting(s)`, `dedent(s)`, `strip_local_paths(s)`, `redact_secrets(s)`, `redact_secrets_and_ips(s)`, `add_line_numbers(s)`, `unwrap_lines(s)`, `collapse_whitespace(s)`
    - JSON: `parse_json(s)` -> `Dynamic`, `to_json_pretty(val)` -> `String`, `to_json_compact(val)` -> `String`
+   - Image scripts (`fn transform_image(img)` / optional `fn applies_to(width, height)`): `width()`, `height()`, `get_pixel(x, y)` -> `[r, g, b, a]`, `grayscale()`, `threshold(level)`, `invert()`, `brighten(val)`, `contrast(val)`, `hue_rotate(deg)`, `color_matrix(m)`, `flatten(r, g, b)`, `flip_horizontal()`, `flip_vertical()`, `rotate90()`, `rotate180()`, `rotate270()`, `resize(w, h)`, `resize_to_fit(max_w, max_h)`, `scale(factor)`, `crop(x, y, w, h)`, `pad(px, r, g, b, a)`, `auto_crop(tolerance)`, `round_corners(radius)`, `blur(sigma)`, `sharpen(sigma, threshold)`, `pixelate(block)`, `pixelate_rect(x, y, w, h, block)`, `fill_rect(x, y, w, h, r, g, b, a)`
 5. Sandbox & Rhai rules to follow strictly:
    - Pure text transformation only (no file I/O, network, env vars, imports, or regex crate).
    - Keep execution well under 50,000 operations and 1 MiB output (runs on hover previews too).
