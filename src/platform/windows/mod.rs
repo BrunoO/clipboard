@@ -1173,6 +1173,53 @@ pub(super) fn system_accent_color() -> Option<(u8, u8, u8)> {
     }
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentPackageFamilyName(
+        package_family_name_length: *mut u32,
+        package_family_name: *mut u16,
+    ) -> i32;
+}
+
+/// Returns the MSIX `PackageFamilyName` when running as a Microsoft Store /
+/// packaged desktop app, or `None` for unpackaged Win32 installations.
+pub(super) fn current_package_family_name() -> Option<&'static str> {
+    const ERROR_SUCCESS: i32 = 0;
+    const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
+    const MAX_PACKAGE_FAMILY_NAME_CHARS: u32 = 512;
+
+    static PACKAGE_FAMILY_NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+    PACKAGE_FAMILY_NAME
+        .get_or_init(|| {
+            let mut len: u32 = 0;
+            // SAFETY: Passing a null output pointer queries the required UTF-16
+            // buffer length per the `GetCurrentPackageFamilyName` Win32 contract.
+            let status = unsafe { GetCurrentPackageFamilyName(&raw mut len, std::ptr::null_mut()) };
+            if status != ERROR_INSUFFICIENT_BUFFER
+                || len == 0
+                || len > MAX_PACKAGE_FAMILY_NAME_CHARS
+            {
+                return None;
+            }
+            let cap = usize::try_from(len).ok()?;
+            let mut buf = vec![0_u16; cap];
+            // SAFETY: `buf` holds `len` UTF-16 code units as requested by Win32.
+            let status = unsafe { GetCurrentPackageFamilyName(&raw mut len, buf.as_mut_ptr()) };
+            if status != ERROR_SUCCESS {
+                return None;
+            }
+            let written = usize::try_from(len).ok()?.min(buf.len());
+            let trimmed = buf[..written]
+                .iter()
+                .rposition(|&unit| unit != 0)
+                .map_or(0, |idx| idx + 1);
+            let name = String::from_utf16(&buf[..trimmed]).ok()?;
+            (!name.is_empty()).then_some(name)
+        })
+        .as_deref()
+}
+
 pub(super) fn is_native_drag_active() -> bool {
     drag::is_native_drag_active()
 }

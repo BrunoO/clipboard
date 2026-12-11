@@ -7,6 +7,18 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-11
+
+### Added
+- **In-app Changelog in Settings → About:** Embedded `CHANGELOG.md` at compile time and rendered it as inline collapsible release sections (with the latest release expanded by default and styled section headings and inline code spans).
+- **Native monospace fonts, live OS accent color, and window chrome sync:** Added native system monospace fonts (macOS SF Mono / Menlo, Windows Cascadia Mono / Consolas) for code and workbench views, synced the UI accent color with the live OS accent (with WCAG AA contrast enforcement), and aligned macOS/Windows 11 title bar chrome with the active theme.
+
+### Fixed
+- **Windows freeze after outbound drag-and-drop to a folder:** Prevented `drag_dispatched_for_press` from resetting before `egui` observes pointer release (`!pointer_down && !native_drag_active`), guarded `DoDragDrop` against re-entry when the physical left mouse button is already up (`GetAsyncKeyState(VK_LBUTTON)`), and dropped COM drag objects before `OleUninitialize()`. Previously, an immediate post-drop repaint could re-enter `DoDragDrop` before the synthetic `WM_LBUTTONUP` was processed, consuming it in an infinite modal loop.
+- **Microsoft Store (MSIX) data paths in Settings:** Detected MSIX package identity via `GetCurrentPackageFamilyName` and resolved `%LOCALAPPDATA%` paths to `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalCache\Local\...` in **Diagnostics & Logs**, **Custom Transform Scripts (Rhai)**, and **Open Folder** (while leaving non-Store Windows, macOS, and Linux installs unchanged).
+- **Code language detection prose/Markdown false positives:** Strengthened language detectors (including requiring JS/TS declaration syntax) so ordinary prose and Markdown snippets are not misclassified as code.
+- **Escape hotkey guard:** Prevented `Escape` from being accidentally bound as a global shortcut.
+
 ## [0.8.0] - 2026-12-10
 
 ### Added

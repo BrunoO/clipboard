@@ -2335,9 +2335,11 @@ impl ClipboardApp {
             ui.add_space(6.0);
 
             let log_path = crate::logging::log_file_path();
+            let display_log_path = log_path.map(crate::platform::resolve_user_visible_path);
             let log_dir = log_path.and_then(std::path::Path::parent);
-            let path_str =
-                log_path.map_or_else(|| "(unavailable)".to_string(), |p| p.display().to_string());
+            let path_str = display_log_path
+                .as_deref()
+                .map_or_else(|| "(unavailable)".to_string(), |p| p.display().to_string());
 
             ui.label(
                 egui::RichText::new("Log file path:")
@@ -2419,7 +2421,9 @@ impl ClipboardApp {
             );
             ui.add_space(6.0);
 
-            let dir_str = self.script_registry.scripts_dir().display().to_string();
+            let display_dir =
+                crate::platform::resolve_user_visible_path(self.script_registry.scripts_dir());
+            let dir_str = display_dir.display().to_string();
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new("Folder:")
@@ -2621,6 +2625,7 @@ impl ClipboardApp {
                     }
                 },
             );
+            super::changelog::render_inline_changelog(ui, is_dark);
         });
         if open_github {
             self.open_url_in_browser("https://github.com/BrunoO/clipboard");

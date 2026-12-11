@@ -164,32 +164,108 @@ pub(crate) const DEFAULT_SHELL_PATH_STYLE: ShellPathStyle = ShellPathStyle::Wind
 #[cfg(not(target_os = "windows"))]
 pub(crate) const DEFAULT_SHELL_PATH_STYLE: ShellPathStyle = ShellPathStyle::Posix;
 
+#[cfg(any(target_os = "windows", test))]
+fn strip_prefix_case_insensitive(
+    path: &std::path::Path,
+    base: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    if let Ok(rel) = path.strip_prefix(base) {
+        return Some(rel.to_path_buf());
+    }
+    let mut path_components = path.components();
+    for base_comp in base.components() {
+        let path_comp = path_components.next()?;
+        let base_str = base_comp.as_os_str().to_str()?;
+        let path_str = path_comp.as_os_str().to_str()?;
+        if !path_str.eq_ignore_ascii_case(base_str) {
+            return None;
+        }
+    }
+    Some(path_components.as_path().to_path_buf())
+}
+
+/// Remaps a `%LOCALAPPDATA%\...` path into its MSIX virtualized
+/// `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalCache\Local\...` location.
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub(crate) fn remap_msix_local_app_data_path(
+    path: &std::path::Path,
+    local_app_data: &std::path::Path,
+    package_family_name: &str,
+) -> std::path::PathBuf {
+    if package_family_name.is_empty() {
+        return path.to_path_buf();
+    }
+    let Some(rel) = strip_prefix_case_insensitive(path, local_app_data) else {
+        return path.to_path_buf();
+    };
+    // Avoid double-remapping if the caller already passed a path inside `Packages\...`.
+    if rel
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        .is_some_and(|first| first.eq_ignore_ascii_case("Packages"))
+    {
+        return path.to_path_buf();
+    }
+    let mut out = local_app_data
+        .join("Packages")
+        .join(package_family_name)
+        .join("LocalCache")
+        .join("Local");
+    if !rel.as_os_str().is_empty() {
+        out.push(rel);
+    }
+    out
+}
+
+/// Resolves an application path to the real user-visible location on disk.
+///
+/// On Windows MSIX (Microsoft Store) installs, writes under `%LOCALAPPDATA%`
+/// are transparently virtualized by Windows into
+/// `%LOCALAPPDATA%\Packages\<PackageFamilyName>\LocalCache\Local\...`.
+/// Unpackaged Windows builds, macOS, and Linux return `path` unchanged.
+#[must_use]
+pub(crate) fn resolve_user_visible_path(path: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let (Some(local_app_data), Some(pfn)) = (
+            dirs::data_local_dir(),
+            windows::current_package_family_name(),
+        ) {
+            return remap_msix_local_app_data_path(path, &local_app_data, pfn);
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Opens an existing local directory in the OS file manager (Finder, File Explorer, or `xdg-open`).
 ///
 /// Refuses non-directory paths so this helper can never execute arbitrary files.
 pub(crate) fn open_directory(path: &std::path::Path) -> Result<(), String> {
-    if !path.is_dir() {
-        return Err(format!("Directory does not exist: {}", path.display()));
+    let target = resolve_user_visible_path(path);
+    if !path.is_dir() && !target.is_dir() {
+        return Err(format!("Directory does not exist: {}", target.display()));
     }
 
     #[cfg(target_os = "macos")]
     let mut cmd = {
         let mut c = std::process::Command::new("open");
-        c.arg(path);
+        c.arg(&target);
         c
     };
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = std::process::Command::new("explorer");
-        c.arg(path);
+        c.arg(&target);
         c
     };
 
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut cmd = {
         let mut c = std::process::Command::new("xdg-open");
-        c.arg(path);
+        c.arg(&target);
         c
     };
 
@@ -3501,5 +3577,69 @@ mod tests {
             .collect();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0], "autostart.plist");
+    }
+
+    #[test]
+    fn test_remap_msix_local_app_data_path() {
+        let local_app_data: std::path::PathBuf = ["C:", "Users", "Alice", "AppData", "Local"]
+            .iter()
+            .collect();
+        let pfn = "12345BrunoO.CipherClipboard_abc123def456";
+
+        let log_path = local_app_data.join("cipherclipboard").join("app.log");
+        let expected_log = local_app_data
+            .join("Packages")
+            .join(pfn)
+            .join("LocalCache")
+            .join("Local")
+            .join("cipherclipboard")
+            .join("app.log");
+        assert_eq!(
+            remap_msix_local_app_data_path(&log_path, &local_app_data, pfn),
+            expected_log
+        );
+
+        // Case-insensitive prefix match (Windows paths).
+        let lower_scripts: std::path::PathBuf = [
+            "c:",
+            "users",
+            "alice",
+            "appdata",
+            "local",
+            "cipherclipboard",
+            "transforms",
+        ]
+        .iter()
+        .collect();
+        let expected_scripts = local_app_data
+            .join("Packages")
+            .join(pfn)
+            .join("LocalCache")
+            .join("Local")
+            .join("cipherclipboard")
+            .join("transforms");
+        assert_eq!(
+            remap_msix_local_app_data_path(&lower_scripts, &local_app_data, pfn),
+            expected_scripts
+        );
+
+        // Idempotent when already inside `Packages\...`.
+        assert_eq!(
+            remap_msix_local_app_data_path(&expected_log, &local_app_data, pfn),
+            expected_log
+        );
+
+        // Unrelated paths outside `%LOCALAPPDATA%` stay untouched.
+        let other: std::path::PathBuf = ["D:", "Work", "notes.txt"].iter().collect();
+        assert_eq!(
+            remap_msix_local_app_data_path(&other, &local_app_data, pfn),
+            other
+        );
+
+        // Empty package family name leaves path untouched.
+        assert_eq!(
+            remap_msix_local_app_data_path(&log_path, &local_app_data, ""),
+            log_path
+        );
     }
 }

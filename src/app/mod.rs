@@ -1,5 +1,6 @@
 mod card_menu;
 mod card_view;
+mod changelog;
 mod chrome_view;
 mod dialogs;
 mod generator_view;
@@ -2218,8 +2219,8 @@ impl ClipboardApp {
             let now = Instant::now();
             self.window_state.last_drag_or_move_instant = Some(now);
             self.window_state.last_show_instant = Some(now);
-            self.window_state.drag_dispatched_for_press = false;
-        } else if !pointer_down && !native_drag_active {
+        }
+        if window_state::should_clear_drag_dispatched(pointer_down, native_drag_active) {
             self.window_state.drag_dispatched_for_press = false;
         }
 

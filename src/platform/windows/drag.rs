@@ -29,6 +29,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use super::super::{DragError, DragOutcome, DragPayload, DragPayloadKind};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CANCELMODE, WM_LBUTTONUP};
 
 static NATIVE_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -501,33 +502,50 @@ impl IDropSource_Impl for CipherDropSource_Impl {
     }
 }
 
+fn notify_main_window_pointer_released() {
+    // `DoDragDrop` consumes `WM_LBUTTONUP` in its modal loop; notify our main
+    // window so `winit`/`egui` cleanly releases primary pointer state.
+    if let Some(hwnd) = super::cached_main_window().or_else(super::find_main_window) {
+        // SAFETY: `hwnd` was validated with `IsWindow` and `PostMessageW` is non-blocking.
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
+            let _ = PostMessageW(hwnd, WM_LBUTTONUP, 0, 0);
+        }
+    }
+}
+
 pub(super) fn start_native_drag(
     payload: DragPayload,
     _pointer_pos: eframe::egui::Pos2,
 ) -> Result<DragOutcome, DragError> {
-    // SAFETY: `OleInitialize` / `DoDragDrop` / `OleUninitialize` run on the UI thread.
+    // SAFETY: `GetAsyncKeyState` / `OleInitialize` / `DoDragDrop` / `OleUninitialize`
+    // run on the UI thread.
     unsafe {
+        // Guard against stale `egui` pointer-down state re-entering `DoDragDrop`
+        // after the physical left mouse button has already been released.
+        let lbutton_down = (GetAsyncKeyState(i32::from(VK_LBUTTON)).cast_unsigned() & 0x8000) != 0;
+        if !lbutton_down {
+            notify_main_window_pointer_released();
+            return Ok(DragOutcome::Cancelled);
+        }
+
         let ole_init_ok = OleInitialize(None).is_ok();
 
-        let data_object: IDataObject = CipherDataObject::new(payload).into();
-        let drop_source: IDropSource = CipherDropSource.into();
-        let mut effect = DROPEFFECT_NONE;
+        let hr = {
+            let data_object: IDataObject = CipherDataObject::new(payload).into();
+            let drop_source: IDropSource = CipherDropSource.into();
+            let mut effect = DROPEFFECT_NONE;
 
-        NATIVE_DRAG_ACTIVE.store(true, Ordering::Release);
-        let active_guard = ActiveDragGuard;
-        let hr = DoDragDrop(&data_object, &drop_source, DROPEFFECT_COPY, &raw mut effect);
-        drop(active_guard);
+            NATIVE_DRAG_ACTIVE.store(true, Ordering::Release);
+            let _active_guard = ActiveDragGuard;
+            DoDragDrop(&data_object, &drop_source, DROPEFFECT_COPY, &raw mut effect)
+        };
 
         if ole_init_ok {
             OleUninitialize();
         }
 
-        // `DoDragDrop` consumes `WM_LBUTTONUP` in its modal loop; notify our main
-        // window so `winit`/`egui` cleanly releases primary pointer state.
-        if let Some(hwnd) = super::cached_main_window() {
-            let _ = PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
-            let _ = PostMessageW(hwnd, WM_LBUTTONUP, 0, 0);
-        }
+        notify_main_window_pointer_released();
 
         if hr == DRAGDROP_S_DROP {
             Ok(DragOutcome::Completed)

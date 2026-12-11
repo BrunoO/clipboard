@@ -84,6 +84,22 @@ pub(crate) const fn should_hide_on_blur(policy: BlurPolicy, window: BlurWindowSt
         && window.is_outside
 }
 
+/// Pure decision helper for whether `drag_dispatched_for_press` may be cleared.
+///
+/// The guard must stay latched until `egui` actually observes pointer release
+/// (`!pointer_down`) AND no native drag session is active. Clearing it early on
+/// `take_native_drag_ended()` while `egui` still reports `pointer_down == true`
+/// (e.g. on Windows when a repaint fires before the synthetic `WM_LBUTTONUP` is
+/// processed) re-enters `DoDragDrop` on the very next frame, which consumes the
+/// queued `WM_LBUTTONUP` and traps the UI in an infinite modal-drag freeze.
+#[must_use]
+pub(crate) const fn should_clear_drag_dispatched(
+    pointer_down: bool,
+    native_drag_active: bool,
+) -> bool {
+    !pointer_down && !native_drag_active
+}
+
 /// Pure decision helper for whether a hidden/minimized window should reopen on focus/activation.
 #[must_use]
 pub(crate) fn should_reopen_on_focus(
@@ -106,8 +122,8 @@ pub(crate) fn should_reopen_on_focus(
 #[cfg(test)]
 mod tests {
     use super::{
-        should_hide_on_blur, should_reopen_on_focus, BlurPolicy, BlurWindowState,
-        FocusActivationState,
+        should_clear_drag_dispatched, should_hide_on_blur, should_reopen_on_focus, BlurPolicy,
+        BlurWindowState, FocusActivationState,
     };
     use std::time::Duration;
 
@@ -242,5 +258,16 @@ mod tests {
                 is_minimized: true,
             },
         ));
+    }
+
+    #[test]
+    fn test_should_clear_drag_dispatched_requires_pointer_release() {
+        // Stale pointer-down after modal OLE DoDragDrop returns: MUST NOT clear yet.
+        assert!(!should_clear_drag_dispatched(true, false));
+        // Native drag still active: MUST NOT clear.
+        assert!(!should_clear_drag_dispatched(false, true));
+        assert!(!should_clear_drag_dispatched(true, true));
+        // Only clear once egui observes pointer release AND no native drag is active.
+        assert!(should_clear_drag_dispatched(false, false));
     }
 }
