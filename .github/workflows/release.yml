@@ -161,14 +161,6 @@ jobs:
           }
           $sums | Set-Content -Path "dist\SHA256SUMS-windows-x64.txt" -Encoding ascii
 
-      - name: Attest Windows build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.exe
-            dist/*.zip
-            dist/*.msix
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         env:
@@ -182,6 +174,15 @@ jobs:
             dist/*.msix
             dist/*.sha256
             dist/SHA256SUMS-windows-x64.txt
+
+      - name: Attest Windows build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.msix
 
   release-macos:
     name: Build & Package macOS (arm64)
@@ -242,13 +243,6 @@ jobs:
           done
           shasum -a 256 -- *.dmg *.zip > SHA256SUMS-macos-arm64.txt
 
-      - name: Attest macOS build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            dist/*.dmg
-            dist/*.zip
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         env:
@@ -261,6 +255,14 @@ jobs:
             dist/*.zip
             dist/*.sha256
             dist/SHA256SUMS-macos-arm64.txt
+
+      - name: Attest macOS build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.dmg
+            dist/*.zip
 
   release-linux:
     name: Build & Package Linux (x64)
@@ -336,11 +338,6 @@ jobs:
           done
           sha256sum -- *.tar.gz > SHA256SUMS-linux-x64.txt
 
-      - name: Attest Linux build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*.tar.gz
-
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         env:
@@ -355,3 +352,9 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
+
+      - name: Attest Linux build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
