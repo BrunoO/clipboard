@@ -10,16 +10,15 @@ Requirements & API contract:
 3. Optional applicability predicate (omit if it applies to all non-empty text):
    fn applies_to(text) -> bool
 4. Built-in helper functions available (callable as `helper(s)` or `s.helper()`):
-   - strip_ansi(s), strip_formatting(s), dedent(s), strip_local_paths(s)
-   - redact_secrets(s), redact_secrets_and_ips(s), add_line_numbers(s)
-   - unwrap_lines(s), collapse_whitespace(s)
-   - parse_json(s) -> Dynamic, to_json_pretty(val) -> String, to_json_compact(val) -> String
+   - String & array toolbox: `lines(s)` -> `Array<String>` (handles `\n` & `\r\n`), `words(s)` -> `Array<String>`, `arr.join(sep)` -> `String`, `trimmed(s)`, `trim_start(s)`, `trim_end(s)`, `strip_prefix(s, prefix)`, `strip_suffix(s, suffix)`, `repeat(s, n)`
+   - Text transforms: `strip_ansi(s)`, `strip_formatting(s)`, `dedent(s)`, `strip_local_paths(s)`, `redact_secrets(s)`, `redact_secrets_and_ips(s)`, `add_line_numbers(s)`, `unwrap_lines(s)`, `collapse_whitespace(s)`
+   - JSON: `parse_json(s)` -> `Dynamic`, `to_json_pretty(val)` -> `String`, `to_json_compact(val)` -> `String`
 5. Sandbox & Rhai rules to follow strictly:
    - Pure text transformation only (no file I/O, network, env vars, imports, or regex crate).
    - Keep execution well under 50,000 operations and 1 MiB output (runs on hover previews too).
-   - Remember Rhai's `s.trim()` mutates `s` in place and returns `()`, NOT a String (do `s.trim(); s`).
-   - Backtick template strings `` `${x}` `` do NOT expand `\n`; concatenate `"\n"` with double quotes.
-   - Normalize `\r\n` if splitting lines (`text.replace("\r\n", "\n")`).
+   - Remember Rhai's built-in `s.trim()` mutates `s` in place and returns `()` — prefer the non-mutating `s.trimmed()` / `s.trim_start()` / `s.trim_end()` helpers for chaining.
+   - Backtick template strings `` `${x}` `` do NOT expand `\n`; concatenate `"\n"` with double quotes (or use `arr.join("\n")`).
+   - Prefer `text.lines()` over manual `split("\n")` so `\r\n` and `\n` are handled automatically.
    - Return only the complete `.rhai` file contents, ready to save in the transforms folder.
 
 Transformation I want:

@@ -7,6 +7,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Added
+- **Rhai string & array toolbox helpers:** Registered `lines(s)`, `words(s)`, `join(arr, sep)`, `trimmed(s)`, `trim_start(s)`, `trim_end(s)`, `strip_prefix(s, prefix)`, `strip_suffix(s, suffix)`, and `repeat(s, n)` in the sandboxed Rhai scripting engine (all enforcing collection/string size caps) and updated the bundled Rhai script prompt.
+
 ## [0.8.1] - 2026-12-11
 
 ### Added

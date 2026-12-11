@@ -495,6 +495,7 @@ fn build_sandboxed_engine() -> Engine {
     engine.register_fn("add_line_numbers", crate::transform::add_line_numbers);
     engine.register_fn("unwrap_lines", crate::transform::unwrap_lines);
     engine.register_fn("collapse_whitespace", crate::transform::collapse_whitespace);
+    register_text_toolbox_api(&mut engine);
 
     engine.register_fn(
         "parse_json",
@@ -529,6 +530,87 @@ fn build_sandboxed_engine() -> Engine {
     register_image_api(&mut engine);
 
     engine
+}
+
+/// Registers sandbox-bounded general string/array helpers missing from Rhai's standard library.
+fn register_text_toolbox_api(engine: &mut Engine) {
+    engine.register_fn("lines", |s: &str| -> Result<Array, Box<EvalAltResult>> {
+        let mut out = Array::new();
+        for line in s.lines() {
+            if out.len() >= MAX_RHAI_COLLECTION_LEN {
+                return Err(Box::new(EvalAltResult::from(format!(
+                    "Line count exceeds maximum collection size ({MAX_RHAI_COLLECTION_LEN})"
+                ))));
+            }
+            out.push(Dynamic::from(line.to_string()));
+        }
+        Ok(out)
+    });
+
+    engine.register_fn("words", |s: &str| -> Result<Array, Box<EvalAltResult>> {
+        let mut out = Array::new();
+        for word in s.split_whitespace() {
+            if out.len() >= MAX_RHAI_COLLECTION_LEN {
+                return Err(Box::new(EvalAltResult::from(format!(
+                    "Word count exceeds maximum collection size ({MAX_RHAI_COLLECTION_LEN})"
+                ))));
+            }
+            out.push(Dynamic::from(word.to_string()));
+        }
+        Ok(out)
+    });
+
+    engine.register_fn(
+        "join",
+        |arr: Array, sep: &str| -> Result<String, Box<EvalAltResult>> {
+            let mut out = String::new();
+            for (idx, item) in arr.into_iter().enumerate() {
+                let piece = item.to_string();
+                let extra = if idx > 0 { sep.len() } else { 0 }.saturating_add(piece.len());
+                if out.len().saturating_add(extra) > MAX_RHAI_STRING_BYTES {
+                    return Err(Box::new(EvalAltResult::from(format!(
+                        "Joined string exceeds maximum size ({MAX_RHAI_STRING_BYTES} bytes)"
+                    ))));
+                }
+                if idx > 0 {
+                    out.push_str(sep);
+                }
+                out.push_str(&piece);
+            }
+            Ok(out)
+        },
+    );
+
+    engine.register_fn("trimmed", |s: &str| s.trim().to_string());
+    engine.register_fn("trim_start", |s: &str| s.trim_start().to_string());
+    engine.register_fn("trim_end", |s: &str| s.trim_end().to_string());
+    engine.register_fn("strip_prefix", |s: &str, prefix: &str| {
+        s.strip_prefix(prefix).unwrap_or(s).to_string()
+    });
+    engine.register_fn("strip_suffix", |s: &str, suffix: &str| {
+        s.strip_suffix(suffix).unwrap_or(s).to_string()
+    });
+
+    engine.register_fn(
+        "repeat",
+        |s: &str, count: i64| -> Result<String, Box<EvalAltResult>> {
+            if count <= 0 || s.is_empty() {
+                return Ok(String::new());
+            }
+            let n = usize::try_from(count).map_err(|_| {
+                Box::new(EvalAltResult::from(format!(
+                    "Repeated string exceeds maximum size ({MAX_RHAI_STRING_BYTES} bytes)"
+                )))
+            })?;
+            let total = s.len().checked_mul(n);
+            if total.is_none_or(|len| len > MAX_RHAI_STRING_BYTES) {
+                return Err(Box::new(EvalAltResult::from(format!(
+                    "Repeated string exceeds maximum size ({MAX_RHAI_STRING_BYTES} bytes)"
+                ))));
+            }
+            Ok(s.repeat(n))
+        },
+    );
 }
 
 /// Registers the sandboxed `Image` custom type and native pixel/geometry operations.
@@ -1221,5 +1303,127 @@ fn transform(text) {
             .execute(&registry.scripts()[0], "hello")
             .unwrap_err();
         assert!(err.contains("operation limit"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn test_rhai_lines_helper_splits_lf_and_crlf_and_enforces_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(TRANSFORMS_SUBDIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("lines_method.rhai"),
+            r#"
+fn transform(text) {
+    let out = [];
+    for line in text.lines() {
+        out.push("[" + line + "]");
+    }
+    let result = "";
+    for (item, idx) in out {
+        if idx > 0 { result += "|"; }
+        result += item;
+    }
+    result
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("lines_fn.rhai"),
+            "fn transform(text) { lines(text).len().to_string() }",
+        )
+        .unwrap();
+
+        let registry = ScriptRegistry::load_from_data_dir(tmp.path());
+        assert!(registry.errors().is_empty(), "{:?}", registry.errors());
+
+        let method_script = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "lines_method.rhai")
+            .unwrap();
+        let out = registry
+            .execute(method_script, "alpha\r\nbeta\ngamma\r\n")
+            .unwrap();
+        assert_eq!(out, "[alpha]|[beta]|[gamma]");
+
+        let fn_script = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "lines_fn.rhai")
+            .unwrap();
+        assert_eq!(registry.execute(fn_script, "a\r\nb\nc").unwrap(), "3");
+        assert_eq!(registry.execute(fn_script, "").unwrap(), "0");
+
+        let oversized = "x\n".repeat(MAX_RHAI_COLLECTION_LEN + 1);
+        let err = registry.execute(fn_script, &oversized).unwrap_err();
+        assert!(
+            err.contains("maximum collection size"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_rhai_text_toolbox_helpers_and_bounds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(TRANSFORMS_SUBDIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("toolbox.rhai"),
+            r#"
+fn transform(text) {
+    let cleaned = [];
+    for line in text.lines() {
+        let s = line.trimmed().strip_prefix("$ ").strip_suffix(";");
+        if !s.is_empty() {
+            cleaned.push(s.words().join("-"));
+        }
+    }
+    let header = "=".repeat(3) + "\n";
+    let start_trimmed = "  hi  ".trim_start();
+    let end_trimmed = "  hi  ".trim_end();
+    header + cleaned.join("\n") + "\n" + start_trimmed + "|" + end_trimmed
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("repeat_overflow.rhai"),
+            "fn transform(text) { text.repeat(1000000) }",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("repeat_neg.rhai"),
+            "fn transform(text) { text.repeat(-5) }",
+        )
+        .unwrap();
+
+        let registry = ScriptRegistry::load_from_data_dir(tmp.path());
+        assert!(registry.errors().is_empty(), "{:?}", registry.errors());
+
+        let toolbox = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "toolbox.rhai")
+            .unwrap();
+        let out = registry
+            .execute(toolbox, "  $ echo   hello  ; \r\n\n  git   status  \r\n")
+            .unwrap();
+        assert_eq!(out, "===\necho-hello\ngit-status\nhi  |  hi");
+
+        let repeat_neg = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "repeat_neg.rhai")
+            .unwrap();
+        assert_eq!(registry.execute(repeat_neg, "abc").unwrap(), "");
+
+        let repeat_overflow = registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == "repeat_overflow.rhai")
+            .unwrap();
+        let err = registry.execute(repeat_overflow, "abcd").unwrap_err();
+        assert!(err.contains("maximum size"), "unexpected error: {err}");
     }
 }
