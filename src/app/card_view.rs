@@ -2529,12 +2529,13 @@ impl ClipboardApp {
                     is_dark,
                     egui::TextWrapMode::Wrap,
                 );
+                let card = &crate::i18n::current().card;
                 if super::history_view::sanitize_browser_url(payload).is_some()
-                    && ui.small_button("Open").clicked()
+                    && ui.small_button(&card.open).clicked()
                 {
                     action = ItemAction::OpenBrowser(payload.clone());
                 }
-                if ui.small_button("Copy").clicked() {
+                if ui.small_button(&card.copy).clicked() {
                     action = ItemAction::CopyText(payload.clone());
                 }
             });

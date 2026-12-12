@@ -1069,13 +1069,14 @@ impl ClipboardApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    let wb = &crate::i18n::current().workbench;
                                     if is_current {
                                         ui.label(
-                                            egui::RichText::new("current")
+                                            egui::RichText::new(&wb.step_current)
                                                 .size(10.5)
                                                 .color(crate::theme::accent_color(is_dark)),
                                         );
-                                    } else if ui.small_button("Go").clicked() {
+                                    } else if ui.small_button(&wb.step_go).clicked() {
                                         jump_target = Some(idx);
                                     }
                                 },

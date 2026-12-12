@@ -81,31 +81,18 @@ impl TransformCategory {
     }
 
     #[must_use]
-    pub(crate) const fn tooltip(self) -> &'static str {
+    pub(crate) fn tooltip(self) -> &'static str {
+        let tips = &crate::i18n::current().transform_category_tooltips;
         match self {
-            Self::AiPrompt => {
-                "Clean, sanitize, and format code, logs, or tables for Copilot and AI coding agents"
-            }
-            Self::Excel => {
-                "Transpose, clean, and deduplicate spreadsheet data, or convert lists and Markdown tables for Excel"
-            }
-            Self::PowerBi => {
-                "Format DAX and Power Query (M), extract references or step outlines, wrap DAX queries, and sanitize data sources"
-            }
-            Self::Cleanup => {
-                "Strip source formatting, unwrap hard line breaks, or collapse whitespace"
-            }
-            Self::Case => {
-                "Convert text or identifiers between uppercase, lowercase, title, camel, snake, and kebab case"
-            }
-            Self::Lines => {
-                "Sort, deduplicate, remove blank lines, or join lines with commas or semicolons"
-            }
-            Self::Developer => {
-                "Prettify or minify JSON, encode or decode Base64, or quote file paths for your shell"
-            }
-            Self::Url => "Remove analytics and tracking query parameters from copied URLs",
-            Self::Custom => "User-defined sandboxed Rhai transformation scripts",
+            Self::AiPrompt => &tips.ai_prompt,
+            Self::Excel => &tips.excel,
+            Self::PowerBi => &tips.power_bi,
+            Self::Cleanup => &tips.cleanup,
+            Self::Case => &tips.case,
+            Self::Lines => &tips.lines,
+            Self::Developer => &tips.developer,
+            Self::Url => &tips.url,
+            Self::Custom => &tips.custom,
         }
     }
 }
@@ -391,143 +378,103 @@ impl TextTransform {
 
     /// User-facing tooltip explaining what this transform does.
     #[must_use]
-    pub(crate) const fn tooltip(self) -> &'static str {
+    pub(crate) fn tooltip(self) -> &'static str {
+        let tt = &crate::i18n::current().transform_tooltips;
         match self {
-            Self::PrepareCodeForAi => {
-                "Dedent, strip local home paths, redact secrets, and wrap in a fenced code block"
-            }
-            Self::PrepareLogForAi => {
-                "Strip ANSI codes, collapse repeated lines, redact secrets & IPs, and wrap in <log> tags"
-            }
-            Self::PrepareTableForAi => {
-                "Convert tab-separated (TSV) or comma-separated (CSV) rows into a Markdown table"
-            }
-            Self::AddLineNumbers => {
-                "Prefix each line with a 1-based line number (1: ...) for easy reference in AI chats"
-            }
-            Self::ExcelTranspose => {
-                "Swap rows and columns into Excel-ready tab-separated cells (supports single-row and single-column Excel selections)"
-            }
-            Self::ExcelTrimCleanCells => {
-                "Trim whitespace, strip invisible characters, and collapse extra spaces inside each spreadsheet cell"
-            }
-            Self::ExcelDeduplicateRows => {
-                "Remove duplicate spreadsheet rows while keeping the first occurrence in order"
-            }
-            Self::ListToExcelColumn => {
-                "Convert a comma-, semicolon-, or newline-separated list into a clean Excel column"
-            }
-            Self::ListToExcelRow => {
-                "Convert a comma-, semicolon-, or newline-separated list into a single tab-separated Excel row"
-            }
-            Self::MarkdownTableToExcel => {
-                "Convert a Markdown pipe table into tab-separated cells ready to paste into Excel"
-            }
-            Self::ExcelToPowerQueryTable => {
-                "Convert a copied Excel, TSV, or CSV table into a Power Query #table(...) literal with inferred column types"
-            }
-            Self::DaxPrettify => {
-                "Format DAX offline with uppercase keywords, aligned VAR/RETURN blocks, and clean indentation"
-            }
-            Self::DaxExtractRefs => {
-                "Extract a sorted, deduplicated list of all 'Table'[Column] and [Measure] references in a DAX snippet"
-            }
-            Self::DaxWrapDefineEvaluate => {
-                "Wrap a DAX measure or expression in a ready-to-run DEFINE MEASURE ... EVALUATE query for DAX Studio"
-            }
-            Self::PowerQueryPrettify => {
-                "Format Power Query (M) let ... in blocks with clean 4-space step indentation"
-            }
-            Self::PowerQuerySanitizeSources => {
-                "Redact server names, databases, SharePoint URLs, local file paths, and secrets in Power Query scripts"
-            }
-            Self::PowerQueryStepOutline => {
-                "Extract a numbered pipeline outline of steps and operations from a Power Query let ... in script"
-            }
-            Self::StripFormatting => {
-                "Strip HTML tags, Markdown syntax, ANSI escape codes, and zero-width characters"
-            }
-            Self::UnwrapLines => "Join lines broken mid-sentence while preserving paragraph breaks",
-            Self::CollapseWhitespace => {
-                "Collapse runs of whitespace and newlines into a single line"
-            }
-            Self::Uppercase => "Convert all letters to uppercase",
-            Self::Lowercase => "Convert all letters to lowercase",
-            Self::TitleCase => "Capitalize the first letter of each word",
-            Self::CamelCase => "Convert text or identifiers to camelCase",
-            Self::SnakeCase => "Convert text or identifiers to snake_case",
-            Self::KebabCase => "Convert text or identifiers to kebab-case",
-            Self::SortLinesAsc => "Sort lines alphabetically (A–Z)",
-            Self::DeduplicateLines => "Remove duplicate lines while preserving original order",
-            Self::RemoveEmptyLines => "Filter out empty or blank lines",
-            Self::JoinWithComma => "Join non-empty lines with a comma delimiter",
-            Self::JoinWithSemicolon => {
-                "Join non-empty lines with a semicolon delimiter (ideal for email recipients)"
-            }
-            Self::JsonPrettify => "Format JSON with clean 2-space indentation",
-            Self::JsonMinify => "Compress JSON into a single compact line",
-            Self::Base64Encode => "Encode plain text as Base64",
-            Self::Base64Decode => "Decode Base64 sequence back into plain text",
+            Self::PrepareCodeForAi => &tt.prepare_code_for_ai,
+            Self::PrepareLogForAi => &tt.prepare_log_for_ai,
+            Self::PrepareTableForAi => &tt.prepare_table_for_ai,
+            Self::AddLineNumbers => &tt.add_line_numbers,
+            Self::ExcelTranspose => &tt.excel_transpose,
+            Self::ExcelTrimCleanCells => &tt.excel_trim_clean_cells,
+            Self::ExcelDeduplicateRows => &tt.excel_deduplicate_rows,
+            Self::ListToExcelColumn => &tt.list_to_excel_column,
+            Self::ListToExcelRow => &tt.list_to_excel_row,
+            Self::MarkdownTableToExcel => &tt.markdown_table_to_excel,
+            Self::ExcelToPowerQueryTable => &tt.excel_to_power_query_table,
+            Self::DaxPrettify => &tt.dax_prettify,
+            Self::DaxExtractRefs => &tt.dax_extract_refs,
+            Self::DaxWrapDefineEvaluate => &tt.dax_wrap_define_evaluate,
+            Self::PowerQueryPrettify => &tt.power_query_prettify,
+            Self::PowerQuerySanitizeSources => &tt.power_query_sanitize_sources,
+            Self::PowerQueryStepOutline => &tt.power_query_step_outline,
+            Self::StripFormatting => &tt.strip_formatting,
+            Self::UnwrapLines => &tt.unwrap_lines,
+            Self::CollapseWhitespace => &tt.collapse_whitespace,
+            Self::Uppercase => &tt.uppercase,
+            Self::Lowercase => &tt.lowercase,
+            Self::TitleCase => &tt.title_case,
+            Self::CamelCase => &tt.camel_case,
+            Self::SnakeCase => &tt.snake_case,
+            Self::KebabCase => &tt.kebab_case,
+            Self::SortLinesAsc => &tt.sort_lines_asc,
+            Self::DeduplicateLines => &tt.deduplicate_lines,
+            Self::RemoveEmptyLines => &tt.remove_empty_lines,
+            Self::JoinWithComma => &tt.join_with_comma,
+            Self::JoinWithSemicolon => &tt.join_with_semicolon,
+            Self::JsonPrettify => &tt.json_prettify,
+            Self::JsonMinify => &tt.json_minify,
+            Self::Base64Encode => &tt.base64_encode,
+            Self::Base64Decode => &tt.base64_decode,
             Self::QuotePathForShell => match crate::platform::DEFAULT_SHELL_PATH_STYLE {
-                crate::platform::ShellPathStyle::Posix => {
-                    "Wrap file path(s) in shell-safe single quotes (escaping embedded quotes)"
-                }
-                crate::platform::ShellPathStyle::Windows => {
-                    "Wrap file path(s) in shell-safe double quotes for PowerShell / cmd"
-                }
+                crate::platform::ShellPathStyle::Posix => &tt.quote_path_for_shell_posix,
+                crate::platform::ShellPathStyle::Windows => &tt.quote_path_for_shell_windows,
             },
-            Self::StripTrackingParams => {
-                "Remove analytics query parameters (utm_*, fbclid, gclid, etc.) from URL"
-            }
+            Self::StripTrackingParams => &tt.strip_tracking_params,
         }
     }
 
     /// Confirmation toast message on successful copy.
     #[must_use]
     pub(crate) fn toast_success(self) -> String {
+        let toasts = &crate::i18n::current().transform_toasts;
         if self == Self::RemoveEmptyLines {
-            return format!("{} Copied text without empty lines!", icons::CHECK);
+            return format!("{} {}", icons::CHECK, toasts.remove_empty_lines);
         }
         let subject = match self {
-            Self::PrepareCodeForAi => "AI-ready code block",
-            Self::PrepareLogForAi => "AI-ready log block",
-            Self::PrepareTableForAi => "Markdown table",
-            Self::AddLineNumbers => "numbered lines",
-            Self::ExcelTranspose => "transposed Excel cells",
-            Self::ExcelTrimCleanCells => "cleaned Excel cells",
-            Self::ExcelDeduplicateRows => "deduplicated Excel rows",
-            Self::ListToExcelColumn => "Excel column",
-            Self::ListToExcelRow => "Excel row",
-            Self::MarkdownTableToExcel => "Excel table",
-            Self::ExcelToPowerQueryTable => "Power Query #table",
-            Self::DaxPrettify => "formatted DAX",
-            Self::DaxExtractRefs => "DAX references",
-            Self::DaxWrapDefineEvaluate => "DAX EVALUATE query",
-            Self::PowerQueryPrettify => "formatted Power Query",
-            Self::PowerQuerySanitizeSources => "sanitized Power Query",
-            Self::PowerQueryStepOutline => "Power Query step outline",
-            Self::StripFormatting => "raw plain text",
-            Self::UnwrapLines => "unwrapped text",
-            Self::CollapseWhitespace => "collapsed text",
-            Self::Uppercase => "uppercase text",
-            Self::Lowercase => "lowercase text",
-            Self::TitleCase => "Title Case text",
-            Self::CamelCase => "camelCase text",
-            Self::SnakeCase => "snake_case text",
-            Self::KebabCase => "kebab-case text",
-            Self::SortLinesAsc => "sorted lines",
-            Self::DeduplicateLines => "deduplicated lines",
+            Self::PrepareCodeForAi => &toasts.prepare_code_for_ai,
+            Self::PrepareLogForAi => &toasts.prepare_log_for_ai,
+            Self::PrepareTableForAi => &toasts.prepare_table_for_ai,
+            Self::AddLineNumbers => &toasts.add_line_numbers,
+            Self::ExcelTranspose => &toasts.excel_transpose,
+            Self::ExcelTrimCleanCells => &toasts.excel_trim_clean_cells,
+            Self::ExcelDeduplicateRows => &toasts.excel_deduplicate_rows,
+            Self::ListToExcelColumn => &toasts.list_to_excel_column,
+            Self::ListToExcelRow => &toasts.list_to_excel_row,
+            Self::MarkdownTableToExcel => &toasts.markdown_table_to_excel,
+            Self::ExcelToPowerQueryTable => &toasts.excel_to_power_query_table,
+            Self::DaxPrettify => &toasts.dax_prettify,
+            Self::DaxExtractRefs => &toasts.dax_extract_refs,
+            Self::DaxWrapDefineEvaluate => &toasts.dax_wrap_define_evaluate,
+            Self::PowerQueryPrettify => &toasts.power_query_prettify,
+            Self::PowerQuerySanitizeSources => &toasts.power_query_sanitize_sources,
+            Self::PowerQueryStepOutline => &toasts.power_query_step_outline,
+            Self::StripFormatting => &toasts.strip_formatting,
+            Self::UnwrapLines => &toasts.unwrap_lines,
+            Self::CollapseWhitespace => &toasts.collapse_whitespace,
+            Self::Uppercase => &toasts.uppercase,
+            Self::Lowercase => &toasts.lowercase,
+            Self::TitleCase => &toasts.title_case,
+            Self::CamelCase => &toasts.camel_case,
+            Self::SnakeCase => &toasts.snake_case,
+            Self::KebabCase => &toasts.kebab_case,
+            Self::SortLinesAsc => &toasts.sort_lines_asc,
+            Self::DeduplicateLines => &toasts.deduplicate_lines,
             Self::RemoveEmptyLines => unreachable!(),
-            Self::JoinWithComma => "comma-joined lines",
-            Self::JoinWithSemicolon => "semicolon-joined lines",
-            Self::JsonPrettify => "formatted JSON",
-            Self::JsonMinify => "minified JSON",
-            Self::Base64Encode => "Base64 encoded text",
-            Self::Base64Decode => "Base64 decoded text",
-            Self::QuotePathForShell => "shell-quoted path",
-            Self::StripTrackingParams => "clean URL",
+            Self::JoinWithComma => &toasts.join_with_comma,
+            Self::JoinWithSemicolon => &toasts.join_with_semicolon,
+            Self::JsonPrettify => &toasts.json_prettify,
+            Self::JsonMinify => &toasts.json_minify,
+            Self::Base64Encode => &toasts.base64_encode,
+            Self::Base64Decode => &toasts.base64_decode,
+            Self::QuotePathForShell => &toasts.quote_path_for_shell,
+            Self::StripTrackingParams => &toasts.strip_tracking_params,
         };
-        format!("{} Copied {subject} to clipboard!", icons::CHECK)
+        format!(
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::fmt1(&toasts.copied_template, subject)
+        )
     }
 
     /// Checks if this transform is applicable to the given clipboard item.

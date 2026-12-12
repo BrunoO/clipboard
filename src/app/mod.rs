@@ -803,8 +803,9 @@ impl ClipboardApp {
         self.refresh_items();
         self.wake_image_indexer(ctx);
         self.show_toast(&format!(
-            "{} Image queued for re-indexing.",
-            icons::MAGNIFYING_GLASS
+            "{} {}",
+            icons::MAGNIFYING_GLASS,
+            crate::i18n::current().toasts.image_reindex_queued
         ));
     }
 
@@ -815,7 +816,11 @@ impl ClipboardApp {
         }
         self.qr_scan_results.remove(&id);
         self.refresh_items();
-        self.show_toast(&format!("{} Extracted image text removed.", icons::TRASH));
+        self.show_toast(&format!(
+            "{} {}",
+            icons::TRASH,
+            crate::i18n::current().toasts.image_text_removed
+        ));
     }
 
     fn refresh_items(&mut self) {
@@ -2035,13 +2040,16 @@ impl ClipboardApp {
                     }
                     self.qr_scan_results
                         .insert(id, QrScanStatus::Complete(payloads));
+                    let t = &crate::i18n::current().toasts;
                     if count == 0 {
-                        self.show_toast(&format!("{} No QR code found.", icons::INFO));
+                        self.show_toast(&format!("{} {}", icons::INFO, t.no_qr_found));
+                    } else if count == 1 {
+                        self.show_toast(&format!("{} {}", icons::CHECK, t.qr_found_one));
                     } else {
                         self.show_toast(&format!(
-                            "{} Found {count} QR code{}.",
+                            "{} {}",
                             icons::CHECK,
-                            if count == 1 { "" } else { "s" }
+                            crate::i18n::fmt1(&t.qr_found_other, count)
                         ));
                     }
                 }
@@ -2052,8 +2060,9 @@ impl ClipboardApp {
                     );
                     self.qr_scan_results.insert(id, QrScanStatus::Failed);
                     self.show_warning_toast(&format!(
-                        "{} QR scan failed to decode this image.",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.qr_scan_failed
                     ));
                 }
             }
@@ -2067,7 +2076,11 @@ impl ClipboardApp {
                     Ok((_id, text)) => {
                         let trimmed = text.trim();
                         if trimmed.is_empty() {
-                            self.show_toast(&format!("{} No text detected in image.", icons::INFO));
+                            self.show_toast(&format!(
+                                "{} {}",
+                                icons::INFO,
+                                crate::i18n::current().toasts.no_text_detected
+                            ));
                         } else {
                             let char_count = trimmed.chars().count();
                             let line_count = trimmed.lines().count();
@@ -2090,8 +2103,9 @@ impl ClipboardApp {
                     let mapped = res.map(|(_id, text)| text).map_err(|(_id, err)| err);
                     if self.workbench.complete_ocr(session_id, mapped) {
                         self.show_toast(&format!(
-                            "{} Extracted text into Transform Workbench.",
-                            icons::CHECK
+                            "{} {}",
+                            icons::CHECK,
+                            crate::i18n::current().toasts.ocr_extracted_workbench
                         ));
                     }
                 }
@@ -2174,7 +2188,11 @@ impl ClipboardApp {
                     self.selected_index = new_count - 1;
                 }
                 self.scroll_to_selected = true;
-                self.show_toast(&format!("{} Entry deleted.", icons::TRASH));
+                self.show_toast(&format!(
+                    "{} {}",
+                    icons::TRASH,
+                    crate::i18n::current().toasts.entry_deleted
+                ));
                 ctx.request_repaint();
             }
         }

@@ -757,7 +757,10 @@ fn render_empty_state(
                             .color(crate::theme::text_secondary(is_dark)),
                     );
                     ui.add_space(12.0);
-                    if ui.button("Browse history file…").clicked() {
+                    if ui
+                        .button(&crate::i18n::current().shell_history.browse_file)
+                        .clicked()
+                    {
                         *action = Some(PickerAction::Browse);
                     }
                 });

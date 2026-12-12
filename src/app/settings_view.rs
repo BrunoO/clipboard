@@ -1056,10 +1056,11 @@ impl ClipboardApp {
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 should_apply = true;
             }
-            if ui.button("Save").clicked() {
+            let s = &crate::i18n::current().settings;
+            if ui.button(&s.shortcut_save).clicked() {
                 should_apply = true;
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button(&s.shortcut_cancel).clicked() {
                 should_cancel = true;
             }
         });

@@ -90,6 +90,10 @@ pub(crate) struct Translations {
     pub(crate) workbench: WorkbenchStrings,
     pub(crate) transform_categories: TransformCategoryStrings,
     pub(crate) transforms: TransformStrings,
+    pub(crate) transform_category_tooltips: TransformCategoryStrings,
+    pub(crate) transform_tooltips: TransformTooltipStrings,
+    pub(crate) transform_toasts: TransformToastStrings,
+    pub(crate) toasts: ToastStrings,
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,6 +239,7 @@ pub(crate) struct CardStrings {
     pub(crate) meta_item_one: String,
     pub(crate) meta_item_other: String,
     pub(crate) copy: String,
+    pub(crate) open: String,
     pub(crate) copy_tooltip: String,
     pub(crate) pin_tooltip: String,
     pub(crate) unpin_tooltip: String,
@@ -345,6 +350,7 @@ pub(crate) struct SettingsStrings {
     pub(crate) paste_next_label: String,
     pub(crate) paste_next_desc: String,
     pub(crate) shortcut_cancel: String,
+    pub(crate) shortcut_save: String,
     pub(crate) shortcut_clear: String,
     pub(crate) shortcut_reset: String,
     pub(crate) shortcut_type: String,
@@ -468,6 +474,7 @@ pub(crate) struct GeneratorStrings {
 pub(crate) struct ShellHistoryStrings {
     pub(crate) title: String,
     pub(crate) browse: String,
+    pub(crate) browse_file: String,
     pub(crate) choose_history: String,
     pub(crate) filter_useful: String,
     pub(crate) filter_all: String,
@@ -524,6 +531,8 @@ pub(crate) struct WorkbenchStrings {
     pub(crate) no_matching_transforms: String,
     pub(crate) output_buffer: String,
     pub(crate) uncommitted_edit: String,
+    pub(crate) step_current: String,
+    pub(crate) step_go: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -580,6 +589,106 @@ pub(crate) struct TransformStrings {
     pub(crate) base64_decode: String,
     pub(crate) quote_path_for_shell: String,
     pub(crate) strip_tracking_params: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransformTooltipStrings {
+    pub(crate) prepare_code_for_ai: String,
+    pub(crate) prepare_log_for_ai: String,
+    pub(crate) prepare_table_for_ai: String,
+    pub(crate) add_line_numbers: String,
+    pub(crate) excel_transpose: String,
+    pub(crate) excel_trim_clean_cells: String,
+    pub(crate) excel_deduplicate_rows: String,
+    pub(crate) list_to_excel_column: String,
+    pub(crate) list_to_excel_row: String,
+    pub(crate) markdown_table_to_excel: String,
+    pub(crate) excel_to_power_query_table: String,
+    pub(crate) dax_prettify: String,
+    pub(crate) dax_extract_refs: String,
+    pub(crate) dax_wrap_define_evaluate: String,
+    pub(crate) power_query_prettify: String,
+    pub(crate) power_query_sanitize_sources: String,
+    pub(crate) power_query_step_outline: String,
+    pub(crate) strip_formatting: String,
+    pub(crate) unwrap_lines: String,
+    pub(crate) collapse_whitespace: String,
+    pub(crate) uppercase: String,
+    pub(crate) lowercase: String,
+    pub(crate) title_case: String,
+    pub(crate) camel_case: String,
+    pub(crate) snake_case: String,
+    pub(crate) kebab_case: String,
+    pub(crate) sort_lines_asc: String,
+    pub(crate) deduplicate_lines: String,
+    pub(crate) remove_empty_lines: String,
+    pub(crate) join_with_comma: String,
+    pub(crate) join_with_semicolon: String,
+    pub(crate) json_prettify: String,
+    pub(crate) json_minify: String,
+    pub(crate) base64_encode: String,
+    pub(crate) base64_decode: String,
+    pub(crate) quote_path_for_shell_posix: String,
+    pub(crate) quote_path_for_shell_windows: String,
+    pub(crate) strip_tracking_params: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransformToastStrings {
+    pub(crate) copied_template: String,
+    pub(crate) remove_empty_lines: String,
+    pub(crate) prepare_code_for_ai: String,
+    pub(crate) prepare_log_for_ai: String,
+    pub(crate) prepare_table_for_ai: String,
+    pub(crate) add_line_numbers: String,
+    pub(crate) excel_transpose: String,
+    pub(crate) excel_trim_clean_cells: String,
+    pub(crate) excel_deduplicate_rows: String,
+    pub(crate) list_to_excel_column: String,
+    pub(crate) list_to_excel_row: String,
+    pub(crate) markdown_table_to_excel: String,
+    pub(crate) excel_to_power_query_table: String,
+    pub(crate) dax_prettify: String,
+    pub(crate) dax_extract_refs: String,
+    pub(crate) dax_wrap_define_evaluate: String,
+    pub(crate) power_query_prettify: String,
+    pub(crate) power_query_sanitize_sources: String,
+    pub(crate) power_query_step_outline: String,
+    pub(crate) strip_formatting: String,
+    pub(crate) unwrap_lines: String,
+    pub(crate) collapse_whitespace: String,
+    pub(crate) uppercase: String,
+    pub(crate) lowercase: String,
+    pub(crate) title_case: String,
+    pub(crate) camel_case: String,
+    pub(crate) snake_case: String,
+    pub(crate) kebab_case: String,
+    pub(crate) sort_lines_asc: String,
+    pub(crate) deduplicate_lines: String,
+    pub(crate) join_with_comma: String,
+    pub(crate) join_with_semicolon: String,
+    pub(crate) json_prettify: String,
+    pub(crate) json_minify: String,
+    pub(crate) base64_encode: String,
+    pub(crate) base64_decode: String,
+    pub(crate) quote_path_for_shell: String,
+    pub(crate) strip_tracking_params: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ToastStrings {
+    pub(crate) image_reindex_queued: String,
+    pub(crate) image_text_removed: String,
+    pub(crate) no_qr_found: String,
+    pub(crate) qr_found_one: String,
+    pub(crate) qr_found_other: String,
+    pub(crate) qr_scan_failed: String,
+    pub(crate) no_text_detected: String,
+    pub(crate) ocr_extracted_workbench: String,
+    pub(crate) entry_deleted: String,
 }
 
 fn merge_json_overlay(base: &mut serde_json::Value, overlay: serde_json::Value) {
