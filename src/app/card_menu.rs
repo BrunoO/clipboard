@@ -15,14 +15,15 @@ impl ClipboardApp {
     ) -> ItemAction {
         let mut action = ItemAction::None;
 
+        let card = &crate::i18n::current().card;
         if item.kind != ItemKind::Files {
             if ui
                 .button(format!(
-                    "{} Open in Workbench ({}+T)",
+                    "{} {}",
                     icons::SLIDERS,
-                    crate::platform::PRIMARY_MODIFIER_NAME
+                    crate::i18n::fmt1(&card.open_workbench, crate::platform::PRIMARY_MODIFIER_NAME)
                 ))
-                .on_hover_text("Chain multiple transforms, edit, and undo/redo in the Workbench")
+                .on_hover_text(&card.open_workbench_tooltip)
                 .clicked()
             {
                 ui.close();
@@ -64,24 +65,29 @@ impl ClipboardApp {
             return ItemAction::None;
         }
 
+        let card = &crate::i18n::current().card;
         let ocr_clicked = crate::platform::supports_image_ocr()
             && ui
-                .button(format!("{} Extract Text", icons::FILE_TEXT))
-                .on_hover_text("Extract text from image using on-device OCR")
+                .button(format!("{} {}", icons::FILE_TEXT, card.extract_text))
+                .on_hover_text(&card.extract_text_tooltip)
                 .clicked();
         let qr_clicked = ui
-            .button(format!("{} Scan QR", icons::MAGNIFYING_GLASS))
-            .on_hover_text("Find QR codes and show their contents")
+            .button(format!("{} {}", icons::MAGNIFYING_GLASS, card.scan_qr))
+            .on_hover_text(&card.scan_qr_tooltip)
             .clicked();
         let reindex_clicked = ui
-            .button(format!("{} Re-index image", icons::ARROWS_CLOCKWISE))
-            .on_hover_text("Re-run background text and QR extraction for this image")
+            .button(format!(
+                "{} {}",
+                icons::ARROWS_CLOCKWISE,
+                card.reindex_image
+            ))
+            .on_hover_text(&card.reindex_image_tooltip)
             .clicked();
         let has_derived_text = item.ocr_text.is_some() || !item.qr_payloads.is_empty();
         let forget_clicked = has_derived_text
             && ui
-                .button(format!("{} Forget extracted text", icons::TRASH))
-                .on_hover_text("Remove the stored OCR text and QR payloads for this image")
+                .button(format!("{} {}", icons::TRASH, card.forget_image_text))
+                .on_hover_text(&card.forget_image_text_tooltip)
                 .clicked();
 
         if ocr_clicked || qr_clicked || reindex_clicked || forget_clicked {
@@ -113,7 +119,7 @@ impl ClipboardApp {
             .unwrap_or_default();
 
         if !image_scripts.is_empty() {
-            ui.menu_button("Image Scripts", |ui| {
+            ui.menu_button(&card.image_scripts, |ui| {
                 for script in image_scripts {
                     let resp = ui.button(format!("{} {}", icons::CODE, script.name));
                     let clicked = resp.clicked();

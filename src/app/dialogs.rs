@@ -101,16 +101,17 @@ impl ClipboardApp {
             return;
         }
 
+        let dlg = &crate::i18n::current().dialogs;
         let confirmed = Self::render_destructive_confirm_modal(
             ctx,
             is_dark,
             &mut self.dialogs.show_clear_confirm_dialog,
             DestructiveConfirmSpec {
                 backdrop_id: "clear_confirm_backdrop",
-                window_title: "Clear History?",
-                heading: "Clear all clipboard history?",
-                body: "This action cannot be undone. Unpinned items will be permanently erased. Pinned items are kept.",
-                confirm_label: "Clear All",
+                window_title: &dlg.clear_history_title,
+                heading: &dlg.clear_history_heading,
+                body: &dlg.clear_history_body,
+                confirm_label: &dlg.clear_all,
                 max_width: 320.0_f32,
             },
         );
@@ -121,10 +122,7 @@ impl ClipboardApp {
                     self.refresh_items();
                     self.reset_paste_stack_to_newest();
                     self.dialogs.show_clear_confirm_dialog = false;
-                    self.show_toast(&format!(
-                        "{} History cleared. Pinned items kept.",
-                        icons::CHECK
-                    ));
+                    self.show_toast(&format!("{} {}", icons::CHECK, dlg.clear_history_toast));
                 }
                 Err(ClearError::Delete(error)) => {
                     self.report_db_write_failure("clear history", &error);
@@ -155,16 +153,17 @@ impl ClipboardApp {
             return;
         }
 
+        let dlg = &crate::i18n::current().dialogs;
         let confirmed = Self::render_destructive_confirm_modal(
             ctx,
             is_dark,
             &mut self.dialogs.show_clear_image_index_confirm,
             DestructiveConfirmSpec {
                 backdrop_id: "clear_image_index_backdrop",
-                window_title: "Clear image index?",
-                heading: "Delete extracted image text?",
-                body: "Removes the stored OCR text and QR payloads for every image. Images stay in history and can be re-indexed; background indexing rebuilds them while it is enabled.",
-                confirm_label: "Clear",
+                window_title: &dlg.clear_image_index_title,
+                heading: &dlg.clear_image_index_heading,
+                body: &dlg.clear_image_index_body,
+                confirm_label: &dlg.clear,
                 max_width: 340.0_f32,
             },
         );
@@ -174,7 +173,7 @@ impl ClipboardApp {
                     self.qr_scan_results.clear();
                     self.refresh_items();
                     self.dialogs.show_clear_image_index_confirm = false;
-                    self.show_toast(&format!("{} Image index cleared.", icons::CHECK));
+                    self.show_toast(&format!("{} {}", icons::CHECK, dlg.clear_image_index_toast));
                 }
                 Err(error) => {
                     self.report_db_write_failure("clear the image index", &error);
@@ -192,16 +191,17 @@ impl ClipboardApp {
             return;
         }
 
+        let dlg = &crate::i18n::current().dialogs;
         let confirmed = Self::render_destructive_confirm_modal(
             ctx,
             is_dark,
             &mut self.dialogs.show_clear_source_apps_confirm,
             DestructiveConfirmSpec {
                 backdrop_id: "clear_source_apps_backdrop",
-                window_title: "Clear stored source apps?",
-                heading: "Remove the recorded source app?",
-                body: "Removes the recorded application name from every history entry. Items and their contents stay untouched; new captures keep recording if the toggle is on.",
-                confirm_label: "Clear",
+                window_title: &dlg.clear_source_apps_title,
+                heading: &dlg.clear_source_apps_heading,
+                body: &dlg.clear_source_apps_body,
+                confirm_label: &dlg.clear,
                 max_width: 340.0_f32,
             },
         );
@@ -210,7 +210,7 @@ impl ClipboardApp {
                 Ok(_) => {
                     self.refresh_items();
                     self.dialogs.show_clear_source_apps_confirm = false;
-                    self.show_toast(&format!("{} Stored source apps cleared.", icons::CHECK));
+                    self.show_toast(&format!("{} {}", icons::CHECK, dlg.clear_source_apps_toast));
                 }
                 Err(error) => {
                     self.report_db_write_failure("clear stored source apps", &error);
@@ -265,7 +265,10 @@ impl ClipboardApp {
                     ui.add_space(spacing);
 
                     if ui
-                        .add_sized([btn_width, btn_height], egui::Button::new("Cancel"))
+                        .add_sized(
+                            [btn_width, btn_height],
+                            egui::Button::new(&crate::i18n::current().dialogs.cancel),
+                        )
                         .clicked()
                     {
                         *is_open = false;

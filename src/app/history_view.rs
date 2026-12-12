@@ -158,47 +158,48 @@ impl ClipboardApp {
         });
     }
 
-    const fn empty_state_copy(filter: ContentFilter) -> (&'static str, &'static str, &'static str) {
+    fn empty_state_copy(filter: ContentFilter) -> (&'static str, &'static str, &'static str) {
+        let h = &crate::i18n::current().history;
         match filter {
             ContentFilter::All => (
                 icons::SHIELD_CHECK,
-                "Your Encrypted Vault is Ready",
-                "Copy text, code, colors, or screenshots in any application to securely save them here.",
+                h.empty_all_title.as_str(),
+                h.empty_all_hint.as_str(),
             ),
             ContentFilter::Text => (
                 icons::FILE_TEXT,
-                "No Plain Text Clippings",
-                "Text clips you copy will appear here with instant formatting tools.",
+                h.empty_text_title.as_str(),
+                h.empty_text_hint.as_str(),
             ),
             ContentFilter::Links => (
                 icons::LINK,
-                "No Links Saved Yet",
-                "URLs you copy will be bookmarked here with 1-click browser launch.",
+                h.empty_links_title.as_str(),
+                h.empty_links_hint.as_str(),
             ),
             ContentFilter::Code => (
                 icons::CODE,
-                "No Code Snippets Found",
-                "Programming snippets will be automatically highlighted with syntax colors.",
+                h.empty_code_title.as_str(),
+                h.empty_code_hint.as_str(),
             ),
             ContentFilter::Colors => (
                 icons::PALETTE,
-                "No Colors Captured",
-                "HEX, RGB, HSL, and CSS color codes will render as interactive enameled swatches.",
+                h.empty_colors_title.as_str(),
+                h.empty_colors_hint.as_str(),
             ),
             ContentFilter::Files => (
                 icons::FOLDER,
-                "No Files Captured",
-                "Copy files or folders in Finder or File Explorer to save references here.",
+                h.empty_files_title.as_str(),
+                h.empty_files_hint.as_str(),
             ),
             ContentFilter::Pinned => (
                 icons::PUSH_PIN,
-                "No Pinned Items Yet",
-                "Pin important clips, snippets, links, images, or save secrets to keep them protected from pruning and Clear All.",
+                h.empty_pinned_title.as_str(),
+                h.empty_pinned_hint.as_str(),
             ),
             ContentFilter::Image => (
                 icons::IMAGE,
-                "No Images Captured",
-                "Screenshots and images copied to your clipboard will be previewed here.",
+                h.empty_images_title.as_str(),
+                h.empty_images_hint.as_str(),
             ),
         }
     }
@@ -266,14 +267,20 @@ impl ClipboardApp {
 
                         ui.horizontal_wrapped(|ui| {
                             let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
-                            Self::render_tip_chip(ui, &format!("{mod_name}+C"), "Capture", is_dark);
+                            let h = &crate::i18n::current().history;
+                            Self::render_tip_chip(
+                                ui,
+                                &format!("{mod_name}+C"),
+                                &h.tip_capture,
+                                is_dark,
+                            );
                             Self::render_tip_chip(
                                 ui,
                                 &format!("{mod_name}+1..9"),
-                                "Paste",
+                                &h.tip_paste,
                                 is_dark,
                             );
-                            Self::render_tip_chip(ui, "ESC", "Dismiss", is_dark);
+                            Self::render_tip_chip(ui, "ESC", &h.tip_dismiss, is_dark);
                         });
                     });
                 });
@@ -292,7 +299,7 @@ impl ClipboardApp {
             egui::Button::new(icons::label_job(
                 icons::TERMINAL,
                 false,
-                "Pin from Shell History…",
+                &crate::i18n::current().history.pin_from_shell_cta,
                 12.0,
                 accent,
             ))
@@ -398,8 +405,9 @@ impl ClipboardApp {
         ui.add_space(4.0);
         ui.vertical_centered(|ui| {
             if ui
-                .button(format!(
-                    "Show more ({remaining} remaining — or search to filter)"
+                .button(crate::i18n::fmt1(
+                    &crate::i18n::current().history.show_more,
+                    remaining,
                 ))
                 .clicked()
             {

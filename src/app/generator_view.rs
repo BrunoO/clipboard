@@ -43,18 +43,19 @@ impl ClipboardApp {
                     .inner_margin(egui::Margin::symmetric(14, 10)),
             )
             .show(ui, |ui| {
+                let gen_tr = &crate::i18n::current().generator;
                 ui.horizontal(|ui| {
                     ui.label(icons::label_job(
                         icons::KEY,
                         false,
-                        "Password Forge",
+                        &gen_tr.title,
                         15.0,
                         crate::theme::text_primary(is_dark),
                     ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(format!("{} Back (ESC)", icons::ARROW_LEFT))
-                            .on_hover_text("Return to clipboard history")
+                            .button(format!("{} {}", icons::ARROW_LEFT, gen_tr.back_button))
+                            .on_hover_text(&gen_tr.back_tooltip)
                             .clicked()
                         {
                             self.active_view = ActiveView::History;
@@ -80,11 +81,12 @@ impl ClipboardApp {
                         ui.add_space(10.0);
 
                         Self::generator_card(ui, is_dark, |ui| {
+                            let gen_tr = &crate::i18n::current().generator;
                             if Self::settings_toggle_row(
                                 ui,
                                 is_dark,
-                                "Skip clipboard history",
-                                "Copy generated passwords without recording them in history",
+                                &gen_tr.skip_history_label,
+                                &gen_tr.skip_history_desc,
                                 &mut self.password_gen.skip_history,
                             ) {
                                 self.save_generator_preferences();
@@ -137,11 +139,12 @@ impl ClipboardApp {
             ui.add_space(10.0);
 
             ui.horizontal_wrapped(|ui| {
+                let gen_tr = &crate::i18n::current().generator;
                 let accent = crate::theme::accent_color(is_dark);
                 let copy_label = if self.settings.auto_paste {
-                    "Copy & Paste (↵)"
+                    &gen_tr.copy_and_paste
                 } else {
-                    "Copy & Dismiss (↵)"
+                    &gen_tr.copy_and_dismiss
                 };
                 let primary_btn = egui::Button::new(icons::label_job(
                     icons::COPY,
@@ -157,24 +160,25 @@ impl ClipboardApp {
                     self.copy_generated_password(ctx, true);
                 }
 
-                if ui.button(format!("{} Copy", icons::COPY)).clicked() {
+                if ui
+                    .button(format!("{} {}", icons::COPY, gen_tr.copy))
+                    .clicked()
+                {
                     self.copy_generated_password(ctx, false);
                 }
 
                 let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
                 if ui
-                    .button(format!("{} Regenerate", icons::ARROWS_CLOCKWISE))
-                    .on_hover_text(format!("Generate a new password ({modifier}+R or Space)"))
+                    .button(format!("{} {}", icons::ARROWS_CLOCKWISE, gen_tr.regenerate))
+                    .on_hover_text(crate::i18n::fmt1(&gen_tr.regenerate_tooltip, modifier))
                     .clicked()
                 {
                     self.password_gen.regenerate();
                 }
 
                 if ui
-                    .button(format!("{} Save Secret", icons::LOCK))
-                    .on_hover_text(
-                        "Save this password directly as a pinned secret (without copying to clipboard)",
-                    )
+                    .button(format!("{} {}", icons::LOCK, gen_tr.save_secret))
+                    .on_hover_text(&gen_tr.save_secret_tooltip)
                     .clicked()
                 {
                     let secret = self.password_gen.current_value.to_string();
@@ -193,12 +197,13 @@ impl ClipboardApp {
         } else {
             icons::EYE
         };
+        let gen_tr = &crate::i18n::current().generator;
         if ui
             .button(icons::button_icon(eye_icon))
             .on_hover_text(if self.password_gen.reveal_value {
-                "Hide password"
+                &gen_tr.hide_tooltip
             } else {
-                "Reveal password"
+                &gen_tr.reveal_tooltip
             })
             .clicked()
         {

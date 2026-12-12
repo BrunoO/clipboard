@@ -76,16 +76,19 @@ pub(crate) fn parse_locale_tag(tag: &str) -> ResolvedLocale {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Translations {
-    #[allow(dead_code)]
     pub(crate) filters: FilterStrings,
     pub(crate) settings_appearance: SettingsAppearanceStrings,
     #[allow(dead_code)]
     pub(crate) tray: TrayStrings,
+    pub(crate) chrome: ChromeStrings,
+    pub(crate) history: HistoryStrings,
+    pub(crate) card: CardStrings,
+    pub(crate) dialogs: DialogStrings,
+    pub(crate) generator: GeneratorStrings,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
 pub(crate) struct FilterStrings {
     pub(crate) all: String,
     pub(crate) text: String,
@@ -116,6 +119,147 @@ pub(crate) struct TrayStrings {
     pub(crate) show: String,
     pub(crate) settings: String,
     pub(crate) quit: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChromeStrings {
+    pub(crate) app_title: String,
+    pub(crate) search_hint: String,
+    pub(crate) esc_dismiss_tooltip: String,
+    pub(crate) clear_search_tooltip: String,
+    pub(crate) match_singular: String,
+    pub(crate) match_plural: String,
+    pub(crate) hide_window_tooltip: String,
+    pub(crate) settings_tooltip: String,
+    pub(crate) generator_tooltip: String,
+    pub(crate) workbench_tooltip: String,
+    pub(crate) new_secret_button: String,
+    pub(crate) history_button: String,
+    pub(crate) back_to_history_tooltip: String,
+    pub(crate) minimal_switch_full: String,
+    pub(crate) minimal_invisibles: String,
+    pub(crate) minimal_invisibles_tooltip: String,
+    pub(crate) minimal_new_secret: String,
+    pub(crate) minimal_password_forge: String,
+    pub(crate) minimal_preferences: String,
+    pub(crate) minimal_quit: String,
+    pub(crate) invisibles_toast: String,
+    pub(crate) invisibles_tooltip: String,
+    pub(crate) status_entries_encrypted: String,
+    pub(crate) status_entries_local_key: String,
+    pub(crate) status_entries_degraded_key: String,
+    pub(crate) nav_hint_workbench: String,
+    pub(crate) nav_hint_settings: String,
+    pub(crate) nav_hint_generator: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoryStrings {
+    pub(crate) empty_all_title: String,
+    pub(crate) empty_all_hint: String,
+    pub(crate) empty_text_title: String,
+    pub(crate) empty_text_hint: String,
+    pub(crate) empty_links_title: String,
+    pub(crate) empty_links_hint: String,
+    pub(crate) empty_code_title: String,
+    pub(crate) empty_code_hint: String,
+    pub(crate) empty_colors_title: String,
+    pub(crate) empty_colors_hint: String,
+    pub(crate) empty_files_title: String,
+    pub(crate) empty_files_hint: String,
+    pub(crate) empty_pinned_title: String,
+    pub(crate) empty_pinned_hint: String,
+    pub(crate) empty_images_title: String,
+    pub(crate) empty_images_hint: String,
+    pub(crate) pin_from_shell_cta: String,
+    pub(crate) tip_capture: String,
+    pub(crate) tip_paste: String,
+    pub(crate) tip_dismiss: String,
+    pub(crate) show_more: String,
+    #[allow(dead_code)]
+    pub(crate) time_just_now: String,
+    #[allow(dead_code)]
+    pub(crate) time_minutes_ago: String,
+    #[allow(dead_code)]
+    pub(crate) time_hours_ago: String,
+    #[allow(dead_code)]
+    pub(crate) time_days_ago: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CardStrings {
+    pub(crate) kind_text: String,
+    pub(crate) kind_table: String,
+    pub(crate) kind_link: String,
+    pub(crate) kind_color: String,
+    pub(crate) kind_files: String,
+    pub(crate) kind_secret: String,
+    pub(crate) kind_image: String,
+    pub(crate) copy: String,
+    pub(crate) copy_tooltip: String,
+    pub(crate) pin_tooltip: String,
+    pub(crate) unpin_tooltip: String,
+    pub(crate) edit_annotation_tooltip: String,
+    pub(crate) delete_tooltip: String,
+    pub(crate) pinned_icon_tooltip: String,
+    pub(crate) masked_secret_tooltip: String,
+    pub(crate) identical: String,
+    pub(crate) identical_count: String,
+    pub(crate) identical_tooltip: String,
+    pub(crate) hidden_chars: String,
+    pub(crate) open_workbench: String,
+    pub(crate) open_workbench_tooltip: String,
+    pub(crate) extract_text: String,
+    pub(crate) extract_text_tooltip: String,
+    pub(crate) scan_qr: String,
+    pub(crate) scan_qr_tooltip: String,
+    pub(crate) reindex_image: String,
+    pub(crate) reindex_image_tooltip: String,
+    pub(crate) forget_image_text: String,
+    pub(crate) forget_image_text_tooltip: String,
+    pub(crate) image_scripts: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DialogStrings {
+    pub(crate) cancel: String,
+    pub(crate) clear: String,
+    pub(crate) clear_all: String,
+    pub(crate) clear_history_title: String,
+    pub(crate) clear_history_heading: String,
+    pub(crate) clear_history_body: String,
+    pub(crate) clear_history_toast: String,
+    pub(crate) clear_image_index_title: String,
+    pub(crate) clear_image_index_heading: String,
+    pub(crate) clear_image_index_body: String,
+    pub(crate) clear_image_index_toast: String,
+    pub(crate) clear_source_apps_title: String,
+    pub(crate) clear_source_apps_heading: String,
+    pub(crate) clear_source_apps_body: String,
+    pub(crate) clear_source_apps_toast: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GeneratorStrings {
+    pub(crate) title: String,
+    pub(crate) back_button: String,
+    pub(crate) back_tooltip: String,
+    pub(crate) copy_and_paste: String,
+    pub(crate) copy_and_dismiss: String,
+    pub(crate) copy: String,
+    pub(crate) regenerate: String,
+    pub(crate) regenerate_tooltip: String,
+    pub(crate) save_secret: String,
+    pub(crate) save_secret_tooltip: String,
+    pub(crate) reveal_tooltip: String,
+    pub(crate) hide_tooltip: String,
+    pub(crate) skip_history_label: String,
+    pub(crate) skip_history_desc: String,
 }
 
 fn merge_json_overlay(base: &mut serde_json::Value, overlay: serde_json::Value) {
@@ -165,10 +309,21 @@ pub(crate) fn current() -> &'static Translations {
 }
 
 /// Replaces `{0}` in a localized template with `value`.
-#[allow(dead_code)]
 #[must_use]
 pub(crate) fn fmt1(template: &str, value: impl std::fmt::Display) -> String {
     template.replace("{0}", &value.to_string())
+}
+
+/// Replaces `{0}` and `{1}` in a localized template with `first` and `second`.
+#[must_use]
+pub(crate) fn fmt2(
+    template: &str,
+    first: impl std::fmt::Display,
+    second: impl std::fmt::Display,
+) -> String {
+    template
+        .replace("{0}", &first.to_string())
+        .replace("{1}", &second.to_string())
 }
 
 /// Selects singular (`count == 1`) or plural (`count != 1`) template.
@@ -289,18 +444,25 @@ mod tests {
         let merged = parse_with_english_fallback(Some(partial));
         assert_eq!(merged.filters.all, "Alles");
         assert_eq!(merged.filters.text, "Text");
-        assert_eq!(merged.tray.quit, "Quit");
+        assert_eq!(merged.tray.quit, "Quit CipherClipboard");
     }
 
     #[test]
-    fn test_active_locale_and_formatting_helpers() {
-        let prev = active_locale();
-        set_active_locale(ResolvedLocale::Fr);
-        assert_eq!(active_locale(), ResolvedLocale::Fr);
-        assert_eq!(current().filters.all, "Tout");
-        set_active_locale(prev);
+    fn test_locale_lookup_and_formatting_helpers() {
+        assert_eq!(ResolvedLocale::from_u8(0), ResolvedLocale::En);
+        assert_eq!(ResolvedLocale::from_u8(1), ResolvedLocale::Fr);
+        assert_eq!(ResolvedLocale::from_u8(99), ResolvedLocale::En);
+        assert_eq!(tr(ResolvedLocale::En).filters.all, "All");
+        assert_eq!(tr(ResolvedLocale::Fr).filters.all, "Tout");
+        assert_eq!(tr(ResolvedLocale::Fr).card.copy, "Copier");
+        assert_eq!(tr(ResolvedLocale::Fr).dialogs.cancel, "Annuler");
+        assert_eq!(
+            tr(ResolvedLocale::Fr).generator.title,
+            "Forge de mots de passe"
+        );
 
         assert_eq!(fmt1("{0} matches", 3), "3 matches");
+        assert_eq!(fmt2("{0} · {1}", "a", "b"), "a · b");
         assert_eq!(plural(1, "1 match", "{0} matches"), "1 match");
         assert_eq!(plural(2, "1 match", "{0} matches"), "{0} matches");
     }

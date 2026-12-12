@@ -455,8 +455,13 @@ impl ClipboardApp {
         is_dark: bool,
         leading_bullet: bool,
     ) {
+        let card = &crate::i18n::current().card;
         let prefix = if leading_bullet { "• " } else { "" };
-        let label = format!("{prefix}{} {hidden_count} hidden", icons::WARNING);
+        let label = format!(
+            "{prefix}{} {}",
+            icons::WARNING,
+            crate::i18n::fmt1(&card.hidden_chars, hidden_count)
+        );
         ui.label(
             egui::RichText::new(label)
                 .size(10.0_f32)
@@ -477,11 +482,16 @@ impl ClipboardApp {
         is_dark: bool,
         leading_bullet: bool,
     ) {
+        let card = &crate::i18n::current().card;
         let prefix = if leading_bullet { "• " } else { "" };
         let label = if repeat_count > 1 {
-            format!("{prefix}{} Identical ×{repeat_count}", icons::CHECK)
+            format!(
+                "{prefix}{} {}",
+                icons::CHECK,
+                crate::i18n::fmt1(&card.identical_count, repeat_count)
+            )
         } else {
-            format!("{prefix}{} Identical", icons::CHECK)
+            format!("{prefix}{} {}", icons::CHECK, card.identical)
         };
         ui.label(
             egui::RichText::new(label)
@@ -489,9 +499,7 @@ impl ClipboardApp {
                 .color(crate::theme::success_color(is_dark))
                 .strong(),
         )
-        .on_hover_text(
-            "Last clipboard copy was byte-for-byte identical to this entry (deduplicated).",
-        );
+        .on_hover_text(&card.identical_tooltip);
     }
 
     fn measure_badge_text_width(ui: &egui::Ui, text: String) -> f32 {
@@ -593,10 +601,15 @@ impl ClipboardApp {
             }
             _ => 0,
         };
+        let card = &crate::i18n::current().card;
         if hidden_count > 0 {
             let width = Self::measure_badge_text_width(
                 ui,
-                format!("• {} {hidden_count} hidden", icons::WARNING),
+                format!(
+                    "• {} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&card.hidden_chars, hidden_count)
+                ),
             );
             if !overflow.timestamp && width <= ui.available_width() {
                 Self::render_hidden_chars_badge(ui, item, hidden_count, state.is_dark, true);
@@ -607,9 +620,13 @@ impl ClipboardApp {
 
         if let Some(repeat_count) = state.duplicate_match {
             let sample = if repeat_count > 1 {
-                format!("• {} Identical ×{repeat_count}", icons::CHECK)
+                format!(
+                    "• {} {}",
+                    icons::CHECK,
+                    crate::i18n::fmt1(&card.identical_count, repeat_count)
+                )
             } else {
-                format!("• {} Identical", icons::CHECK)
+                format!("• {} {}", icons::CHECK, card.identical)
             };
             let width = Self::measure_badge_text_width(ui, sample);
             if overflow.is_empty() && width <= ui.available_width() {
@@ -666,54 +683,70 @@ impl ClipboardApp {
         });
     }
 
+    fn embedded_color_hint(item: &ClipboardItem) -> String {
+        match item.embedded_colors().len() {
+            0 => String::new(),
+            1 => format!(" • {} 1 color", icons::PALETTE),
+            n => format!(" • {} {n} colors", icons::PALETTE),
+        }
+    }
+
+    fn render_category_pill(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        kind: ItemKind,
+        icon: &str,
+        label: &str,
+    ) {
+        let (text_c, bg_c, stroke_c) = crate::theme::category_pill_colors(is_dark, kind);
+        crate::theme::render_pill_tag(ui, icon, label, text_c, bg_c, stroke_c);
+    }
+
     fn render_kind_pill_and_meta(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
         is_dark: bool,
     ) -> Option<String> {
+        let card = &crate::i18n::current().card;
         match item.kind {
             ItemKind::Text => {
                 let table_dims = code_meta.map_or_else(
                     || crate::transform::tabular_dimensions(&item.content, item.is_excel),
                     |meta| meta.table_dims,
                 );
-                let embedded = item.embedded_colors();
-                let color_hint = match embedded.len() {
-                    0 => String::new(),
-                    1 => format!(" • {} 1 color", icons::PALETTE),
-                    n => format!(" • {} {n} colors", icons::PALETTE),
-                };
+                let color_hint = Self::embedded_color_hint(item);
                 if let Some((rows, cols)) = table_dims {
                     let (text_c, bg_c, stroke_c) = crate::theme::table_pill_colors(is_dark);
                     crate::theme::render_pill_tag(
                         ui,
                         icons::STACK,
-                        "Table",
+                        &card.kind_table,
                         text_c,
                         bg_c,
                         stroke_c,
                     );
                     Some(format!("• {rows}×{cols}{color_hint}"))
                 } else {
-                    let (text_c, bg_c, stroke_c) =
-                        crate::theme::category_pill_colors(is_dark, ItemKind::Text);
-                    crate::theme::render_pill_tag(
+                    Self::render_category_pill(
                         ui,
+                        is_dark,
+                        ItemKind::Text,
                         icons::FILE_TEXT,
-                        "Text",
-                        text_c,
-                        bg_c,
-                        stroke_c,
+                        &card.kind_text,
                     );
                     (!color_hint.is_empty()).then(|| color_hint.trim_start().to_string())
                 }
             }
             ItemKind::Url => {
                 let host = item.url_host().unwrap_or_else(|| "link".to_string());
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Url);
-                crate::theme::render_pill_tag(ui, icons::LINK, "Link", text_c, bg_c, stroke_c);
+                Self::render_category_pill(
+                    ui,
+                    is_dark,
+                    ItemKind::Url,
+                    icons::LINK,
+                    &card.kind_link,
+                );
                 Some(format!("• {host}"))
             }
             ItemKind::Code => {
@@ -723,24 +756,21 @@ impl ClipboardApp {
                 );
                 let (icon, lang_name) =
                     lang.map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
-                let embedded = item.embedded_colors();
-                let color_hint = match embedded.len() {
-                    0 => String::new(),
-                    1 => format!(" • {} 1 color", icons::PALETTE),
-                    n => format!(" • {} {n} colors", icons::PALETTE),
-                };
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Code);
-                crate::theme::render_pill_tag(ui, icon, lang_name, text_c, bg_c, stroke_c);
+                let color_hint = Self::embedded_color_hint(item);
+                Self::render_category_pill(ui, is_dark, ItemKind::Code, icon, lang_name);
                 Some(format!("• {line_count} lines{color_hint}"))
             }
             ItemKind::Color => {
                 let hex = item
                     .parsed_color()
                     .map_or_else(|| item.content.clone(), crate::color::ParsedColor::to_hex);
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Color);
-                crate::theme::render_pill_tag(ui, icons::PALETTE, "Color", text_c, bg_c, stroke_c);
+                Self::render_category_pill(
+                    ui,
+                    is_dark,
+                    ItemKind::Color,
+                    icons::PALETTE,
+                    &card.kind_color,
+                );
                 Some(format!("• {hex}"))
             }
             ItemKind::Files => {
@@ -750,25 +780,31 @@ impl ClipboardApp {
                 } else {
                     format!("• {count} items")
                 };
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Files);
-                crate::theme::render_pill_tag(ui, icons::FOLDER, "Files", text_c, bg_c, stroke_c);
+                Self::render_category_pill(
+                    ui,
+                    is_dark,
+                    ItemKind::Files,
+                    icons::FOLDER,
+                    &card.kind_files,
+                );
                 Some(meta)
             }
             ItemKind::Secret => {
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Secret);
-                crate::theme::render_pill_tag(ui, icons::LOCK, "Secret", text_c, bg_c, stroke_c);
+                Self::render_category_pill(
+                    ui,
+                    is_dark,
+                    ItemKind::Secret,
+                    icons::LOCK,
+                    &card.kind_secret,
+                );
                 None
             }
             ItemKind::Image => {
                 let dims = match (item.width, item.height) {
-                    (Some(w), Some(h)) => format!("Image ({w}x{h})"),
-                    _ => "Image".to_string(),
+                    (Some(w), Some(h)) => format!("{} ({w}x{h})", card.kind_image),
+                    _ => card.kind_image.clone(),
                 };
-                let (text_c, bg_c, stroke_c) =
-                    crate::theme::category_pill_colors(is_dark, ItemKind::Image);
-                crate::theme::render_pill_tag(ui, icons::IMAGE, &dims, text_c, bg_c, stroke_c);
+                Self::render_category_pill(ui, is_dark, ItemKind::Image, icons::IMAGE, &dims);
                 None
             }
         }
@@ -886,13 +922,14 @@ impl ClipboardApp {
         search_query: &str,
         state: ItemRenderState<'_>,
     ) -> HeaderOverflowMeta {
+        let card = &crate::i18n::current().card;
         if item.is_pinned {
             ui.label(
                 egui::RichText::new(icons::PUSH_PIN)
                     .size(12.0)
                     .color(crate::theme::warning_color(state.is_dark)),
             )
-            .on_hover_text("Pinned (protected from pruning & Clear All)");
+            .on_hover_text(&card.pinned_icon_tooltip);
         }
 
         if state.is_minimal && !state.is_selected && item.kind == ItemKind::Secret {
@@ -901,7 +938,7 @@ impl ClipboardApp {
                     .size(11.5)
                     .color(crate::theme::warning_color(state.is_dark)),
             )
-            .on_hover_text("Masked secret");
+            .on_hover_text(&card.masked_secret_tooltip);
         }
 
         if let Some(label) = item.label.as_deref() {
@@ -1054,9 +1091,10 @@ impl ClipboardApp {
             return action;
         }
 
+        let card = &crate::i18n::current().card;
         if ui
             .small_button(icons::button_icon(icons::TRASH))
-            .on_hover_text("Delete entry (Delete or Cmd+Backspace)")
+            .on_hover_text(&card.delete_tooltip)
             .clicked()
         {
             action = ItemAction::Delete(item.id);
@@ -1069,16 +1107,16 @@ impl ClipboardApp {
 
         if ui
             .small_button(icons::button_icon(icons::PENCIL))
-            .on_hover_text("Edit annotation (F2)")
+            .on_hover_text(&card.edit_annotation_tooltip)
             .clicked()
         {
             action = ItemAction::EditAnnotation(item.id);
         }
 
         let pin_tip = if item.is_pinned {
-            "Unpin item"
+            &card.unpin_tooltip
         } else {
-            "Pin item (keep from pruning & Clear All)"
+            &card.pin_tooltip
         };
         let pin_text = if item.is_pinned {
             icons::button_icon(icons::PUSH_PIN)
@@ -1092,11 +1130,11 @@ impl ClipboardApp {
 
         let copy_clicked = if compact_copy {
             ui.small_button(icons::button_icon(icons::COPY))
-                .on_hover_text("Copy back to clipboard (Enter)")
+                .on_hover_text(&card.copy_tooltip)
                 .clicked()
         } else {
-            ui.small_button(format!("{} Copy", icons::COPY))
-                .on_hover_text("Copy back to clipboard (Enter)")
+            ui.small_button(format!("{} {}", icons::COPY, card.copy))
+                .on_hover_text(&card.copy_tooltip)
                 .clicked()
         };
         if copy_clicked {

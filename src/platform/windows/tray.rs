@@ -223,9 +223,10 @@ pub(super) fn build_tray_popup_menu() -> Result<HMENU, String> {
             return Err(format!("CreatePopupMenu failed (err={})", GetLastError()));
         }
 
-        let show_label = wide_null("Show CipherClipboard");
-        let settings_label = wide_null("Settings...");
-        let quit_label = wide_null("Quit CipherClipboard");
+        let tray_tr = &crate::i18n::current().tray;
+        let show_label = wide_null(&tray_tr.show);
+        let settings_label = wide_null(&tray_tr.settings);
+        let quit_label = wide_null(&tray_tr.quit);
 
         let populated = AppendMenuW(hmenu, MF_STRING, TRAY_CMD_SHOW_USIZE, show_label.as_ptr())
             != 0

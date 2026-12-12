@@ -99,25 +99,34 @@ impl ClipboardApp {
     fn render_minimal_filter_dropdown(&mut self, ui: &mut egui::Ui) {
         let old_filter = self.content_filter;
         let counts = self.filter_counts;
+        let filters = &crate::i18n::current().filters;
         let current_label = match self.content_filter {
-            ContentFilter::All => "All",
-            ContentFilter::Text => "Text",
-            ContentFilter::Links => "Links",
-            ContentFilter::Code => "Code",
-            ContentFilter::Colors => "Colors",
-            ContentFilter::Files => "Files",
-            ContentFilter::Pinned => "Pinned",
-            ContentFilter::Image => "Images",
+            ContentFilter::All => filters.all.as_str(),
+            ContentFilter::Text => filters.text.as_str(),
+            ContentFilter::Links => filters.links.as_str(),
+            ContentFilter::Code => filters.code.as_str(),
+            ContentFilter::Colors => filters.colors.as_str(),
+            ContentFilter::Files => filters.files.as_str(),
+            ContentFilter::Pinned => filters.pinned.as_str(),
+            ContentFilter::Image => filters.images.as_str(),
         };
         let options = [
-            (ContentFilter::All, "All", counts.all),
-            (ContentFilter::Pinned, "Pinned", counts.pinned),
-            (ContentFilter::Text, "Text", counts.text),
-            (ContentFilter::Code, "Code", counts.code),
-            (ContentFilter::Links, "Links", counts.links),
-            (ContentFilter::Colors, "Colors", counts.colors),
-            (ContentFilter::Files, "Files", counts.files),
-            (ContentFilter::Image, "Images", counts.images),
+            (ContentFilter::All, filters.all.as_str(), counts.all),
+            (
+                ContentFilter::Pinned,
+                filters.pinned.as_str(),
+                counts.pinned,
+            ),
+            (ContentFilter::Text, filters.text.as_str(), counts.text),
+            (ContentFilter::Code, filters.code.as_str(), counts.code),
+            (ContentFilter::Links, filters.links.as_str(), counts.links),
+            (
+                ContentFilter::Colors,
+                filters.colors.as_str(),
+                counts.colors,
+            ),
+            (ContentFilter::Files, filters.files.as_str(), counts.files),
+            (ContentFilter::Image, filters.images.as_str(), counts.images),
         ];
 
         egui::ComboBox::from_id_salt("minimal_filter_combo")
@@ -142,9 +151,10 @@ impl ClipboardApp {
     }
 
     fn render_minimal_app_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, _is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         ui.menu_button("⋯", |ui| {
             if ui
-                .button(format!("{} Switch to Full View", icons::SLIDERS))
+                .button(format!("{} {}", icons::SLIDERS, ch.minimal_switch_full))
                 .clicked()
             {
                 self.settings.ui_mode = crate::settings::UiMode::Full;
@@ -153,25 +163,28 @@ impl ClipboardApp {
             }
             if ui
                 .button(format!(
-                    "¶ Invisibles: {}",
-                    self.settings.invisible_chars_mode.display_name()
+                    "¶ {}",
+                    crate::i18n::fmt1(
+                        &ch.minimal_invisibles,
+                        self.settings.invisible_chars_mode.display_name()
+                    )
                 ))
-                .on_hover_text("Cycle invisible & special character display (Off → Special & Invisibles → All Whitespace)")
+                .on_hover_text(&ch.minimal_invisibles_tooltip)
                 .clicked()
             {
                 let next = self.settings.invisible_chars_mode.next();
                 self.settings.invisible_chars_mode = next;
                 self.persist_settings();
                 self.show_toast(&format!(
-                    "{} Invisible characters: {}",
+                    "{} {}",
                     icons::CHECK,
-                    next.display_name()
+                    crate::i18n::fmt1(&ch.invisibles_toast, next.display_name())
                 ));
                 ui.close();
             }
             ui.separator();
             if ui
-                .button(format!("{} New Secret…", icons::LOCK))
+                .button(format!("{} {}", icons::LOCK, ch.minimal_new_secret))
                 .on_hover_text(crate::platform::new_secret_shortcut_tooltip())
                 .clicked()
             {
@@ -179,19 +192,22 @@ impl ClipboardApp {
                 ui.close();
             }
             if ui
-                .button(format!("{} Password Forge", icons::KEY))
+                .button(format!("{} {}", icons::KEY, ch.minimal_password_forge))
                 .clicked()
             {
                 self.active_view = ActiveView::Generator;
                 ui.close();
             }
-            if ui.button(format!("{} Preferences…", icons::GEAR)).clicked() {
+            if ui
+                .button(format!("{} {}", icons::GEAR, ch.minimal_preferences))
+                .clicked()
+            {
                 self.active_view = ActiveView::Settings;
                 ui.close();
             }
             ui.separator();
             if ui
-                .button(format!("{} Quit CipherClipboard", icons::POWER))
+                .button(format!("{} {}", icons::POWER, ch.minimal_quit))
                 .on_hover_text(crate::platform::quit_shortcut_tooltip())
                 .clicked()
             {
@@ -204,28 +220,59 @@ impl ClipboardApp {
     fn render_filter_tabs(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let old_filter = self.content_filter;
         let counts = self.filter_counts;
+        let filters = &crate::i18n::current().filters;
 
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             let tabs = [
-                (ContentFilter::All, icons::STACK, "All", counts.all),
-                (ContentFilter::Text, icons::FILE_TEXT, "Text", counts.text),
-                (ContentFilter::Links, icons::LINK, "Links", counts.links),
-                (ContentFilter::Code, icons::CODE, "Code", counts.code),
+                (
+                    ContentFilter::All,
+                    icons::STACK,
+                    filters.all.as_str(),
+                    counts.all,
+                ),
+                (
+                    ContentFilter::Text,
+                    icons::FILE_TEXT,
+                    filters.text.as_str(),
+                    counts.text,
+                ),
+                (
+                    ContentFilter::Links,
+                    icons::LINK,
+                    filters.links.as_str(),
+                    counts.links,
+                ),
+                (
+                    ContentFilter::Code,
+                    icons::CODE,
+                    filters.code.as_str(),
+                    counts.code,
+                ),
                 (
                     ContentFilter::Colors,
                     icons::PALETTE,
-                    "Colors",
+                    filters.colors.as_str(),
                     counts.colors,
                 ),
-                (ContentFilter::Files, icons::FOLDER, "Files", counts.files),
+                (
+                    ContentFilter::Files,
+                    icons::FOLDER,
+                    filters.files.as_str(),
+                    counts.files,
+                ),
                 (
                     ContentFilter::Pinned,
                     icons::PUSH_PIN,
-                    "Pinned",
+                    filters.pinned.as_str(),
                     counts.pinned,
                 ),
-                (ContentFilter::Image, icons::IMAGE, "Images", counts.images),
+                (
+                    ContentFilter::Image,
+                    icons::IMAGE,
+                    filters.images.as_str(),
+                    counts.images,
+                ),
             ];
 
             for (target, icon, label, count) in tabs {
@@ -264,8 +311,9 @@ impl ClipboardApp {
                         .size(14.0_f32),
                 )
             } else {
+                let ch = &crate::i18n::current().chrome;
                 ui.heading(
-                    egui::RichText::new(format!("{} Clipboard", icons::LOCK_KEY))
+                    egui::RichText::new(format!("{} {}", icons::LOCK_KEY, ch.app_title))
                         .color(crate::theme::text_primary(is_dark))
                         .strong(),
                 )
@@ -350,9 +398,10 @@ impl ClipboardApp {
     }
 
     fn render_header_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         if ui
             .small_button(icons::button_icon(icons::X))
-            .on_hover_text("Hide window (Esc)")
+            .on_hover_text(&ch.hide_window_tooltip)
             .clicked()
         {
             self.hide_window(ctx, self.settings.restore_focus, false);
@@ -385,7 +434,7 @@ impl ClipboardApp {
             ui,
             self.active_view == ActiveView::Settings,
             icons::GEAR,
-            "Preferences & Settings",
+            &ch.settings_tooltip,
         ) {
             self.active_view = if self.active_view == ActiveView::Settings {
                 ActiveView::History
@@ -398,7 +447,7 @@ impl ClipboardApp {
             ui,
             self.active_view == ActiveView::Generator,
             icons::KEY,
-            "Generate random password or passphrase",
+            &ch.generator_tooltip,
         ) {
             self.active_view = if self.active_view == ActiveView::Generator {
                 ActiveView::History
@@ -411,9 +460,9 @@ impl ClipboardApp {
             ui,
             self.active_view == ActiveView::Workbench,
             icons::SLIDERS,
-            &format!(
-                "Transform Workbench ({}+T)",
-                crate::platform::PRIMARY_MODIFIER_NAME
+            &crate::i18n::fmt1(
+                &ch.workbench_tooltip,
+                crate::platform::PRIMARY_MODIFIER_NAME,
             ),
         ) {
             if self.active_view == ActiveView::Workbench {
@@ -428,7 +477,7 @@ impl ClipboardApp {
             let secret_btn = egui::Button::new(icons::label_job(
                 icons::LOCK,
                 false,
-                "+ Secret",
+                &ch.new_secret_button,
                 11.0_f32,
                 accent,
             ))
@@ -447,6 +496,7 @@ impl ClipboardApp {
     }
 
     fn render_invisible_chars_header_toggle(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         let accent = crate::theme::accent_color(is_dark);
         let invis_mode = self.settings.invisible_chars_mode;
         let invis_active = invis_mode.is_enabled();
@@ -467,33 +517,34 @@ impl ClipboardApp {
                 .fill(accent.gamma_multiply(if is_dark { 0.22 } else { 0.14 }))
                 .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.6)));
         }
-        let invis_tip = format!(
-            "Invisible & special characters: {} — click to switch to {}",
+        let invis_tip = crate::i18n::fmt2(
+            &ch.invisibles_tooltip,
             invis_mode.display_name(),
-            invis_mode.next().display_name()
+            invis_mode.next().display_name(),
         );
         if ui.add(invis_btn).on_hover_text(invis_tip).clicked() {
             let next = invis_mode.next();
             self.settings.invisible_chars_mode = next;
             if self.persist_settings() {
                 self.show_toast(&format!(
-                    "{} Invisible characters: {}",
+                    "{} {}",
                     icons::CHECK,
-                    next.display_name()
+                    crate::i18n::fmt1(&ch.invisibles_toast, next.display_name())
                 ));
             }
         }
     }
 
     fn format_match_count(count: usize) -> String {
-        if count == 1 {
-            "1 match".to_string()
-        } else {
-            format!("{count} matches")
-        }
+        let ch = &crate::i18n::current().chrome;
+        crate::i18n::fmt1(
+            crate::i18n::plural(count, &ch.match_singular, &ch.match_plural),
+            count,
+        )
     }
 
     fn render_search_esc_badge(ui: &mut egui::Ui, is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         let fill = if is_dark {
             egui::Color32::from_white_alpha(14)
         } else {
@@ -516,7 +567,7 @@ impl ClipboardApp {
                         .color(crate::theme::text_secondary(is_dark))
                         .strong(),
                 )
-                .on_hover_text("Press ESC to dismiss window");
+                .on_hover_text(&ch.esc_dismiss_tooltip);
             });
     }
 
@@ -539,7 +590,7 @@ impl ClipboardApp {
                     .frame(false)
                     .min_size(egui::vec2(20.0, 20.0)),
             )
-            .on_hover_text("Clear search (ESC)")
+            .on_hover_text(&crate::i18n::current().chrome.clear_search_tooltip)
             .clicked()
         {
             self.search_query.clear();
@@ -547,6 +598,7 @@ impl ClipboardApp {
     }
 
     fn render_search_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         let search_id = ui.make_persistent_id("main_history_search_input");
         let is_focused = self.focus_search_input || ui.memory(|mem| mem.has_focus(search_id));
         egui::Frame::new()
@@ -568,7 +620,7 @@ impl ClipboardApp {
                         egui::TextEdit::singleline(&mut self.search_query)
                             .id(search_id)
                             .hint_text(
-                                egui::RichText::new("Search vault... (↑/↓ to select, ↵ to paste)")
+                                egui::RichText::new(&ch.search_hint)
                                     .color(crate::theme::text_secondary(is_dark)),
                             )
                             .frame(egui::Frame::NONE)
@@ -706,33 +758,40 @@ impl ClipboardApp {
 
     /// Renders the key-storage status shown when no toast is active.
     fn render_storage_status(&self, ui: &mut egui::Ui, is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         let size_segment = if self.dialogs.db_size_bytes > 0 {
             format!(" • {}", format_byte_size(self.dialogs.db_size_bytes))
         } else {
             String::new()
         };
         let key_status = match self.key_storage_mode {
-            crate::crypto::KeyStorageMode::OsKeyring => {
-                format!(
-                    "{} {} entries{size_segment} • SQLCipher encrypted",
-                    icons::SHIELD_CHECK,
-                    self.items.len()
+            crate::crypto::KeyStorageMode::OsKeyring => format!(
+                "{} {}",
+                icons::SHIELD_CHECK,
+                crate::i18n::fmt2(
+                    &ch.status_entries_encrypted,
+                    self.items.len(),
+                    &size_segment
                 )
-            }
-            crate::crypto::KeyStorageMode::LocalFileFallback => {
-                format!(
-                    "{} {} entries{size_segment} • Local key file (keyring unavailable)",
-                    icons::WARNING,
-                    self.items.len()
+            ),
+            crate::crypto::KeyStorageMode::LocalFileFallback => format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt2(
+                    &ch.status_entries_local_key,
+                    self.items.len(),
+                    &size_segment
                 )
-            }
-            crate::crypto::KeyStorageMode::LocalFileFallbackDegraded => {
-                format!(
-                    "{} {} entries{size_segment} • Local key file (permissions degraded)",
-                    icons::WARNING,
-                    self.items.len()
+            ),
+            crate::crypto::KeyStorageMode::LocalFileFallbackDegraded => format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt2(
+                    &ch.status_entries_degraded_key,
+                    self.items.len(),
+                    &size_segment
                 )
-            }
+            ),
         };
         let status_color = match self.key_storage_mode {
             crate::crypto::KeyStorageMode::OsKeyring => crate::theme::text_secondary(is_dark),
@@ -752,13 +811,12 @@ impl ClipboardApp {
 
     /// Renders the right-aligned navigation/keyboard hint for the active view.
     fn render_navigation_hint(ui: &mut egui::Ui, active_view: ActiveView, is_dark: bool) {
+        let ch = &crate::i18n::current().chrome;
         let hint = match active_view {
             ActiveView::History => crate::platform::navigation_hint_label(),
-            ActiveView::Workbench => {
-                "Cmd/Ctrl+Z Undo · Shift+Cmd/Ctrl+Z Redo · Esc Return to vault"
-            }
-            ActiveView::Settings => "Esc Return to vault",
-            ActiveView::Generator => "Enter Copy & Dismiss • Esc Return to vault",
+            ActiveView::Workbench => ch.nav_hint_workbench.as_str(),
+            ActiveView::Settings => ch.nav_hint_settings.as_str(),
+            ActiveView::Generator => ch.nav_hint_generator.as_str(),
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
@@ -776,9 +834,14 @@ fn render_view_toggle_button(
     inactive_icon: &'static str,
     inactive_tooltip: &str,
 ) -> bool {
+    let ch = &crate::i18n::current().chrome;
     let response = if is_active {
-        ui.small_button(format!("{} History", icons::CLOCK_COUNTER_CLOCKWISE))
-            .on_hover_text("Back to clipboard history")
+        ui.small_button(format!(
+            "{} {}",
+            icons::CLOCK_COUNTER_CLOCKWISE,
+            ch.history_button
+        ))
+        .on_hover_text(&ch.back_to_history_tooltip)
     } else {
         ui.small_button(icons::button_icon(inactive_icon))
             .on_hover_text(inactive_tooltip)
