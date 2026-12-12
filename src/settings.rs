@@ -47,6 +47,40 @@ impl HotkeyValidationError {
     }
 }
 
+/// User's preferred UI display language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum AppLanguage {
+    #[default]
+    System,
+    En,
+    Fr,
+}
+
+impl AppLanguage {
+    pub(crate) const ALL: [Self; 3] = [Self::System, Self::En, Self::Fr];
+
+    /// Native display label for the Language dropdown (self-named so users can
+    /// always recognize their language even if the UI is in another language).
+    #[must_use]
+    pub(crate) const fn display_name(self, system_label: &'static str) -> &'static str {
+        match self {
+            Self::System => system_label,
+            Self::En => "English",
+            Self::Fr => "Français",
+        }
+    }
+
+    /// Resolves this preference to a concrete [`crate::i18n::ResolvedLocale`].
+    #[must_use]
+    pub(crate) fn resolve(self) -> crate::i18n::ResolvedLocale {
+        match self {
+            Self::System => crate::i18n::detect_system_locale(),
+            Self::En => crate::i18n::ResolvedLocale::En,
+            Self::Fr => crate::i18n::ResolvedLocale::Fr,
+        }
+    }
+}
+
 /// User's preferred color theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) enum AppThemeMode {
@@ -732,6 +766,8 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) theme: AppThemeMode,
     #[serde(default)]
+    pub(crate) language: AppLanguage,
+    #[serde(default)]
     pub(crate) ui_mode: UiMode,
     /// Visually reveal special and invisible characters on non-image cards (display only).
     #[serde(default)]
@@ -875,6 +911,7 @@ impl Default for AppSettings {
             quick_transform_text: default_quick_transform_text(),
             quick_transform_image: String::new(),
             theme: AppThemeMode::System,
+            language: AppLanguage::System,
             ui_mode: UiMode::Full,
             invisible_chars_mode: InvisibleCharsMode::Off,
             hide_on_copy: true,

@@ -1,0 +1,22 @@
+{
+  "filters": {
+    "all": "Tout",
+    "text": "Texte",
+    "links": "Liens",
+    "code": "Code",
+    "colors": "Couleurs",
+    "files": "Fichiers",
+    "pinned": "Épinglés",
+    "images": "Images"
+  },
+  "settings_appearance": {
+    "language_label": "Langue",
+    "language_desc": "Langue d'affichage (appliquée immédiatement)",
+    "language_system_auto": "Système (Auto)"
+  },
+  "tray": {
+    "show": "Afficher CipherClipboard",
+    "settings": "Paramètres",
+    "quit": "Quitter"
+  }
+}

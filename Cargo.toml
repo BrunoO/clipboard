@@ -124,6 +124,7 @@ keyring = "4.2"
 
 # Cross-platform standard directories (app data directory)
 dirs = "7.0"
+sys-locale = "0.3"
 
 # Time and utilities
 jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }

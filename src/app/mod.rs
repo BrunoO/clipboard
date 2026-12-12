@@ -575,6 +575,7 @@ impl ClipboardApp {
             crate::logging::log_message("INFO", "Started hidden via --autostart");
         }
         db.apply_settings(&settings);
+        crate::i18n::set_active_locale(settings.language.resolve());
         initialize_starter_items(&db, &mut settings);
 
         let mut startup_toast = build_startup_toast(

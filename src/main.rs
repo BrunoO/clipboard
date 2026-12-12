@@ -7,6 +7,7 @@ mod crypto;
 mod db;
 mod files;
 mod hotkey;
+mod i18n;
 mod icons;
 mod instance;
 mod logging;
@@ -516,60 +517,70 @@ mod tests {
 
     #[test]
     fn test_quick_filters_fit_on_single_row_at_initial_width() {
-        let ctx = egui::Context::default();
-        setup_egui_context(&ctx, settings::AppThemeMode::Dark);
-        let raw_input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(INITIAL_WINDOW_SIZE[0], INITIAL_WINDOW_SIZE[1]),
-            )),
-            ..Default::default()
-        };
+        for locale in i18n::ResolvedLocale::ALL {
+            let filters = &i18n::tr(locale).filters;
+            let ctx = egui::Context::default();
+            setup_egui_context(&ctx, settings::AppThemeMode::Dark);
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(INITIAL_WINDOW_SIZE[0], INITIAL_WINDOW_SIZE[1]),
+                )),
+                ..Default::default()
+            };
 
-        let mut tab_rects = Vec::new();
-        let mut output = ctx.run_ui(raw_input, |ui| {
-            egui::Panel::top("top_panel")
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::panel_background(true))
-                        .inner_margin(egui::Margin::symmetric(10, 5)),
-                )
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        let tabs = [
-                            (icons::STACK, "All", 99_usize),
-                            (icons::FILE_TEXT, "Text", 42),
-                            (icons::LINK, "Links", 12),
-                            (icons::CODE, "Code", 15),
-                            (icons::PALETTE, "Colors", 8),
-                            (icons::FOLDER, "Files", 6),
-                            (icons::PUSH_PIN, "Pinned", 10),
-                            (icons::IMAGE, "Images", 12),
-                        ];
-                        for (idx, (icon, label, count)) in tabs.into_iter().enumerate() {
-                            let resp =
-                                theme::render_segmented_tab(ui, true, idx == 0, icon, label, count);
-                            tab_rects.push((label, resp.rect));
-                        }
+            let mut tab_rects = Vec::new();
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                egui::Panel::top("top_panel")
+                    .frame(
+                        egui::Frame::new()
+                            .fill(theme::panel_background(true))
+                            .inner_margin(egui::Margin::symmetric(10, 5)),
+                    )
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            let tabs = [
+                                (icons::STACK, filters.all.as_str(), 99_usize),
+                                (icons::FILE_TEXT, filters.text.as_str(), 42),
+                                (icons::LINK, filters.links.as_str(), 12),
+                                (icons::CODE, filters.code.as_str(), 15),
+                                (icons::PALETTE, filters.colors.as_str(), 8),
+                                (icons::FOLDER, filters.files.as_str(), 6),
+                                (icons::PUSH_PIN, filters.pinned.as_str(), 10),
+                                (icons::IMAGE, filters.images.as_str(), 12),
+                            ];
+                            for (idx, (icon, label, count)) in tabs.into_iter().enumerate() {
+                                let resp = theme::render_segmented_tab(
+                                    ui,
+                                    true,
+                                    idx == 0,
+                                    icon,
+                                    label,
+                                    count,
+                                );
+                                tab_rects.push((label.to_string(), resp.rect));
+                            }
+                        });
                     });
-                });
-        });
-        output.textures_delta.clear();
+            });
+            output.textures_delta.clear();
 
-        assert_eq!(tab_rects.len(), 8);
-        let first_y = tab_rects[0].1.min.y;
-        let max_x = tab_rects
-            .iter()
-            .map(|(_, rect)| rect.max.x)
-            .fold(0.0_f32, f32::max);
-        for (label, rect) in &tab_rects {
-            assert!(
-                (rect.min.y - first_y).abs() < 1.0,
-                "Filter tab '{label}' wrapped onto a second row (y={} vs first_y={first_y}, max_x={max_x}, window_width={})",
-                rect.min.y,
-                INITIAL_WINDOW_SIZE[0]
-            );
+            assert_eq!(tab_rects.len(), 8);
+            let first_y = tab_rects[0].1.min.y;
+            let max_x = tab_rects
+                .iter()
+                .map(|(_, rect)| rect.max.x)
+                .fold(0.0_f32, f32::max);
+            for (label, rect) in &tab_rects {
+                assert!(
+                    (rect.min.y - first_y).abs() < 1.0,
+                    "Locale '{}': filter tab '{label}' wrapped onto a second row (y={} vs first_y={first_y}, max_x={max_x}, window_width={})",
+                    locale.code(),
+                    rect.min.y,
+                    INITIAL_WINDOW_SIZE[0]
+                );
+            }
         }
     }
 

@@ -432,6 +432,10 @@ impl ClipboardApp {
 
             ui.separator();
 
+            self.render_language_setting_row(ui, is_dark);
+
+            ui.separator();
+
             let current_ui_mode = self.settings.ui_mode;
             let mut selected_ui_mode = current_ui_mode;
             let mut mode_changed = false;
@@ -480,6 +484,60 @@ impl ClipboardApp {
             ui.separator();
             self.render_invisible_chars_setting_row(ui, is_dark);
         });
+    }
+
+    fn render_language_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let tr = &crate::i18n::current().settings_appearance;
+        let current_lang = self.settings.language;
+        let mut selected_lang = current_lang;
+        let mut lang_changed = false;
+        let sys_label = tr.language_system_auto.as_str();
+        Self::settings_row(
+            ui,
+            is_dark,
+            &tr.language_label,
+            Some(&tr.language_desc),
+            118.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("appearance_language_combo")
+                    .selected_text(selected_lang.display_name(sys_label))
+                    .width(104.0)
+                    .show_ui(ui, |ui| {
+                        for lang in crate::settings::AppLanguage::ALL {
+                            if ui
+                                .selectable_value(
+                                    &mut selected_lang,
+                                    lang,
+                                    lang.display_name(sys_label),
+                                )
+                                .clicked()
+                                && selected_lang != current_lang
+                            {
+                                lang_changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        if lang_changed {
+            self.settings.language = selected_lang;
+            crate::i18n::set_active_locale(selected_lang.resolve());
+            let saved = self.persist_settings();
+            ui.ctx().request_repaint();
+            if saved {
+                let updated_sys = crate::i18n::current()
+                    .settings_appearance
+                    .language_system_auto
+                    .as_str();
+                self.show_toast(&format!(
+                    "{} {} → {}",
+                    icons::CHECK,
+                    crate::i18n::current().settings_appearance.language_label,
+                    selected_lang.display_name(updated_sys),
+                ));
+            }
+        }
     }
 
     fn render_invisible_chars_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
