@@ -39,9 +39,9 @@
 Two clean sub-variants exist, both requiring **zero new crates**:
 
 1. **Embedded JSON catalogs (`locales/en.json`, `locales/fr.json`, …) via `include_str!` + existing `serde_json`:**
-   - Parsed once into `OnceLock<HashMap<&'static str, String>>` (or a strongly-typed `Translations` struct deserialized with `#[serde(deny_unknown_fields)]`!).
-   - **Bonus of deserializing into a typed `Translations` struct:** Using `serde_json::from_str::<Translations>(include_str!("../locales/fr.json"))` gives **100% schema/key validation in unit tests**, zero typo risk at call sites (`tr.card.copy` instead of raw string keys), AND easy JSON editing for non-Rust translators!
-   - Automatic fallback to English if a partial community translation omits a key (using `#[serde(default)]` or merging over `en.json`).
+   - Organize `Translations` into nested sub-structs (`chrome`, `card`, `dialogs`, `settings`, `transforms`, `tray`) so Phases 1–3 can add one domain at a time without creating a single 500-field flat struct.
+   - Load `en.json` as a `serde_json::Value`, recursively overlay `<lang>.json` on top, and deserialize the merged result into `Translations` with `#[serde(deny_unknown_fields)]`. This gives **true English fallback at runtime** (avoiding `#[serde(default)]` empty strings), **compile-time typo safety** at call sites (`tr.card.copy`), and **100% key/placeholder parity validation** in unit tests.
+   - Cache each parsed `Translations` in a `OnceLock` (zero per-frame allocations in immediate-mode `egui`).
 2. **Pure Rust `const` structs / `match`:**
    - Compiler enforces 100% completeness at compile time with zero runtime parsing and zero allocations, though slightly less friendly for non-Rust translators than JSON.
 
@@ -69,9 +69,10 @@ pub(crate) enum AppLanguage {
 
 ### 3.2 Translation Catalog (`src/i18n.rs` + `locales/*.json`)
 - Store catalogs in `locales/en.json`, `locales/fr.json`, etc., embedded with `include_str!`.
+- Store the currently active `ResolvedLocale` in a lightweight `AtomicU8` (`i18n::set_active_locale` / `i18n::active_locale`) so background Win32 threads (like `WindowsTray` popup menus) pick up live language switches automatically without restarting.
 - Provide concise helpers:
-  - `tr(locale)` returning `&'static Translations` (cached in `OnceLock` per locale, zero per-frame allocations).
-  - `fmt1(template, value)` / `plural(n, one, other)` for dynamic counts (`"{n} lines"`, `"{n} matches"`, `"{n} hidden"`, `"cleaned {n} cells"`).
+  - `tr(locale)` / `current()` returning `&'static Translations` (cached in `OnceLock` per locale, zero per-frame allocations).
+  - `fmt1(template, value)` / `plural(n, one, other)` for dynamic counts and relative timestamps (`"{n} lines"`, `"{n} matches"`, `"Just now"`, `"{n}h ago"`).
 - Add unit tests verifying:
   - Every `locales/*.json` parses cleanly with no unknown keys.
   - Every non-English locale contains 100% of English keys (and matching `{placeholder}` tokens).
@@ -97,14 +98,15 @@ French and German labels are typically **20–35% longer** than English:
 - **CJK (`ja`, `zh`, `ko`):** Requires verifying CJK fallback font registration in `egui` (especially on Linux/Windows).
 - **RTL (`ar`, `he`):** `egui` has limited built-in RTL layout and bidi shaping support; defer RTL until `egui` supports it cleanly.
 
-### 4.3 Starter Cards & Rhai Scripts
+### 4.3 Starter Cards, Embedded Changelog & Rhai Scripts
 - **Starter cards (`docs/QUICK_START.md`, `docs/KEYBOARD_SHORTCUTS.md`, `docs/RHAI_SCRIPT_PROMPT.md`):** Seeded once into SQLite on first run. Ship optional localized versions under `docs/locales/<lang>/` (falling back to English when absent). Note: `docs/RHAI_SCRIPT_PROMPT.md` can stay English or be localized since AI assistants handle both.
+- **Embedded `CHANGELOG.md` in Settings → About:** Keep `CHANGELOG.md` release notes in English and only translate the surrounding About/Changelog UI chrome so shipping releases never blocks on translating release notes.
 - **Custom Rhai scripts:** User-authored `// @name:` and `// @tooltip:` metadata stay user-defined; built-in demo script (`filter_errors.rhai`) can stay English or select a localized header at seed time.
 
 ### 4.4 Approximate String Inventory (~400–550 strings)
 | Area | Primary Files | Approx. Strings |
 |---|---|---|
-| Chrome, toolbar, filter tabs, Minimal menu | `src/app/chrome_view.rs`, `src/app/history_view.rs` | ~60 |
+| Chrome, toolbar, filter tabs, Minimal menu, Windows tray | `src/app/chrome_view.rs`, `src/app/history_view.rs`, `src/platform/windows/tray.rs` | ~65 |
 | Cards, badges, context menu, Paste Stack | `src/app/card_view.rs`, `src/app/card_menu.rs`, `src/app/paste_stack.rs` | ~110 |
 | Dialogs & Password Generator | `src/app/dialogs.rs`, `src/app/generator_view.rs`, `src/app/shell_history_import.rs` | ~80 |
 | Settings & Preferences | `src/app/settings_view.rs`, `src/settings.rs` | ~150 |
