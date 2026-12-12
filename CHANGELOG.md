@@ -15,6 +15,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Changed
 - **Shell History Import search polish:** Upgraded the shell history picker search to multi-term AND + `"quoted phrase"` matching with match highlighting, shifted collapsed previews around matches, and a live match count inside the search bar; also updated the bundled **Keyboard Shortcuts** starter card with Transform Workbench and Password Forge shortcuts.
+- **Dependencies:** Upgraded `rusqlite` to `0.44` (`libsqlite3-sys 0.41.0`, bundled `SQLCipher 4.21.0`) and refreshed compatible crates in `Cargo.lock`.
 
 ### Fixed
 - **Narrow card header overlap:** Slimmed the card **Copy** button to icon-only below 680 px and automatically wrapped overflowing card header metadata (timestamp, `via <app>`, hidden-character alerts, and `✓ Identical` badges) onto a clean second strip below the header so metadata never overlaps action buttons and no information is hidden.
