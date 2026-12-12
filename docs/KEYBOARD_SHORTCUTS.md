@@ -18,6 +18,17 @@
 - **Open the selected item in Workbench:** `⌘/Ctrl+T`.
 - **Delete the selected item:** `Delete`; `⌘/Ctrl+Backspace` also works.
 
+## In the Transform Workbench
+
+- **Focus transform filter:** `⌘/Ctrl+F`.
+- **Run top matching transform or script:** `Enter` while the filter box is focused.
+- **Copy & Close:** `⌘/Ctrl+Enter` from anywhere in the Workbench.
+
+## In Password Forge
+
+- **Regenerate password / passphrase:** `⌘/Ctrl+R` (or `Space` when not typing).
+- **Copy & Paste / Dismiss:** `Enter`.
+
 ## Create a secret directly
 
 - **New Secret:** `⌘N` on macOS; `Ctrl+Shift+N` on Windows/Linux.

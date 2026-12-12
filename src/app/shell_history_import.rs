@@ -380,11 +380,10 @@ fn ensure_filtered_cache(state: &mut ShellHistoryImportState) {
     if !state.filter_dirty {
         return;
     }
+    let terms = super::search_highlight::parse_search_terms(&state.search);
     state.cached_matches.clear();
     for (index, item) in state.commands.iter().enumerate() {
-        if state.filter.matches(item)
-            && contains_ascii_case_insensitive(item.command.as_str(), &state.search)
-        {
+        if state.filter.matches(item) && matches_all_terms(item.command.as_str(), &terms) {
             state.cached_matches.push(index);
         }
     }
@@ -579,15 +578,28 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
                         .color(crate::theme::text_secondary(is_dark)),
                 );
                 let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
+                let has_query = !state.search.trim().is_empty();
+                let match_label = if has_query {
+                    let count = state.cached_matches.len();
+                    if count == 1 {
+                        "1 match".to_string()
+                    } else {
+                        format!("{count} matches")
+                    }
+                } else {
+                    String::new()
+                };
+                let count_reserve = if has_query { 72.0 } else { 0.0 };
                 let clear_reserve = if state.search.is_empty() { 0.0 } else { 26.0 };
-                let desired_width = (ui.available_width() - clear_reserve).max(120.0);
+                let desired_width =
+                    (ui.available_width() - clear_reserve - count_reserve).max(120.0);
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut state.search)
                         .id(search_id)
                         .frame(egui::Frame::NONE)
                         .desired_width(desired_width)
                         .hint_text(format!(
-                            "Search commands (e.g. docker, ffmpeg, git)… ({modifier}+F)"
+                            "Search commands (AND terms or \"quoted phrase\")… ({modifier}+F)"
                         )),
                 );
                 if focus_requested {
@@ -596,6 +608,13 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
                 if response.changed() {
                     state.filter_dirty = true;
                     state.visible_limit = VISIBLE_BATCH_STEP;
+                }
+                if has_query {
+                    ui.label(
+                        egui::RichText::new(&match_label)
+                            .size(10.5)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
                 }
                 if !state.search.is_empty()
                     && ui
@@ -756,7 +775,8 @@ fn render_command_card(
     let occurrences = item.occurrences;
     let timestamp = item.timestamp;
 
-    let (preview_text, needs_expansion) = build_command_preview(item.command.as_str(), is_expanded);
+    let (preview_text, needs_expansion) =
+        build_command_preview(item.command.as_str(), &state.search, is_expanded);
 
     let fill = crate::theme::card_fill(is_dark, is_pinned);
     let stroke = if awaiting_confirm {
@@ -780,15 +800,17 @@ fn render_command_card(
                     egui::vec2(text_width, 0.0),
                     egui::Layout::top_down(egui::Align::LEFT),
                     |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(preview_text)
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(crate::theme::text_primary(is_dark)),
-                            )
-                            .wrap(),
+                        let base_format = egui::TextFormat::simple(
+                            egui::FontId::monospace(12.0),
+                            crate::theme::text_primary(is_dark),
                         );
+                        let job = super::search_highlight::build_highlighted_job(
+                            &preview_text,
+                            &state.search,
+                            base_format,
+                            is_dark,
+                        );
+                        ui.add(egui::Label::new(job).wrap());
                     },
                 );
 
@@ -1052,7 +1074,7 @@ fn render_footer_panel(
         });
 }
 
-fn build_command_preview(command: &str, expanded: bool) -> (String, bool) {
+fn build_command_preview(command: &str, search_query: &str, expanded: bool) -> (String, bool) {
     let mut lines = command.lines();
     let mut preview = String::new();
     let mut truncated = false;
@@ -1080,10 +1102,22 @@ fn build_command_preview(command: &str, expanded: bool) -> (String, bool) {
         preview.push_str("\n…");
     }
     if expanded {
-        (command.to_string(), truncated)
-    } else {
-        (preview, truncated)
+        return (command.to_string(), truncated);
     }
+    if truncated && !search_query.trim().is_empty() {
+        let shifted = if command.contains('\n') {
+            super::search_highlight::build_code_preview_for_search_with_invisibles(
+                command,
+                search_query,
+                3,
+                false,
+            )
+        } else {
+            super::search_highlight::format_preview_for_search(command, search_query, 180)
+        };
+        return (shifted, true);
+    }
+    (preview, truncated)
 }
 
 fn format_short_timestamp(timestamp: i64) -> Option<String> {
@@ -1113,12 +1147,10 @@ fn short_path_label(path: &std::path::Path, format: HistoryFormat) -> String {
     format!("{} · {file_name}", format.display_name())
 }
 
-fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
-    needle.is_empty()
-        || haystack
-            .as_bytes()
-            .windows(needle.len())
-            .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+fn matches_all_terms(haystack: &str, terms: &[String]) -> bool {
+    terms.iter().all(|term| {
+        !super::search_highlight::find_case_insensitive_ranges(haystack, term).is_empty()
+    })
 }
 
 #[cfg(test)]
@@ -1163,16 +1195,31 @@ mod tests {
         state.filter_dirty = true;
         ensure_filtered_cache(&mut state);
         assert_eq!(state.cached_matches, vec![0]);
+
+        // Multi-term AND and quoted phrase matching
+        state.search = "docker \"up -d\"".to_string();
+        state.filter_dirty = true;
+        ensure_filtered_cache(&mut state);
+        assert_eq!(state.cached_matches, vec![1]);
+
+        state.search = "docker missing".to_string();
+        state.filter_dirty = true;
+        ensure_filtered_cache(&mut state);
+        assert_eq!(state.cached_matches.len(), 0);
     }
 
     #[test]
     fn build_command_preview_truncates_multiline_and_expands_on_request() {
         let cmd = "line 1\nline 2\nline 3\nline 4";
-        let (collapsed, needs_expansion) = build_command_preview(cmd, false);
+        let (collapsed, needs_expansion) = build_command_preview(cmd, "", false);
         assert!(needs_expansion);
         assert!(collapsed.ends_with("\n…"));
 
-        let (expanded, still_expandable) = build_command_preview(cmd, true);
+        let (shifted, still_truncated) = build_command_preview(cmd, "line 4", false);
+        assert!(still_truncated);
+        assert!(shifted.contains("line 4"));
+
+        let (expanded, still_expandable) = build_command_preview(cmd, "", true);
         assert!(still_expandable);
         assert_eq!(expanded, cmd);
     }

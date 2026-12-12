@@ -161,8 +161,10 @@ impl ClipboardApp {
                     self.copy_generated_password(ctx, false);
                 }
 
+                let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
                 if ui
                     .button(format!("{} Regenerate", icons::ARROWS_CLOCKWISE))
+                    .on_hover_text(format!("Generate a new password ({modifier}+R or Space)"))
                     .clicked()
                 {
                     self.password_gen.regenerate();

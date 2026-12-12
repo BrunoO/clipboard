@@ -47,14 +47,6 @@ Product backlog of high-value user workflows beyond basic clipboard capture and 
 
 ---
 
-## Remaining Quick Polish Items
-
-- **Shell History Import search polish** (`src/app/shell_history_import.rs`): Reuse `search_highlight` (multi-term AND / `"quoted phrases"`) to highlight matches in command cards, shift long collapsed commands around the match, and display a live match count in the search bar.
-- **Password Forge keyboard regeneration** (`src/app/generator_view.rs`): Add `Cmd/Ctrl+R` (or `Space` when not typing) to regenerate a fresh password/passphrase without reaching for the mouse.
-- **Keyboard Shortcuts starter card** (`docs/KEYBOARD_SHORTCUTS.md`): Document the new Transform Workbench shortcuts (`Cmd/Ctrl+F`, `Enter` in filter box, `Cmd/Ctrl+Enter`).
-
----
-
 ## Top 3 Recommended Starting Points
 
 1. **Quick Look (`Space`)** — Eliminates the primary friction of truncated cards immediately.

@@ -1532,8 +1532,14 @@ impl ClipboardApp {
         }
 
         if self.active_view == ActiveView::Generator {
+            let wants_keyboard = ctx.egui_wants_keyboard_input();
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
                 self.copy_generated_password(ctx, true);
+            } else if ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)
+                    || (!wants_keyboard && i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+            }) {
+                self.password_gen.regenerate();
             }
             return;
         }
