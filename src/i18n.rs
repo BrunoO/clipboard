@@ -116,6 +116,17 @@ pub(crate) struct SettingsAppearanceStrings {
     pub(crate) ui_mode_label: String,
     pub(crate) ui_mode_desc: String,
     pub(crate) invisibles_label: String,
+    pub(crate) theme_system: String,
+    pub(crate) theme_dark: String,
+    pub(crate) theme_light: String,
+    pub(crate) ui_mode_full: String,
+    pub(crate) ui_mode_minimal: String,
+    pub(crate) invisibles_off: String,
+    pub(crate) invisibles_special: String,
+    pub(crate) invisibles_all: String,
+    pub(crate) invisibles_off_desc: String,
+    pub(crate) invisibles_special_desc: String,
+    pub(crate) invisibles_all_desc: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,14 +195,17 @@ pub(crate) struct HistoryStrings {
     pub(crate) tip_paste: String,
     pub(crate) tip_dismiss: String,
     pub(crate) show_more: String,
-    #[allow(dead_code)]
     pub(crate) time_just_now: String,
-    #[allow(dead_code)]
+    pub(crate) time_minute_one: String,
     pub(crate) time_minutes_ago: String,
-    #[allow(dead_code)]
+    pub(crate) time_hour_one: String,
     pub(crate) time_hours_ago: String,
-    #[allow(dead_code)]
+    pub(crate) time_day_one: String,
     pub(crate) time_days_ago: String,
+    pub(crate) time_month_one: String,
+    pub(crate) time_months_ago: String,
+    pub(crate) time_year_one: String,
+    pub(crate) time_years_ago: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -204,6 +218,11 @@ pub(crate) struct CardStrings {
     pub(crate) kind_files: String,
     pub(crate) kind_secret: String,
     pub(crate) kind_image: String,
+    pub(crate) meta_color_one: String,
+    pub(crate) meta_color_other: String,
+    pub(crate) meta_lines: String,
+    pub(crate) meta_item_one: String,
+    pub(crate) meta_item_other: String,
     pub(crate) copy: String,
     pub(crate) copy_tooltip: String,
     pub(crate) pin_tooltip: String,
@@ -384,6 +403,35 @@ pub(crate) struct GeneratorStrings {
     pub(crate) hide_tooltip: String,
     pub(crate) skip_history_label: String,
     pub(crate) skip_history_desc: String,
+    pub(crate) mode_password: String,
+    pub(crate) mode_passphrase: String,
+    pub(crate) length: String,
+    pub(crate) chars_suffix: String,
+    pub(crate) uppercase_label: String,
+    pub(crate) uppercase_desc: String,
+    pub(crate) lowercase_label: String,
+    pub(crate) lowercase_desc: String,
+    pub(crate) numbers_label: String,
+    pub(crate) numbers_desc: String,
+    pub(crate) symbols_label: String,
+    pub(crate) symbols_desc: String,
+    pub(crate) ambiguous_label: String,
+    pub(crate) ambiguous_desc: String,
+    pub(crate) words: String,
+    pub(crate) words_suffix: String,
+    pub(crate) separator: String,
+    pub(crate) sep_dash: String,
+    pub(crate) sep_underscore: String,
+    pub(crate) sep_space: String,
+    pub(crate) sep_dot: String,
+    pub(crate) capitalize_label: String,
+    pub(crate) capitalize_desc: String,
+    pub(crate) include_number_label: String,
+    pub(crate) include_number_desc: String,
+    pub(crate) strength_weak: String,
+    pub(crate) strength_fair: String,
+    pub(crate) strength_strong: String,
+    pub(crate) strength_very_strong: String,
 }
 
 #[derive(Debug, Deserialize)]

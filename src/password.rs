@@ -30,12 +30,13 @@ impl PassphraseSeparator {
     }
 
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
+        let gen_tr = &crate::i18n::current().generator;
         match self {
-            Self::Dash => "Dash (-)",
-            Self::Underscore => "Underscore (_)",
-            Self::Space => "Space ( )",
-            Self::Dot => "Dot (.)",
+            Self::Dash => &gen_tr.sep_dash,
+            Self::Underscore => &gen_tr.sep_underscore,
+            Self::Space => &gen_tr.sep_space,
+            Self::Dot => &gen_tr.sep_dot,
         }
     }
 
@@ -56,12 +57,13 @@ pub(crate) enum StrengthLevel {
 
 impl StrengthLevel {
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
+        let gen_tr = &crate::i18n::current().generator;
         match self {
-            Self::Weak => "Weak",
-            Self::Fair => "Fair",
-            Self::Strong => "Strong",
-            Self::VeryStrong => "Very Strong",
+            Self::Weak => &gen_tr.strength_weak,
+            Self::Fair => &gen_tr.strength_fair,
+            Self::Strong => &gen_tr.strength_strong,
+            Self::VeryStrong => &gen_tr.strength_very_strong,
         }
     }
 }

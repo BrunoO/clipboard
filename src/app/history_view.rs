@@ -748,53 +748,54 @@ pub(super) fn format_relative_time_from(created_at: &str, now: jiff::civil::Date
     let Ok(parsed) = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", created_at.trim()) else {
         return created_at.to_string();
     };
+    let hist = &crate::i18n::current().history;
 
     let elapsed_secs = now.duration_since(parsed).as_secs();
     if elapsed_secs < 60 {
-        return "just now".to_string();
+        return hist.time_just_now.clone();
     }
 
     let minutes = elapsed_secs / 60;
     if minutes < 60 {
         return if minutes == 1 {
-            "1 minute ago".to_string()
+            hist.time_minute_one.clone()
         } else {
-            format!("{minutes} minutes ago")
+            crate::i18n::fmt1(&hist.time_minutes_ago, minutes)
         };
     }
 
     let hours = minutes / 60;
     if hours < 24 {
         return if hours == 1 {
-            "1 hour ago".to_string()
+            hist.time_hour_one.clone()
         } else {
-            format!("{hours} hours ago")
+            crate::i18n::fmt1(&hist.time_hours_ago, hours)
         };
     }
 
     let days = hours / 24;
     if days < 30 {
         return if days == 1 {
-            "1 day ago".to_string()
+            hist.time_day_one.clone()
         } else {
-            format!("{days} days ago")
+            crate::i18n::fmt1(&hist.time_days_ago, days)
         };
     }
 
     let months = days / 30;
     if months < 12 {
         return if months == 1 {
-            "1 month ago".to_string()
+            hist.time_month_one.clone()
         } else {
-            format!("{months} months ago")
+            crate::i18n::fmt1(&hist.time_months_ago, months)
         };
     }
 
     let years = days / 365;
     if years <= 1 {
-        "1 year ago".to_string()
+        hist.time_year_one.clone()
     } else {
-        format!("{years} years ago")
+        crate::i18n::fmt1(&hist.time_years_ago, years)
     }
 }
 

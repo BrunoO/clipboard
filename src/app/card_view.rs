@@ -684,10 +684,15 @@ impl ClipboardApp {
     }
 
     fn embedded_color_hint(item: &ClipboardItem) -> String {
+        let card = &crate::i18n::current().card;
         match item.embedded_colors().len() {
             0 => String::new(),
-            1 => format!(" • {} 1 color", icons::PALETTE),
-            n => format!(" • {} {n} colors", icons::PALETTE),
+            1 => format!(" • {} {}", icons::PALETTE, card.meta_color_one),
+            n => format!(
+                " • {} {}",
+                icons::PALETTE,
+                crate::i18n::fmt1(&card.meta_color_other, n)
+            ),
         }
     }
 
@@ -702,6 +707,41 @@ impl ClipboardApp {
         crate::theme::render_pill_tag(ui, icon, label, text_c, bg_c, stroke_c);
     }
 
+    fn render_text_kind_pill(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
+        is_dark: bool,
+    ) -> Option<String> {
+        let card = &crate::i18n::current().card;
+        let table_dims = code_meta.map_or_else(
+            || crate::transform::tabular_dimensions(&item.content, item.is_excel),
+            |meta| meta.table_dims,
+        );
+        let color_hint = Self::embedded_color_hint(item);
+        if let Some((rows, cols)) = table_dims {
+            let (text_c, bg_c, stroke_c) = crate::theme::table_pill_colors(is_dark);
+            crate::theme::render_pill_tag(
+                ui,
+                icons::STACK,
+                &card.kind_table,
+                text_c,
+                bg_c,
+                stroke_c,
+            );
+            Some(format!("• {rows}×{cols}{color_hint}"))
+        } else {
+            Self::render_category_pill(
+                ui,
+                is_dark,
+                ItemKind::Text,
+                icons::FILE_TEXT,
+                &card.kind_text,
+            );
+            (!color_hint.is_empty()).then(|| color_hint.trim_start().to_string())
+        }
+    }
+
     fn render_kind_pill_and_meta(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -710,34 +750,7 @@ impl ClipboardApp {
     ) -> Option<String> {
         let card = &crate::i18n::current().card;
         match item.kind {
-            ItemKind::Text => {
-                let table_dims = code_meta.map_or_else(
-                    || crate::transform::tabular_dimensions(&item.content, item.is_excel),
-                    |meta| meta.table_dims,
-                );
-                let color_hint = Self::embedded_color_hint(item);
-                if let Some((rows, cols)) = table_dims {
-                    let (text_c, bg_c, stroke_c) = crate::theme::table_pill_colors(is_dark);
-                    crate::theme::render_pill_tag(
-                        ui,
-                        icons::STACK,
-                        &card.kind_table,
-                        text_c,
-                        bg_c,
-                        stroke_c,
-                    );
-                    Some(format!("• {rows}×{cols}{color_hint}"))
-                } else {
-                    Self::render_category_pill(
-                        ui,
-                        is_dark,
-                        ItemKind::Text,
-                        icons::FILE_TEXT,
-                        &card.kind_text,
-                    );
-                    (!color_hint.is_empty()).then(|| color_hint.trim_start().to_string())
-                }
-            }
+            ItemKind::Text => Self::render_text_kind_pill(ui, item, code_meta, is_dark),
             ItemKind::Url => {
                 let host = item.url_host().unwrap_or_else(|| "link".to_string());
                 Self::render_category_pill(
@@ -758,7 +771,10 @@ impl ClipboardApp {
                     lang.map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
                 let color_hint = Self::embedded_color_hint(item);
                 Self::render_category_pill(ui, is_dark, ItemKind::Code, icon, lang_name);
-                Some(format!("• {line_count} lines{color_hint}"))
+                Some(format!(
+                    "• {}{color_hint}",
+                    crate::i18n::fmt1(&card.meta_lines, line_count)
+                ))
             }
             ItemKind::Color => {
                 let hex = item
@@ -776,9 +792,9 @@ impl ClipboardApp {
             ItemKind::Files => {
                 let count = item.file_refs().len();
                 let meta = if count == 1 {
-                    "• 1 item".to_string()
+                    format!("• {}", card.meta_item_one)
                 } else {
-                    format!("• {count} items")
+                    format!("• {}", crate::i18n::fmt1(&card.meta_item_other, count))
                 };
                 Self::render_category_pill(
                     ui,

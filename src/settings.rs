@@ -93,11 +93,12 @@ pub(crate) enum AppThemeMode {
 impl AppThemeMode {
     /// Human-readable label for settings UI.
     #[must_use]
-    pub(crate) const fn display_name(self) -> &'static str {
+    pub(crate) fn display_name(self) -> &'static str {
+        let app = &crate::i18n::current().settings_appearance;
         match self {
-            Self::System => "System (Auto)",
-            Self::Dark => "Dark Mode",
-            Self::Light => "Light Mode",
+            Self::System => &app.theme_system,
+            Self::Dark => &app.theme_dark,
+            Self::Light => &app.theme_light,
         }
     }
 
@@ -129,25 +130,23 @@ pub(crate) enum InvisibleCharsMode {
 impl InvisibleCharsMode {
     /// Human-readable label for settings UI.
     #[must_use]
-    pub(crate) const fn display_name(self) -> &'static str {
+    pub(crate) fn display_name(self) -> &'static str {
+        let app = &crate::i18n::current().settings_appearance;
         match self {
-            Self::Off => "Off",
-            Self::SpecialOnly => "Special & Invisibles",
-            Self::AllWhitespace => "All Whitespace",
+            Self::Off => &app.invisibles_off,
+            Self::SpecialOnly => &app.invisibles_special,
+            Self::AllWhitespace => &app.invisibles_all,
         }
     }
 
     /// Short description of what this mode reveals.
     #[must_use]
-    pub(crate) const fn description(self) -> &'static str {
+    pub(crate) fn description(self) -> &'static str {
+        let app = &crate::i18n::current().settings_appearance;
         match self {
-            Self::Off => "Normal text rendering without whitespace or invisible-character markers",
-            Self::SpecialOnly => {
-                "Reveal tabs, line endings, trailing spaces, and hidden Unicode/control characters"
-            }
-            Self::AllWhitespace => {
-                "Reveal every space as · along with tabs, line endings, and hidden Unicode/control characters"
-            }
+            Self::Off => &app.invisibles_off_desc,
+            Self::SpecialOnly => &app.invisibles_special_desc,
+            Self::AllWhitespace => &app.invisibles_all_desc,
         }
     }
 
@@ -735,10 +734,11 @@ pub(crate) enum UiMode {
 
 impl UiMode {
     #[must_use]
-    pub(crate) const fn display_name(self) -> &'static str {
+    pub(crate) fn display_name(self) -> &'static str {
+        let app = &crate::i18n::current().settings_appearance;
         match self {
-            Self::Full => "Full",
-            Self::Minimal => "Minimal",
+            Self::Full => &app.ui_mode_full,
+            Self::Minimal => &app.ui_mode_minimal,
         }
     }
 }

@@ -50,6 +50,14 @@ The app seeds pinned reference cards from `docs/QUICK_START.md`, `docs/KEYBOARD_
 - Keep any related README feature descriptions in sync.
 - If adding or removing a starter card, update `initialize_starter_items` in `src/app/mod.rs`, the persisted one-time initialization state, and the seeding/settings tests. Preserve the rule that users can delete a starter card without it reappearing.
 
+## Internationalization (i18n)
+
+User-facing UI strings live in `locales/en.json` and every active locale catalog (`locales/fr.json`, etc.), deserialized into strongly-typed structs in `src/i18n.rs`:
+
+- Whenever adding or modifying user-facing UI labels, add the matching keys to `locales/en.json`, all other `locales/*.json` files, and `src/i18n.rs` together (unit tests enforce 100% key and `{0}`/`{1}` placeholder parity and verify that quick-filter tabs fit on a single row in every locale).
+- Never translate persisted/machine identifiers (`SQLite` `kind`, `TextTransform::id()`, `settings.json` keys, code language names/extensions) or embedded `CHANGELOG.md` release notes.
+- Keep starter cards in `docs/locales/<lang>/` in sync with significant changes to `docs/QUICK_START.md` and `docs/KEYBOARD_SHORTCUTS.md`.
+
 ## Verification
 
 Before committing or opening a PR, run:

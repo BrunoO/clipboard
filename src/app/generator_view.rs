@@ -283,12 +283,13 @@ impl ClipboardApp {
                 let is_pwd = self.password_gen.config.mode == GeneratorMode::Password;
                 let is_pass = self.password_gen.config.mode == GeneratorMode::Passphrase;
 
+                let gen_tr = &crate::i18n::current().generator;
                 if Self::render_generator_mode_pill(
                     ui,
                     is_dark,
                     is_pwd,
                     icons::KEY,
-                    "Random Password",
+                    &gen_tr.mode_password,
                 ) {
                     self.password_gen.config.mode = GeneratorMode::Password;
                 }
@@ -297,7 +298,7 @@ impl ClipboardApp {
                     is_dark,
                     is_pass,
                     icons::FILE_TEXT,
-                    "Passphrase",
+                    &gen_tr.mode_passphrase,
                 ) {
                     self.password_gen.config.mode = GeneratorMode::Passphrase;
                 }
@@ -322,13 +323,16 @@ impl ClipboardApp {
     }
 
     fn render_generator_password_options(&mut self, ui: &mut egui::Ui, is_dark: bool) -> bool {
+        let gen_tr = &crate::i18n::current().generator;
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Length").color(crate::theme::text_primary(is_dark)));
+            ui.label(
+                egui::RichText::new(&gen_tr.length).color(crate::theme::text_primary(is_dark)),
+            );
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.password_gen.config.length, 8..=64)
-                        .suffix(" chars"),
+                        .suffix(gen_tr.chars_suffix.as_str()),
                 )
                 .changed();
         });
@@ -337,40 +341,40 @@ impl ClipboardApp {
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Uppercase",
-            "Include A–Z letters",
+            &gen_tr.uppercase_label,
+            &gen_tr.uppercase_desc,
             &mut self.password_gen.config.uppercase,
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Lowercase",
-            "Include a–z letters",
+            &gen_tr.lowercase_label,
+            &gen_tr.lowercase_desc,
             &mut self.password_gen.config.lowercase,
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Numbers",
-            "Include 0–9 digits",
+            &gen_tr.numbers_label,
+            &gen_tr.numbers_desc,
             &mut self.password_gen.config.numbers,
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Symbols",
-            "Include !@#$%^&* punctuation",
+            &gen_tr.symbols_label,
+            &gen_tr.symbols_desc,
             &mut self.password_gen.config.symbols,
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Avoid ambiguous characters",
-            "Exclude lookalike characters (0, O, o, 1, l, I)",
+            &gen_tr.ambiguous_label,
+            &gen_tr.ambiguous_desc,
             &mut self.password_gen.config.exclude_ambiguous,
         );
         changed
@@ -379,13 +383,14 @@ impl ClipboardApp {
     fn render_generator_passphrase_options(&mut self, ui: &mut egui::Ui, is_dark: bool) -> bool {
         use crate::password::PassphraseSeparator;
 
+        let gen_tr = &crate::i18n::current().generator;
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Words").color(crate::theme::text_primary(is_dark)));
+            ui.label(egui::RichText::new(&gen_tr.words).color(crate::theme::text_primary(is_dark)));
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.password_gen.config.word_count, 4..=10)
-                        .suffix(" words"),
+                        .suffix(gen_tr.words_suffix.as_str()),
                 )
                 .changed();
         });
@@ -393,7 +398,7 @@ impl ClipboardApp {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new("Separator")
+                egui::RichText::new(&gen_tr.separator)
                     .size(12.0)
                     .color(crate::theme::text_primary(is_dark)),
             );
@@ -420,16 +425,16 @@ impl ClipboardApp {
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Capitalize words",
-            "Title-case each word in the passphrase",
+            &gen_tr.capitalize_label,
+            &gen_tr.capitalize_desc,
             &mut self.password_gen.config.capitalize,
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
             ui,
             is_dark,
-            "Include a random number",
-            "Append a digit to increase passphrase entropy",
+            &gen_tr.include_number_label,
+            &gen_tr.include_number_desc,
             &mut self.password_gen.config.include_number,
         );
         changed
