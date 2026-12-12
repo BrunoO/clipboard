@@ -398,7 +398,7 @@ fn is_duplicate_column_error(err: &rusqlite::Error) -> bool {
     if let rusqlite::Error::SqliteFailure(ffi_err, Some(msg)) = err {
         // SQLite uses generic SQLITE_ERROR (extended_code 1) for duplicate column additions,
         // with the error message prefixed by "duplicate column name".
-        ffi_err.extended_code == 1 && msg.starts_with("duplicate column name")
+        ffi_err.extended_code.get() == 1 && msg.starts_with("duplicate column name")
     } else {
         false
     }

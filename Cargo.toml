@@ -62,7 +62,7 @@ windows = { version = "0.101", features = [
     "Win32_UI_Shell",
 ] }
 windows-core = "0.101"
-rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -117,7 +117,7 @@ arboard = "3.4"
 global-hotkey = "0.11"
 
 # SQLite with bundled SQLCipher (full database encryption)
-rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher", "backup"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher", "backup"] }
 
 # OS Keyring for secure key storage (macOS Keychain, Windows Credential Manager, Linux Secret Service)
 keyring = "4.2"
