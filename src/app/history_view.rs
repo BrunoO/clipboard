@@ -66,8 +66,9 @@ impl ClipboardApp {
         let Some((_, current, total, next_cell)) = self.paste_stack.form_queue_status() else {
             return;
         };
+        let hist = &crate::i18n::current().history;
         let preview = if next_cell.is_empty() {
-            "(empty cell — advances)".to_string()
+            hist.form_empty_cell.clone()
         } else {
             Self::format_display_preview(next_cell, 40).replace('\n', " ↵ ")
         };
@@ -93,30 +94,34 @@ impl ClipboardApp {
                     );
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(format!("· Next ({hotkey}): {preview}"))
-                                .size(11.0)
-                                .color(crate::theme::text_primary(is_dark)),
+                            egui::RichText::new(crate::i18n::fmt2(
+                                &hist.form_next,
+                                &hotkey,
+                                &preview,
+                            ))
+                            .size(11.0)
+                            .color(crate::theme::text_primary(is_dark)),
                         )
                         .truncate(),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .small_button(icons::button_icon(icons::X))
-                            .on_hover_text("Exit Form Mode")
+                            .on_hover_text(&hist.form_exit_tooltip)
                             .clicked()
                         {
                             do_cancel = true;
                         }
                         if ui
-                            .small_button("Reset")
-                            .on_hover_text("Restart from cell 1")
+                            .small_button(&hist.form_reset)
+                            .on_hover_text(&hist.form_reset_tooltip)
                             .clicked()
                         {
                             do_reset = true;
                         }
                         if ui
-                            .small_button("Skip")
-                            .on_hover_text("Skip current cell")
+                            .small_button(&hist.form_skip)
+                            .on_hover_text(&hist.form_skip_tooltip)
                             .clicked()
                         {
                             do_skip = true;
@@ -136,12 +141,13 @@ impl ClipboardApp {
     }
 
     fn render_minimal_empty_state(&self, ui: &mut egui::Ui, is_dark: bool) {
+        let hist = &crate::i18n::current().history;
         ui.vertical_centered(|ui| {
             ui.add_space(36.0);
             let title = if self.search_query.trim().is_empty() {
-                "Nothing here yet"
+                &hist.minimal_empty_title
             } else {
-                "No matching entries"
+                &hist.minimal_no_matches_title
             };
             ui.label(
                 egui::RichText::new(title)
@@ -151,7 +157,7 @@ impl ClipboardApp {
             );
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Copy text, code, or images to save them to your vault.")
+                egui::RichText::new(&hist.minimal_empty_hint)
                     .size(11.0)
                     .color(crate::theme::text_secondary(is_dark)),
             );

@@ -250,63 +250,48 @@ impl TextTransform {
         Self::StripTrackingParams,
     ];
 
-    /// Machine identifier and user-facing label for this transform.
-    const fn id_and_label(self) -> (&'static str, &'static str) {
-        match self {
-            Self::PrepareCodeForAi => ("prepare_code_for_ai", "Prepare Code for AI"),
-            Self::PrepareLogForAi => ("prepare_log_for_ai", "Prepare Log for AI"),
-            Self::PrepareTableForAi => ("prepare_table_for_ai", "Prepare Table for AI"),
-            Self::AddLineNumbers => ("add_line_numbers", "Add Line Numbers"),
-            Self::ExcelTranspose => ("excel_transpose", "Transpose (Rows ↔ Columns)"),
-            Self::ExcelTrimCleanCells => ("excel_trim_clean_cells", "Trim & Clean Cells"),
-            Self::ExcelDeduplicateRows => ("excel_deduplicate_rows", "Deduplicate Rows"),
-            Self::ListToExcelColumn => ("list_to_excel_column", "List → Excel Column"),
-            Self::ListToExcelRow => ("list_to_excel_row", "List → Excel Row"),
-            Self::MarkdownTableToExcel => ("markdown_table_to_excel", "Markdown Table → Excel"),
-            Self::ExcelToPowerQueryTable => {
-                ("excel_to_power_query_table", "Table → Power Query #table")
-            }
-            Self::DaxPrettify => ("dax_prettify", "Format / Prettify DAX"),
-            Self::DaxExtractRefs => ("dax_extract_refs", "Extract DAX Columns & Measures"),
-            Self::DaxWrapDefineEvaluate => {
-                ("dax_wrap_define_evaluate", "Wrap as DAX DEFINE / EVALUATE")
-            }
-            Self::PowerQueryPrettify => ("power_query_prettify", "Format / Prettify Power Query"),
-            Self::PowerQuerySanitizeSources => (
-                "power_query_sanitize_sources",
-                "Sanitize Power Query Data Sources",
-            ),
-            Self::PowerQueryStepOutline => (
-                "power_query_step_outline",
-                "Extract Power Query Step Outline",
-            ),
-            Self::StripFormatting => ("strip_formatting", "Strip Formatting"),
-            Self::UnwrapLines => ("unwrap_lines", "Unwrap Hard Line Breaks"),
-            Self::CollapseWhitespace => ("collapse_whitespace", "Collapse Whitespace"),
-            Self::Uppercase => ("uppercase", "UPPERCASE"),
-            Self::Lowercase => ("lowercase", "lowercase"),
-            Self::TitleCase => ("title_case", "Title Case"),
-            Self::CamelCase => ("camel_case", "camelCase"),
-            Self::SnakeCase => ("snake_case", "snake_case"),
-            Self::KebabCase => ("kebab_case", "kebab-case"),
-            Self::SortLinesAsc => ("sort_lines_asc", "Sort Lines (A–Z)"),
-            Self::DeduplicateLines => ("deduplicate_lines", "Deduplicate Lines"),
-            Self::RemoveEmptyLines => ("remove_empty_lines", "Remove Empty Lines"),
-            Self::JoinWithComma => ("join_with_comma", "Join Lines with Comma"),
-            Self::JoinWithSemicolon => ("join_with_semicolon", "Join Lines with Semicolon"),
-            Self::JsonPrettify => ("json_prettify", "Prettify JSON"),
-            Self::JsonMinify => ("json_minify", "Minify JSON"),
-            Self::Base64Encode => ("base64_encode", "Base64 Encode"),
-            Self::Base64Decode => ("base64_decode", "Base64 Decode"),
-            Self::QuotePathForShell => ("quote_path_for_shell", "Quote Path for Shell"),
-            Self::StripTrackingParams => ("strip_tracking_params", "Strip Tracking Parameters"),
-        }
-    }
-
-    /// Unique machine identifier for this transform.
+    /// Unique machine identifier for this transform (never localized).
     #[must_use]
     pub(crate) const fn id(self) -> &'static str {
-        self.id_and_label().0
+        match self {
+            Self::PrepareCodeForAi => "prepare_code_for_ai",
+            Self::PrepareLogForAi => "prepare_log_for_ai",
+            Self::PrepareTableForAi => "prepare_table_for_ai",
+            Self::AddLineNumbers => "add_line_numbers",
+            Self::ExcelTranspose => "excel_transpose",
+            Self::ExcelTrimCleanCells => "excel_trim_clean_cells",
+            Self::ExcelDeduplicateRows => "excel_deduplicate_rows",
+            Self::ListToExcelColumn => "list_to_excel_column",
+            Self::ListToExcelRow => "list_to_excel_row",
+            Self::MarkdownTableToExcel => "markdown_table_to_excel",
+            Self::ExcelToPowerQueryTable => "excel_to_power_query_table",
+            Self::DaxPrettify => "dax_prettify",
+            Self::DaxExtractRefs => "dax_extract_refs",
+            Self::DaxWrapDefineEvaluate => "dax_wrap_define_evaluate",
+            Self::PowerQueryPrettify => "power_query_prettify",
+            Self::PowerQuerySanitizeSources => "power_query_sanitize_sources",
+            Self::PowerQueryStepOutline => "power_query_step_outline",
+            Self::StripFormatting => "strip_formatting",
+            Self::UnwrapLines => "unwrap_lines",
+            Self::CollapseWhitespace => "collapse_whitespace",
+            Self::Uppercase => "uppercase",
+            Self::Lowercase => "lowercase",
+            Self::TitleCase => "title_case",
+            Self::CamelCase => "camel_case",
+            Self::SnakeCase => "snake_case",
+            Self::KebabCase => "kebab_case",
+            Self::SortLinesAsc => "sort_lines_asc",
+            Self::DeduplicateLines => "deduplicate_lines",
+            Self::RemoveEmptyLines => "remove_empty_lines",
+            Self::JoinWithComma => "join_with_comma",
+            Self::JoinWithSemicolon => "join_with_semicolon",
+            Self::JsonPrettify => "json_prettify",
+            Self::JsonMinify => "json_minify",
+            Self::Base64Encode => "base64_encode",
+            Self::Base64Decode => "base64_decode",
+            Self::QuotePathForShell => "quote_path_for_shell",
+            Self::StripTrackingParams => "strip_tracking_params",
+        }
     }
 
     /// Resolves a built-in transform from its stable machine identifier.
@@ -317,8 +302,47 @@ impl TextTransform {
 
     /// User-facing label for this transform.
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
-        self.id_and_label().1
+    pub(crate) fn label(self) -> &'static str {
+        let tr = &crate::i18n::current().transforms;
+        match self {
+            Self::PrepareCodeForAi => &tr.prepare_code_for_ai,
+            Self::PrepareLogForAi => &tr.prepare_log_for_ai,
+            Self::PrepareTableForAi => &tr.prepare_table_for_ai,
+            Self::AddLineNumbers => &tr.add_line_numbers,
+            Self::ExcelTranspose => &tr.excel_transpose,
+            Self::ExcelTrimCleanCells => &tr.excel_trim_clean_cells,
+            Self::ExcelDeduplicateRows => &tr.excel_deduplicate_rows,
+            Self::ListToExcelColumn => &tr.list_to_excel_column,
+            Self::ListToExcelRow => &tr.list_to_excel_row,
+            Self::MarkdownTableToExcel => &tr.markdown_table_to_excel,
+            Self::ExcelToPowerQueryTable => &tr.excel_to_power_query_table,
+            Self::DaxPrettify => &tr.dax_prettify,
+            Self::DaxExtractRefs => &tr.dax_extract_refs,
+            Self::DaxWrapDefineEvaluate => &tr.dax_wrap_define_evaluate,
+            Self::PowerQueryPrettify => &tr.power_query_prettify,
+            Self::PowerQuerySanitizeSources => &tr.power_query_sanitize_sources,
+            Self::PowerQueryStepOutline => &tr.power_query_step_outline,
+            Self::StripFormatting => &tr.strip_formatting,
+            Self::UnwrapLines => &tr.unwrap_lines,
+            Self::CollapseWhitespace => &tr.collapse_whitespace,
+            Self::Uppercase => &tr.uppercase,
+            Self::Lowercase => &tr.lowercase,
+            Self::TitleCase => &tr.title_case,
+            Self::CamelCase => &tr.camel_case,
+            Self::SnakeCase => &tr.snake_case,
+            Self::KebabCase => &tr.kebab_case,
+            Self::SortLinesAsc => &tr.sort_lines_asc,
+            Self::DeduplicateLines => &tr.deduplicate_lines,
+            Self::RemoveEmptyLines => &tr.remove_empty_lines,
+            Self::JoinWithComma => &tr.join_with_comma,
+            Self::JoinWithSemicolon => &tr.join_with_semicolon,
+            Self::JsonPrettify => &tr.json_prettify,
+            Self::JsonMinify => &tr.json_minify,
+            Self::Base64Encode => &tr.base64_encode,
+            Self::Base64Decode => &tr.base64_decode,
+            Self::QuotePathForShell => &tr.quote_path_for_shell,
+            Self::StripTrackingParams => &tr.strip_tracking_params,
+        }
     }
 
     /// Category for organizing in menus.

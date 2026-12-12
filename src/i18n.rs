@@ -89,6 +89,7 @@ pub(crate) struct Translations {
     pub(crate) shell_history: ShellHistoryStrings,
     pub(crate) workbench: WorkbenchStrings,
     pub(crate) transform_categories: TransformCategoryStrings,
+    pub(crate) transforms: TransformStrings,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,6 +207,16 @@ pub(crate) struct HistoryStrings {
     pub(crate) time_months_ago: String,
     pub(crate) time_year_one: String,
     pub(crate) time_years_ago: String,
+    pub(crate) minimal_empty_title: String,
+    pub(crate) minimal_no_matches_title: String,
+    pub(crate) minimal_empty_hint: String,
+    pub(crate) form_empty_cell: String,
+    pub(crate) form_next: String,
+    pub(crate) form_exit_tooltip: String,
+    pub(crate) form_reset: String,
+    pub(crate) form_reset_tooltip: String,
+    pub(crate) form_skip: String,
+    pub(crate) form_skip_tooltip: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -287,6 +298,15 @@ pub(crate) struct DialogStrings {
     pub(crate) new_secret_save: String,
     pub(crate) new_secret_save_tooltip: String,
     pub(crate) new_secret_saved_toast: String,
+    pub(crate) keyring_os_title: String,
+    pub(crate) keyring_os_heading: String,
+    pub(crate) keyring_os_body: String,
+    pub(crate) keyring_fallback_title: String,
+    pub(crate) keyring_fallback_heading: String,
+    pub(crate) keyring_fallback_body: String,
+    pub(crate) keyring_degraded_title: String,
+    pub(crate) keyring_degraded_heading: String,
+    pub(crate) keyring_degraded_body: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -384,6 +404,15 @@ pub(crate) struct SettingsStrings {
     pub(crate) about_source_code: String,
     pub(crate) off: String,
     pub(crate) unlimited: String,
+    pub(crate) quick_transform_label: String,
+    pub(crate) quick_transform_desc: String,
+    pub(crate) quick_transform_text_label: String,
+    pub(crate) quick_transform_text_desc: String,
+    pub(crate) quick_transform_image_label: String,
+    pub(crate) quick_transform_image_desc: String,
+    pub(crate) quick_transform_none: String,
+    pub(crate) quick_transform_image_none: String,
+    pub(crate) quick_transform_custom_scripts: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -509,6 +538,48 @@ pub(crate) struct TransformCategoryStrings {
     pub(crate) developer: String,
     pub(crate) url: String,
     pub(crate) custom: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransformStrings {
+    pub(crate) prepare_code_for_ai: String,
+    pub(crate) prepare_log_for_ai: String,
+    pub(crate) prepare_table_for_ai: String,
+    pub(crate) add_line_numbers: String,
+    pub(crate) excel_transpose: String,
+    pub(crate) excel_trim_clean_cells: String,
+    pub(crate) excel_deduplicate_rows: String,
+    pub(crate) list_to_excel_column: String,
+    pub(crate) list_to_excel_row: String,
+    pub(crate) markdown_table_to_excel: String,
+    pub(crate) excel_to_power_query_table: String,
+    pub(crate) dax_prettify: String,
+    pub(crate) dax_extract_refs: String,
+    pub(crate) dax_wrap_define_evaluate: String,
+    pub(crate) power_query_prettify: String,
+    pub(crate) power_query_sanitize_sources: String,
+    pub(crate) power_query_step_outline: String,
+    pub(crate) strip_formatting: String,
+    pub(crate) unwrap_lines: String,
+    pub(crate) collapse_whitespace: String,
+    pub(crate) uppercase: String,
+    pub(crate) lowercase: String,
+    pub(crate) title_case: String,
+    pub(crate) camel_case: String,
+    pub(crate) snake_case: String,
+    pub(crate) kebab_case: String,
+    pub(crate) sort_lines_asc: String,
+    pub(crate) deduplicate_lines: String,
+    pub(crate) remove_empty_lines: String,
+    pub(crate) join_with_comma: String,
+    pub(crate) join_with_semicolon: String,
+    pub(crate) json_prettify: String,
+    pub(crate) json_minify: String,
+    pub(crate) base64_encode: String,
+    pub(crate) base64_decode: String,
+    pub(crate) quote_path_for_shell: String,
+    pub(crate) strip_tracking_params: String,
 }
 
 fn merge_json_overlay(base: &mut serde_json::Value, overlay: serde_json::Value) {

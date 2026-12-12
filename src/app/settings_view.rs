@@ -724,13 +724,22 @@ impl ClipboardApp {
             }
             return (format!("Missing script ({filename})"), true);
         }
-        ("None".to_string(), false)
+        (
+            crate::i18n::current().settings.quick_transform_none.clone(),
+            false,
+        )
     }
 
     fn quick_transform_image_display_label(&self) -> (String, bool) {
         let spec = self.settings.quick_transform_image.trim();
         if spec.is_empty() {
-            return ("None (disabled for images)".to_string(), false);
+            return (
+                crate::i18n::current()
+                    .settings
+                    .quick_transform_image_none
+                    .clone(),
+                false,
+            );
         }
         if let Some(filename) = spec.strip_prefix("script:") {
             if let Some(script) =
@@ -746,18 +755,17 @@ impl ClipboardApp {
     }
 
     fn render_quick_transform_settings_subsection(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         ui.label(
-            egui::RichText::new("Quick Transform")
+            egui::RichText::new(&s.quick_transform_label)
                 .color(crate::theme::text_primary(is_dark))
                 .size(12.0)
                 .strong(),
         );
         ui.label(
-            egui::RichText::new(
-                "Run your preferred transform on the latest entry (or selected card when open) and auto-paste it without duplicating history. Masked secrets are skipped.",
-            )
-            .color(crate::theme::text_secondary(is_dark))
-            .size(10.5),
+            egui::RichText::new(&s.quick_transform_desc)
+                .color(crate::theme::text_secondary(is_dark))
+                .size(10.5),
         );
         ui.add_space(4.0);
         self.render_hotkey_editor_row(ui, is_dark, crate::hotkey::HotkeyAction::QuickTransform);
@@ -857,12 +865,13 @@ impl ClipboardApp {
             .map(|s| (s.filename.clone(), s.name.clone()))
             .collect();
 
+        let s = &crate::i18n::current().settings;
         let mut new_spec: Option<String> = None;
         Self::settings_row(
             ui,
             is_dark,
-            "Text / code / URL transform",
-            Some("Applied to text, code, URL, and color entries"),
+            &s.quick_transform_text_label,
+            Some(&s.quick_transform_text_desc),
             220.0,
             |ui| {
                 egui::ComboBox::from_id_salt("quick_transform_text_picker")
@@ -882,7 +891,7 @@ impl ClipboardApp {
                         if let Some(spec) = Self::render_script_picker_items(
                             ui,
                             is_dark,
-                            Some("Custom Scripts (Rhai)"),
+                            Some(&s.quick_transform_custom_scripts),
                             &text_scripts,
                             &self.settings.quick_transform_text,
                         ) {
@@ -923,12 +932,13 @@ impl ClipboardApp {
             .map(|s| (s.filename.clone(), s.name.clone()))
             .collect();
 
+        let s = &crate::i18n::current().settings;
         let mut new_spec: Option<String> = None;
         Self::settings_row(
             ui,
             is_dark,
-            "Image transform (optional)",
-            Some("Custom Rhai image script applied when the latest entry is an image"),
+            &s.quick_transform_image_label,
+            Some(&s.quick_transform_image_desc),
             220.0,
             |ui| {
                 egui::ComboBox::from_id_salt("quick_transform_image_picker")
@@ -937,7 +947,7 @@ impl ClipboardApp {
                     .show_ui(ui, |ui| {
                         let none_sel = self.settings.quick_transform_image.is_empty();
                         if ui
-                            .selectable_label(none_sel, "None (disabled for images)")
+                            .selectable_label(none_sel, &s.quick_transform_image_none)
                             .clicked()
                             && !none_sel
                         {

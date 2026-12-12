@@ -1058,40 +1058,28 @@ impl ClipboardApp {
         ));
     }
 
-    const fn keyring_explanation_copy(
+    fn keyring_explanation_copy(
         mode: crate::crypto::KeyStorageMode,
     ) -> (&'static str, &'static str, &'static str, &'static str) {
+        let dlg = &crate::i18n::current().dialogs;
         match mode {
             crate::crypto::KeyStorageMode::OsKeyring => (
                 icons::SHIELD_CHECK,
-                "Secure Key Storage",
-                "CipherClipboard uses your OS keyring",
-                "To keep your clipboard history encrypted, CipherClipboard stores a 256-bit \
-                 encryption key in your operating system's secure credential store (macOS \
-                 Keychain, Windows Credential Manager, or Linux Secret Service). You may see an \
-                 OS permission prompt the first time this happens. This prompt will not appear \
-                 again unless you reinstall or reset the app.",
+                &dlg.keyring_os_title,
+                &dlg.keyring_os_heading,
+                &dlg.keyring_os_body,
             ),
             crate::crypto::KeyStorageMode::LocalFileFallback => (
                 icons::WARNING,
-                "Local Key File Fallback",
-                "CipherClipboard is using a local key file",
-                "The OS keyring was unavailable, so CipherClipboard generated a restricted local \
-                 .encryption_key file in the app data directory. Your history stays encrypted, \
-                 but this is a degraded state. Unlock the keyring and restart if you want the key \
-                 migrated. This prompt will not appear again unless you reinstall or reset the \
-                 app.",
+                &dlg.keyring_fallback_title,
+                &dlg.keyring_fallback_heading,
+                &dlg.keyring_fallback_body,
             ),
             crate::crypto::KeyStorageMode::LocalFileFallbackDegraded => (
                 icons::WARNING,
-                "Local Key File Permissions Warning",
-                "Fallback key file permissions could not be restricted",
-                "The OS keyring was unavailable, and CipherClipboard could not restrict the \
-                 fallback .encryption_key file (Windows ACL hardening was skipped or icacls \
-                 failed). Your history stays encrypted, but the key file may be readable more \
-                 broadly than intended. Fix the account/ACL error, or unlock the keyring and \
-                 restart to migrate the key. This prompt will not appear again unless you \
-                 reinstall or reset the app.",
+                &dlg.keyring_degraded_title,
+                &dlg.keyring_degraded_heading,
+                &dlg.keyring_degraded_body,
             ),
         }
     }
