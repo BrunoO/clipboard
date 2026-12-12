@@ -908,16 +908,32 @@ mod tests {
 
         let expected_ts = format_relative_time(&item.created_at);
 
-        // Narrow row with selected dynamic action buttons: timestamp must be hidden
+        // Narrow row with selected dynamic action buttons: Copy slims to icon-only and
+        // timestamp wraps cleanly onto Row 2 below the buttons (never hidden, never overlapping).
         let narrow_selected = render_at_width(340.0, true);
         assert!(
             !narrow_selected
                 .iter()
-                .any(|(text, _)| text.contains(&expected_ts)),
-            "Expected timestamp to be hidden on narrow selected header, got: {narrow_selected:?}"
+                .any(|(text, _)| text.contains("Copy")),
+            "Expected Copy button to slim to icon-only on narrow header, got: {narrow_selected:?}"
+        );
+        let narrow_ts_rect = narrow_selected
+            .iter()
+            .find(|(text, _)| text.contains(&expected_ts))
+            .map(|(_, rect)| *rect)
+            .expect("Expected timestamp to remain visible on Row 2 of narrow selected header");
+        let narrow_open_rect = narrow_selected
+            .iter()
+            .find(|(text, _)| text.contains("Open"))
+            .map(|(_, rect)| *rect)
+            .expect("Expected Open button on narrow selected URL header");
+        assert!(
+            !narrow_ts_rect.intersects(narrow_open_rect)
+                && narrow_ts_rect.min.y >= narrow_open_rect.max.y,
+            "Overflow timestamp {narrow_ts_rect:?} must render cleanly below action button {narrow_open_rect:?}"
         );
 
-        // Same narrow width when unselected (fewer buttons): timestamp has room and is shown
+        // Same narrow width when unselected (fewer buttons): timestamp fits inline on Row 1
         let narrow_unselected = render_at_width(340.0, false);
         assert!(
             narrow_unselected
@@ -926,8 +942,12 @@ mod tests {
             "Expected timestamp to be visible on unselected header"
         );
 
-        // Spacious row with selected dynamic action buttons: timestamp is shown without overlap
-        let wide_selected = render_at_width(640.0, true);
+        // Spacious row with selected dynamic action buttons: Copy shows text and timestamp stays on Row 1 without overlap
+        let wide_selected = render_at_width(720.0, true);
+        assert!(
+            wide_selected.iter().any(|(text, _)| text.contains("Copy")),
+            "Expected Copy button label on wide header"
+        );
         let ts_rect = wide_selected
             .iter()
             .find(|(text, _)| text.contains(&expected_ts))

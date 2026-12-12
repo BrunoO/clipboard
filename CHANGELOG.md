@@ -12,6 +12,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 - **Rhai string & array toolbox helpers:** Registered `lines(s)`, `words(s)`, `join(arr, sep)`, `trimmed(s)`, `trim_start(s)`, `trim_end(s)`, `strip_prefix(s, prefix)`, `strip_suffix(s, suffix)`, and `repeat(s, n)` in the sandboxed Rhai scripting engine (all enforcing collection/string size caps) and updated the bundled Rhai script prompt.
 - **Rhai image toolbox helpers:** Registered `resize_to_fit(max_w, max_h)`, `pad(px, r, g, b, a)`, `flatten(r, g, b)`, `auto_crop(tolerance)`, `fill_rect(x, y, w, h, r, g, b, a)`, `pixelate_rect(x, y, w, h, block)`, `sharpen(sigma, threshold)`, `round_corners(radius)`, and `get_pixel(x, y)` for custom Rhai image scripts and documented the full image API in `docs/RHAI_SCRIPT_PROMPT.md`.
 
+### Fixed
+- **Narrow card header overlap:** Slimmed the card **Copy** button to icon-only below 680 px and automatically wrapped overflowing card header metadata (timestamp, `via <app>`, hidden-character alerts, and `✓ Identical` badges) onto a clean second strip below the header so metadata never overlaps action buttons and no information is hidden.
+
 ## [0.8.1] - 2026-12-11
 
 ### Added
