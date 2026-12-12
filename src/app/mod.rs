@@ -44,10 +44,30 @@ use std::time::{Duration, Instant};
 const MAX_CACHED_TEXTURES: usize = 24;
 const QUICK_START_GUIDE: &str = include_str!("../../docs/QUICK_START.md");
 const QUICK_START_GUIDE_LABEL: &str = "Quick Start Guide";
+const QUICK_START_GUIDE_FR: &str = include_str!("../../docs/locales/fr/QUICK_START.md");
+const QUICK_START_GUIDE_LABEL_FR: &str = "Guide de démarrage";
 const RHAI_SCRIPT_PROMPT: &str = include_str!("../../docs/RHAI_SCRIPT_PROMPT.md");
 const RHAI_SCRIPT_PROMPT_LABEL: &str = "Rhai Script Generation Prompt";
 const KEYBOARD_SHORTCUTS: &str = include_str!("../../docs/KEYBOARD_SHORTCUTS.md");
 const KEYBOARD_SHORTCUTS_LABEL: &str = "Keyboard Shortcuts";
+const KEYBOARD_SHORTCUTS_FR: &str = include_str!("../../docs/locales/fr/KEYBOARD_SHORTCUTS.md");
+const KEYBOARD_SHORTCUTS_LABEL_FR: &str = "Raccourcis clavier";
+
+const fn starter_quick_start(locale: crate::i18n::ResolvedLocale) -> (&'static str, &'static str) {
+    match locale {
+        crate::i18n::ResolvedLocale::En => (QUICK_START_GUIDE, QUICK_START_GUIDE_LABEL),
+        crate::i18n::ResolvedLocale::Fr => (QUICK_START_GUIDE_FR, QUICK_START_GUIDE_LABEL_FR),
+    }
+}
+
+const fn starter_keyboard_shortcuts(
+    locale: crate::i18n::ResolvedLocale,
+) -> (&'static str, &'static str) {
+    match locale {
+        crate::i18n::ResolvedLocale::En => (KEYBOARD_SHORTCUTS, KEYBOARD_SHORTCUTS_LABEL),
+        crate::i18n::ResolvedLocale::Fr => (KEYBOARD_SHORTCUTS_FR, KEYBOARD_SHORTCUTS_LABEL_FR),
+    }
+}
 
 /// Bound-capped LRU texture cache for clipboard image previews.
 /// Drops `egui::TextureHandle` references when capacity is exceeded or items are purged,
@@ -454,12 +474,22 @@ pub(crate) struct ClipboardApp {
 }
 
 fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
+    initialize_starter_items_for_locale(db, settings, crate::i18n::active_locale());
+}
+
+fn initialize_starter_items_for_locale(
+    db: &Database,
+    settings: &mut AppSettings,
+    locale: crate::i18n::ResolvedLocale,
+) {
+    let (quick_start_content, quick_start_label) = starter_quick_start(locale);
+    let (shortcuts_content, shortcuts_label) = starter_keyboard_shortcuts(locale);
     let mut settings_changed = false;
     if !settings.quick_start_guide_initialized {
         match db.seed_pinned_texts_if_empty(&[
-            (KEYBOARD_SHORTCUTS, KEYBOARD_SHORTCUTS_LABEL),
+            (shortcuts_content, shortcuts_label),
             (RHAI_SCRIPT_PROMPT, RHAI_SCRIPT_PROMPT_LABEL),
-            (QUICK_START_GUIDE, QUICK_START_GUIDE_LABEL),
+            (quick_start_content, quick_start_label),
         ]) {
             Ok(_) => {
                 settings.quick_start_guide_initialized = true;
@@ -479,7 +509,7 @@ fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
         match db.seed_pinned_text_if_parent_exists(
             RHAI_SCRIPT_PROMPT,
             RHAI_SCRIPT_PROMPT_LABEL,
-            QUICK_START_GUIDE_LABEL,
+            quick_start_label,
         ) {
             Ok(_) => {
                 settings.rhai_script_prompt_initialized = true;
@@ -497,9 +527,9 @@ fn initialize_starter_items(db: &Database, settings: &mut AppSettings) {
 
     if !settings.keyboard_shortcuts_initialized {
         match db.seed_pinned_text_if_parent_exists(
-            KEYBOARD_SHORTCUTS,
-            KEYBOARD_SHORTCUTS_LABEL,
-            QUICK_START_GUIDE_LABEL,
+            shortcuts_content,
+            shortcuts_label,
+            quick_start_label,
         ) {
             Ok(_) => {
                 settings.keyboard_shortcuts_initialized = true;
@@ -3962,5 +3992,27 @@ mod tests {
         app.search_query = r#""due total""#.to_string();
         app.rebuild_filtered_indices();
         assert!(app.filtered_indices.is_empty());
+    }
+
+    #[test]
+    fn test_initialize_starter_items_for_locale_seeds_french_cards() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = super::Database::open(&dir.path().join("test.db"), "test-key").unwrap();
+        let mut settings = super::AppSettings::default();
+        super::initialize_starter_items_for_locale(
+            &db,
+            &mut settings,
+            crate::i18n::ResolvedLocale::Fr,
+        );
+
+        assert!(settings.quick_start_guide_initialized);
+        assert!(settings.keyboard_shortcuts_initialized);
+        assert!(settings.rhai_script_prompt_initialized);
+
+        let items = db.get_recent(20, None).unwrap();
+        let labels: Vec<&str> = items.iter().filter_map(|i| i.label.as_deref()).collect();
+        assert!(labels.contains(&super::QUICK_START_GUIDE_LABEL_FR));
+        assert!(labels.contains(&super::KEYBOARD_SHORTCUTS_LABEL_FR));
+        assert!(labels.contains(&super::RHAI_SCRIPT_PROMPT_LABEL));
     }
 }

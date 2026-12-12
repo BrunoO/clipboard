@@ -79,15 +79,16 @@ fn output_toolbar_fits_single_row(
 }
 
 fn render_output_toolbar_title(ui: &mut egui::Ui, has_uncommitted_edit: bool, is_dark: bool) {
+    let wb = &crate::i18n::current().workbench;
     ui.label(
-        egui::RichText::new("Output Buffer")
+        egui::RichText::new(&wb.output_buffer)
             .strong()
             .size(12.0)
             .color(crate::theme::text_primary(is_dark)),
     );
     if has_uncommitted_edit {
         ui.label(
-            egui::RichText::new("• Uncommitted edit")
+            egui::RichText::new(&wb.uncommitted_edit)
                 .size(11.0)
                 .color(crate::theme::warning_color(is_dark)),
         );
@@ -219,9 +220,10 @@ impl ClipboardApp {
         is_dark: bool,
         active_view: &mut ActiveView,
     ) {
+        let wb = &crate::i18n::current().workbench;
         if ui
-            .small_button(format!("{} Back", icons::ARROW_LEFT))
-            .on_hover_text("Return to History (Esc)")
+            .small_button(format!("{} {}", icons::ARROW_LEFT, wb.back))
+            .on_hover_text(&wb.back_tooltip)
             .clicked()
         {
             *active_view = ActiveView::History;
@@ -229,7 +231,7 @@ impl ClipboardApp {
 
         ui.add_space(4.0);
         ui.label(
-            egui::RichText::new("Transform Workbench")
+            egui::RichText::new(&wb.title)
                 .strong()
                 .size(14.0)
                 .color(crate::theme::text_primary(is_dark)),
@@ -243,10 +245,11 @@ impl ClipboardApp {
         is_dark: bool,
         can_finalize: bool,
     ) {
+        let wb = &crate::i18n::current().workbench;
         ui.add_enabled_ui(can_finalize, |ui| {
             ui.menu_button("▾", |ui| {
                 if ui
-                    .button(format!("{} Copy (stay open)", icons::COPY))
+                    .button(format!("{} {}", icons::COPY, wb.copy_stay_open))
                     .clicked()
                 {
                     ui.close();
@@ -254,7 +257,11 @@ impl ClipboardApp {
                 }
                 let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
                 if ui
-                    .button(format!("{} Copy & Close ({mod_name}+↵)", icons::CHECK))
+                    .button(format!(
+                        "{} {}",
+                        icons::CHECK,
+                        crate::i18n::fmt1(&wb.copy_and_close, mod_name)
+                    ))
                     .clicked()
                 {
                     ui.close();
@@ -262,7 +269,7 @@ impl ClipboardApp {
                 }
                 ui.separator();
                 if ui
-                    .button(format!("{} Save as new entry", icons::DATABASE))
+                    .button(format!("{} {}", icons::DATABASE, wb.save_as_new))
                     .clicked()
                 {
                     ui.close();
@@ -272,40 +279,38 @@ impl ClipboardApp {
 
             let accent = crate::theme::accent_color(is_dark);
             let copy_btn = egui::Button::new(
-                egui::RichText::new(format!("{} Copy", icons::COPY))
+                egui::RichText::new(format!("{} {}", icons::COPY, wb.copy))
                     .size(11.5)
                     .color(egui::Color32::WHITE),
             )
             .fill(accent);
-            if ui
-                .add(copy_btn)
-                .on_hover_text("Copy current buffer and keep Workbench open")
-                .clicked()
-            {
+            if ui.add(copy_btn).on_hover_text(&wb.copy_tooltip).clicked() {
                 self.finalize_workbench_copy(ctx, false);
             }
         });
     }
 
     fn render_workbench_reset_controls(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let wb = &crate::i18n::current().workbench;
         if self.workbench.confirm_reset {
             if ui
                 .small_button(
-                    egui::RichText::new("Confirm Reset").color(crate::theme::error_color(is_dark)),
+                    egui::RichText::new(&wb.confirm_reset)
+                        .color(crate::theme::error_color(is_dark)),
                 )
                 .clicked()
             {
                 self.workbench.reset_to_source();
             }
-            if ui.small_button("Cancel").clicked() {
+            if ui.small_button(&wb.cancel).clicked() {
                 self.workbench.confirm_reset = false;
             }
         } else if ui
             .add_enabled(
                 self.workbench.can_reset(),
-                egui::Button::new("Reset").small(),
+                egui::Button::new(&wb.reset).small(),
             )
-            .on_hover_text("Discard all steps and return to step 0")
+            .on_hover_text(&wb.reset_tooltip)
             .clicked()
         {
             self.workbench.confirm_reset = true;
@@ -322,9 +327,13 @@ impl ClipboardApp {
     }
 
     fn render_redo_button(&mut self, ui: &mut egui::Ui) {
+        let wb = &crate::i18n::current().workbench;
         if ui
-            .add_enabled(self.workbench.can_redo(), egui::Button::new("Redo").small())
-            .on_hover_text("Redo step (Cmd/Ctrl+Shift+Z)")
+            .add_enabled(
+                self.workbench.can_redo(),
+                egui::Button::new(&wb.redo).small(),
+            )
+            .on_hover_text(&wb.redo_tooltip)
             .clicked()
         {
             self.workbench.redo();
@@ -332,9 +341,13 @@ impl ClipboardApp {
     }
 
     fn render_undo_button(&mut self, ui: &mut egui::Ui) {
+        let wb = &crate::i18n::current().workbench;
         if ui
-            .add_enabled(self.workbench.can_undo(), egui::Button::new("Undo").small())
-            .on_hover_text("Undo step (Cmd/Ctrl+Z)")
+            .add_enabled(
+                self.workbench.can_undo(),
+                egui::Button::new(&wb.undo).small(),
+            )
+            .on_hover_text(&wb.undo_tooltip)
             .clicked()
         {
             self.workbench.undo();
@@ -363,8 +376,9 @@ impl ClipboardApp {
         workbench: &WorkbenchState,
         is_dark: bool,
     ) {
+        let wb = &crate::i18n::current().workbench;
         ui.label(
-            egui::RichText::new("Source:")
+            egui::RichText::new(&wb.source_label)
                 .size(11.0)
                 .color(crate::theme::text_secondary(is_dark)),
         );
@@ -389,7 +403,7 @@ impl ClipboardApp {
 
         if workbench.is_secret {
             ui.label(
-                egui::RichText::new(format!("{} Secret · Concealed copy", icons::LOCK))
+                egui::RichText::new(format!("{} {}", icons::LOCK, wb.secret_concealed))
                     .size(11.0)
                     .color(crate::theme::warning_color(is_dark)),
             );
@@ -408,11 +422,12 @@ impl ClipboardApp {
     }
 
     fn render_workbench_source_actions(&mut self, ui: &mut egui::Ui) {
+        let wb = &crate::i18n::current().workbench;
         if self.workbench.is_secret {
             let (icon, label) = if self.workbench.reveal_secret {
-                (icons::EYE_SLASH, "Hide")
+                (icons::EYE_SLASH, wb.hide.as_str())
             } else {
-                (icons::EYE, "Reveal")
+                (icons::EYE, wb.reveal.as_str())
             };
             if ui.small_button(format!("{icon} {label}")).clicked() {
                 self.workbench.toggle_reveal_secret();
@@ -424,8 +439,8 @@ impl ClipboardApp {
         }
 
         if ui
-            .small_button("New empty")
-            .on_hover_text("Start with an empty ad-hoc buffer")
+            .small_button(&wb.new_empty)
+            .on_hover_text(&wb.new_empty_tooltip)
             .clicked()
         {
             self.workbench.load_empty(false);
@@ -433,9 +448,14 @@ impl ClipboardApp {
     }
 
     fn render_workbench_reload_button(&mut self, ui: &mut egui::Ui, item_id: i64) {
+        let wb = &crate::i18n::current().workbench;
         if !ui
-            .small_button(format!("{} Reload original", icons::ARROWS_CLOCKWISE))
-            .on_hover_text("Reload the original snapshot from history")
+            .small_button(format!(
+                "{} {}",
+                icons::ARROWS_CLOCKWISE,
+                wb.reload_original
+            ))
+            .on_hover_text(&wb.reload_original_tooltip)
             .clicked()
         {
             return;
@@ -461,10 +481,11 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::same(8));
 
         frame.show(ui, |ui| {
+            let wb = &crate::i18n::current().workbench;
             let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
             let search_resp = ui.add(
                 egui::TextEdit::singleline(&mut self.workbench.search_query)
-                    .hint_text(format!("Filter transforms & scripts… ({mod_name}+F)"))
+                    .hint_text(crate::i18n::fmt1(&wb.filter_hint, mod_name))
                     .desired_width(f32::INFINITY),
             );
             if self.workbench.focus_search {
@@ -475,7 +496,7 @@ impl ClipboardApp {
                 search_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
             ui.add_space(4.0);
-            ui.checkbox(&mut self.workbench.show_all_transforms, "Show all transforms");
+            ui.checkbox(&mut self.workbench.show_all_transforms, &wb.show_all);
             ui.add_space(4.0);
             ui.separator();
             ui.add_space(4.0);
@@ -525,16 +546,15 @@ impl ClipboardApp {
 
                     if !shown_image_scripts && !shown_builtins && !shown_scripts {
                         ui.label(
-                            egui::RichText::new(
-                                "No matching transforms. Enable \"Show all transforms\" to show and try all actions.",
-                            )
-                            .size(11.0)
-                            .color(crate::theme::text_secondary(is_dark)),
+                            egui::RichText::new(&wb.no_matching_transforms)
+                                .size(11.0)
+                                .color(crate::theme::text_secondary(is_dark)),
                         );
                     }
                 });
 
-            let action_to_run = clicked_action.or_else(|| submit_top.then_some(first_match).flatten());
+            let action_to_run =
+                clicked_action.or_else(|| submit_top.then_some(first_match).flatten());
             match action_to_run {
                 Some(CatalogAction::ImageScript(image_id, filename)) => {
                     let ctx = ui.ctx().clone();

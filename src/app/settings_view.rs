@@ -3,7 +3,7 @@ use crate::icons;
 use eframe::egui;
 
 const SIDEBAR_MIN_WIDTH: f32 = 520.0;
-const SIDEBAR_WIDTH: f32 = 162.0;
+const SIDEBAR_WIDTH: f32 = 178.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum SettingsSection {
@@ -24,23 +24,25 @@ impl SettingsSection {
         Self::Diagnostics,
     ];
 
-    const fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
+        let s = &crate::i18n::current().settings;
         match self {
-            Self::General => "General",
-            Self::Shortcuts => "Shortcuts",
-            Self::Security => "Vault & Security",
-            Self::Developer => "Developer Tools",
-            Self::Diagnostics => "Logs & About",
+            Self::General => &s.section_general,
+            Self::Shortcuts => &s.section_shortcuts,
+            Self::Security => &s.section_security,
+            Self::Developer => &s.section_developer,
+            Self::Diagnostics => &s.section_diagnostics,
         }
     }
 
-    const fn short_label(self) -> &'static str {
+    fn short_label(self) -> &'static str {
+        let s = &crate::i18n::current().settings;
         match self {
-            Self::General => "General",
-            Self::Shortcuts => "Shortcuts",
-            Self::Security => "Security",
-            Self::Developer => "Tools",
-            Self::Diagnostics => "About",
+            Self::General => &s.short_general,
+            Self::Shortcuts => &s.short_shortcuts,
+            Self::Security => &s.short_security,
+            Self::Developer => &s.short_developer,
+            Self::Diagnostics => &s.short_diagnostics,
         }
     }
 
@@ -195,11 +197,12 @@ impl ClipboardApp {
                     .inner_margin(egui::Margin::symmetric(14, 10)),
             )
             .show(ui, |ui| {
+                let s = &crate::i18n::current().settings;
                 ui.horizontal(|ui| {
                     ui.label(icons::label_job(
                         icons::GEAR,
                         false,
-                        "Preferences",
+                        &s.preferences_title,
                         15.0,
                         crate::theme::text_primary(is_dark),
                     ));
@@ -213,8 +216,8 @@ impl ClipboardApp {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(format!("{} Back (ESC)", icons::ARROW_LEFT))
-                            .on_hover_text("Return to clipboard history")
+                            .button(format!("{} {}", icons::ARROW_LEFT, s.back_button))
+                            .on_hover_text(&s.back_tooltip)
                             .clicked()
                         {
                             self.active_view = ActiveView::History;
@@ -376,8 +379,9 @@ impl ClipboardApp {
     }
 
     fn render_appearance_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let app_tr = &crate::i18n::current().settings_appearance;
         Self::settings_card(ui, is_dark, |ui| {
-            Self::settings_card_header(ui, is_dark, icons::PALETTE, "Appearance", None);
+            Self::settings_card_header(ui, is_dark, icons::PALETTE, &app_tr.title, None);
 
             let current_theme = self.settings.theme;
             let mut selected_theme = current_theme;
@@ -385,8 +389,8 @@ impl ClipboardApp {
             Self::settings_row(
                 ui,
                 is_dark,
-                "Theme",
-                Some("Light, Dark, or follow your operating system appearance"),
+                &app_tr.theme_label,
+                Some(&app_tr.theme_desc),
                 110.0,
                 |ui| {
                     egui::ComboBox::from_id_salt("appearance_theme_combo")
@@ -436,54 +440,55 @@ impl ClipboardApp {
 
             ui.separator();
 
-            let current_ui_mode = self.settings.ui_mode;
-            let mut selected_ui_mode = current_ui_mode;
-            let mut mode_changed = false;
-            Self::settings_row(
-                ui,
-                is_dark,
-                "Interface mode",
-                Some("Full cards with tabs, or Minimal compact view (search + dense list)"),
-                110.0,
-                |ui| {
-                    egui::ComboBox::from_id_salt("appearance_ui_mode_combo")
-                        .selected_text(selected_ui_mode.display_name())
-                        .width(96.0)
-                        .show_ui(ui, |ui| {
-                            for mode in [
-                                crate::settings::UiMode::Full,
-                                crate::settings::UiMode::Minimal,
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut selected_ui_mode,
-                                        mode,
-                                        mode.display_name(),
-                                    )
-                                    .clicked()
-                                    && selected_ui_mode != current_ui_mode
-                                {
-                                    mode_changed = true;
-                                }
-                            }
-                        });
-                },
-            );
-
-            if mode_changed {
-                self.settings.ui_mode = selected_ui_mode;
-                if self.persist_settings() {
-                    self.show_toast(&format!(
-                        "{} Interface mode set to {}",
-                        icons::CHECK,
-                        selected_ui_mode.display_name()
-                    ));
-                }
-            }
+            self.render_ui_mode_setting_row(ui, is_dark);
 
             ui.separator();
             self.render_invisible_chars_setting_row(ui, is_dark);
         });
+    }
+
+    fn render_ui_mode_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let app_tr = &crate::i18n::current().settings_appearance;
+        let current_ui_mode = self.settings.ui_mode;
+        let mut selected_ui_mode = current_ui_mode;
+        let mut mode_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            &app_tr.ui_mode_label,
+            Some(&app_tr.ui_mode_desc),
+            110.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("appearance_ui_mode_combo")
+                    .selected_text(selected_ui_mode.display_name())
+                    .width(96.0)
+                    .show_ui(ui, |ui| {
+                        for mode in [
+                            crate::settings::UiMode::Full,
+                            crate::settings::UiMode::Minimal,
+                        ] {
+                            if ui
+                                .selectable_value(&mut selected_ui_mode, mode, mode.display_name())
+                                .clicked()
+                                && selected_ui_mode != current_ui_mode
+                            {
+                                mode_changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        if mode_changed {
+            self.settings.ui_mode = selected_ui_mode;
+            if self.persist_settings() {
+                self.show_toast(&format!(
+                    "{} Interface mode set to {}",
+                    icons::CHECK,
+                    selected_ui_mode.display_name()
+                ));
+            }
+        }
     }
 
     fn render_language_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -547,7 +552,7 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Invisible & special characters",
+            &crate::i18n::current().settings_appearance.invisibles_label,
             Some(current_invis.description()),
             156.0,
             |ui| {
@@ -586,29 +591,28 @@ impl ClipboardApp {
     }
 
     fn render_hotkey_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {
             ui.label(
-                egui::RichText::new(format!("{} Global Shortcuts", icons::KEYBOARD))
+                egui::RichText::new(format!("{} {}", icons::KEYBOARD, s.shortcuts_title))
                     .color(crate::theme::text_primary(is_dark))
                     .strong(),
             );
             ui.label(
-                egui::RichText::new(
-                    "Click a shortcut box to record a new combination, or clear it to disable.",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
+                egui::RichText::new(&s.shortcuts_desc)
+                    .color(crate::theme::text_secondary(is_dark))
+                    .size(11.0),
             );
             ui.add_space(8.0);
 
             ui.label(
-                egui::RichText::new("Toggle Window")
+                egui::RichText::new(&s.toggle_window_label)
                     .color(crate::theme::text_primary(is_dark))
                     .size(12.0)
                     .strong(),
             );
             ui.label(
-                egui::RichText::new("Summon or hide the clipboard manager from anywhere.")
+                egui::RichText::new(&s.toggle_window_desc)
                     .color(crate::theme::text_secondary(is_dark))
                     .size(10.5),
             );
@@ -632,17 +636,15 @@ impl ClipboardApp {
             ui.add_space(8.0);
 
             ui.label(
-                egui::RichText::new("Paste Next (Paste Stack)")
+                egui::RichText::new(&s.paste_next_label)
                     .color(crate::theme::text_primary(is_dark))
                     .size(12.0)
                     .strong(),
             );
             ui.label(
-                egui::RichText::new(
-                    "Paste history entries sequentially without opening the window (LIFO by default, or FIFO from the NEXT marker).",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(10.5),
+                egui::RichText::new(&s.paste_next_desc)
+                    .color(crate::theme::text_secondary(is_dark))
+                    .size(10.5),
             );
             ui.add_space(4.0);
             self.render_hotkey_editor_row(ui, is_dark, crate::hotkey::HotkeyAction::PasteNext);
@@ -1255,22 +1257,23 @@ impl ClipboardApp {
         is_default: bool,
         default_binding: &str,
     ) -> HotkeyRowAction {
+        let s = &crate::i18n::current().settings;
         if is_recording {
-            return if ui.button("Cancel").clicked() {
+            return if ui.button(&s.shortcut_cancel).clicked() {
                 HotkeyRowAction::Cancel
             } else {
                 HotkeyRowAction::None
             };
         }
-        let clear_clicked = has_binding && ui.button("Clear").clicked();
+        let clear_clicked = has_binding && ui.button(&s.shortcut_clear).clicked();
         let reset_clicked = !is_default
             && !default_binding.is_empty()
             && ui
-                .button("Reset")
+                .button(&s.shortcut_reset)
                 .on_hover_text(format!("Reset to default ({default_binding})"))
                 .clicked();
         let manual_clicked = ui
-            .button("Type")
+            .button(&s.shortcut_type)
             .on_hover_text("Enter shortcut text manually")
             .clicked();
 
@@ -1748,21 +1751,16 @@ impl ClipboardApp {
     }
 
     fn render_behavior_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {
-            Self::settings_card_header(
-                ui,
-                is_dark,
-                icons::SLIDERS,
-                "Window & Clipboard Behavior",
-                None,
-            );
+            Self::settings_card_header(ui, is_dark, icons::SLIDERS, &s.behavior_title, None);
 
             let mut changed = false;
             changed |= Self::settings_toggle_row(
                 ui,
                 is_dark,
-                "Close after copying",
-                "Hide CipherClipboard immediately after selecting an entry",
+                &s.close_after_copy_label,
+                &s.close_after_copy_desc,
                 &mut self.settings.hide_on_copy,
             );
 
@@ -1770,8 +1768,8 @@ impl ClipboardApp {
             changed |= Self::settings_toggle_row(
                 ui,
                 is_dark,
-                "Dismiss on click outside",
-                "Automatically hide when switching to another app",
+                &s.dismiss_blur_label,
+                &s.dismiss_blur_desc,
                 &mut self.settings.hide_on_blur,
             );
 
@@ -1780,8 +1778,8 @@ impl ClipboardApp {
                 changed |= Self::settings_toggle_row(
                     ui,
                     is_dark,
-                    "Keep in Taskbar & Alt+Tab",
-                    "Minimize to taskbar instead of hiding to the system tray",
+                    &s.taskbar_label,
+                    &s.taskbar_desc,
                     &mut self.settings.minimize_to_taskbar,
                 );
             }
@@ -1790,8 +1788,8 @@ impl ClipboardApp {
             changed |= Self::settings_toggle_row(
                 ui,
                 is_dark,
-                "Restore previous window focus",
-                "Return focus to the app you were using after copying or hiding",
+                &s.restore_focus_label,
+                &s.restore_focus_desc,
                 &mut self.settings.restore_focus,
             );
 
@@ -1799,8 +1797,8 @@ impl ClipboardApp {
             changed |= Self::settings_toggle_row(
                 ui,
                 is_dark,
-                "Auto-paste on selection",
-                "Paste the selected entry directly into the previous window",
+                &s.auto_paste_label,
+                &s.auto_paste_desc,
                 &mut self.settings.auto_paste,
             );
 
@@ -1825,13 +1823,14 @@ impl ClipboardApp {
             return;
         }
 
+        let s = &crate::i18n::current().settings;
         ui.separator();
         let mut enabled = status == crate::platform::AutostartStatus::Enabled;
         if Self::settings_toggle_row(
             ui,
             is_dark,
-            "Start at logon",
-            "Launch CipherClipboard quietly in the background when you sign in",
+            &s.autostart_label,
+            &s.autostart_desc,
             &mut enabled,
         ) {
             match crate::platform::set_autostart(enabled) {
@@ -1913,11 +1912,12 @@ impl ClipboardApp {
     fn render_vault_storage_limit_selector(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let mut max_mb = self.settings.max_db_size_mb;
         let mut new_limit_mb = None;
+        let s = &crate::i18n::current().settings;
         Self::settings_row(
             ui,
             is_dark,
-            "Vault storage limit",
-            Some("Maximum unpinned history size before oldest items are pruned (pinned items are never pruned)"),
+            &s.vault_limit_label,
+            Some(&s.vault_limit_desc),
             124.0,
             |ui| {
                 egui::ComboBox::from_id_salt("max_db_size_combo")
@@ -1970,13 +1970,14 @@ impl ClipboardApp {
     }
 
     fn render_security_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {
             Self::settings_card_header(
                 ui,
                 is_dark,
                 icons::SHIELD_CHECK,
-                "Privacy & Secret Protection",
-                Some("All data stays local and is encrypted at rest with SQLCipher (AES-256-CBC + HMAC-SHA512)."),
+                &s.security_title,
+                Some(&s.security_subtitle),
             );
             Self::render_keyring_fallback_notice(ui, self.key_storage_mode, is_dark);
 
@@ -1985,8 +1986,8 @@ impl ClipboardApp {
             Self::settings_row(
                 ui,
                 is_dark,
-                "Ignore concealed password manager items",
-                Some("Respects OS privacy flags from 1Password, Bitwarden, KeePass, and Keychain"),
+                &s.ignore_concealed_label,
+                Some(&s.ignore_concealed_desc),
                 48.0,
                 |ui| {
                     changed_concealed =
@@ -2008,8 +2009,8 @@ impl ClipboardApp {
                 Self::settings_row(
                     ui,
                     is_dark,
-                    "Allow Remote Desktop clipboard capture",
-                    Some("Captures copies from Remote Desktop clients (mstsc, Citrix, VMware) even when marked excluded, while still ignoring password managers"),
+                    &s.allow_rdp_label,
+                    Some(&s.allow_rdp_desc),
                     48.0,
                     |ui| {
                         changed_rdp = Self::toggle_switch(ui, &mut allow_rdp, is_dark).changed();
@@ -2038,8 +2039,8 @@ impl ClipboardApp {
             Self::settings_row(
                 ui,
                 is_dark,
-                "Auto-detect & mask secrets",
-                Some("Automatically mask API keys, JWTs, private keys, and high-entropy passwords"),
+                &s.auto_detect_secrets_label,
+                Some(&s.auto_detect_secrets_desc),
                 48.0,
                 |ui| {
                     changed_detect = Self::toggle_switch(ui, &mut auto_detect, is_dark).changed();
@@ -2069,7 +2070,7 @@ impl ClipboardApp {
                 ui,
                 is_dark,
                 icons::DATABASE,
-                "Vault Storage & Backup",
+                &s.vault_storage_title,
                 Some(&vault_subtitle),
             );
             self.render_vault_storage_limit_selector(ui, is_dark);
@@ -2079,9 +2080,10 @@ impl ClipboardApp {
     }
 
     fn render_source_app_settings(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         ui.separator();
         ui.label(
-            egui::RichText::new("Source Application")
+            egui::RichText::new(&s.source_app_title)
                 .strong()
                 .color(crate::theme::text_primary(is_dark)),
         );
@@ -2098,8 +2100,8 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Record source application",
-            Some("Detect the app that owned the clipboard when an item was copied"),
+            &s.record_source_app_label,
+            Some(&s.record_source_app_desc),
             48.0,
             |ui| {
                 record_changed = Self::toggle_switch(ui, &mut record, is_dark).changed();
@@ -2116,8 +2118,8 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Show source app on cards",
-            Some("Append `via <app>` to the card metadata line (hidden in Minimal mode)"),
+            &s.show_source_app_label,
+            Some(&s.show_source_app_desc),
             48.0,
             |ui| {
                 show_changed = Self::toggle_switch(ui, &mut show, is_dark).changed();
@@ -2130,7 +2132,7 @@ impl ClipboardApp {
 
         ui.horizontal(|ui| {
             if ui
-                .button(format!("{} Clear stored source apps", icons::TRASH))
+                .button(format!("{} {}", icons::TRASH, s.clear_source_apps_btn))
                 .on_hover_text("Remove the recorded source app from every history entry")
                 .clicked()
             {
@@ -2140,18 +2142,17 @@ impl ClipboardApp {
     }
 
     fn render_image_index_settings(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         ui.separator();
         ui.label(
-            egui::RichText::new("Image Search Index")
+            egui::RichText::new(&s.image_index_title)
                 .strong()
                 .color(crate::theme::text_primary(is_dark)),
         );
         ui.label(
-            egui::RichText::new(
-                "Extract text and QR links from clipboard images in the background so you can search them. Extracted text stays encrypted in the vault and never leaves your device. Screenshots may contain passwords or tokens; extracted text is searchable even if it looks like a secret.",
-            )
-            .size(10.5)
-            .color(crate::theme::text_secondary(is_dark)),
+            egui::RichText::new(&s.image_index_desc)
+                .size(10.5)
+                .color(crate::theme::text_secondary(is_dark)),
         );
 
         let mut qr_enabled = self.settings.index_images_qr;
@@ -2159,8 +2160,8 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Index QR codes",
-            Some("Decode QR payloads so their contents are searchable"),
+            &s.index_qr_label,
+            Some(&s.index_qr_desc),
             48.0,
             |ui| {
                 qr_changed = Self::toggle_switch(ui, &mut qr_enabled, is_dark).changed();
@@ -2178,8 +2179,8 @@ impl ClipboardApp {
             Self::settings_row(
                 ui,
                 is_dark,
-                "Extract text with OCR",
-                Some("Runs on-device OCR on clipboard images so their text is searchable"),
+                &s.index_ocr_label,
+                Some(&s.index_ocr_desc),
                 48.0,
                 |ui| {
                     ocr_changed = Self::toggle_switch(ui, &mut ocr_enabled, is_dark).changed();
@@ -2205,8 +2206,8 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Index all images",
-            Some("By default only the newest 2,000 images are indexed in the background"),
+            &s.index_all_label,
+            Some(&s.index_all_desc),
             48.0,
             |ui| {
                 index_all_changed = Self::toggle_switch(ui, &mut index_all, is_dark).changed();
@@ -2220,7 +2221,7 @@ impl ClipboardApp {
 
         ui.horizontal(|ui| {
             if ui
-                .button(format!("{} Clear image index", icons::TRASH))
+                .button(format!("{} {}", icons::TRASH, s.clear_image_index_btn))
                 .on_hover_text("Delete all stored OCR text and QR payloads")
                 .clicked()
             {
@@ -2230,17 +2231,18 @@ impl ClipboardApp {
     }
 
     fn render_backup_restore_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         let mut do_export = false;
         let key_hint = crate::platform::KEYRING_RECOVERY_HINT;
         Self::settings_row(
             ui,
             is_dark,
-            "Export encrypted backup",
-            Some("Creates an encrypted copy of clipboard_history.db (requires the original key to restore)"),
-            128.0,
+            &s.export_backup_label,
+            Some(&s.export_backup_desc),
+            136.0,
             |ui| {
                 if ui
-                    .button(format!("{} Export…", icons::DATABASE))
+                    .button(format!("{} {}", icons::DATABASE, s.export_btn))
                     .on_hover_text(format!(
                         "Export a consistent encrypted SQLCipher backup.\nRestore requires the original encryption key on the target machine.\n{key_hint}"
                     ))
@@ -2260,12 +2262,12 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Restore encrypted backup",
-            Some("Replaces current history on next restart after backing up your current DB first"),
-            128.0,
+            &s.restore_backup_label,
+            Some(&s.restore_backup_desc),
+            136.0,
             |ui| {
                 if ui
-                    .button(format!("{} Restore…", icons::ARROWS_CLOCKWISE))
+                    .button(format!("{} {}", icons::ARROWS_CLOCKWISE, s.restore_btn))
                     .on_hover_text(
                         "Replace current history from an encrypted backup on next restart. A pre-restore backup is created automatically before applying.",
                     )
@@ -2284,12 +2286,12 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Encryption key & keyring",
+            &s.keyring_label,
             Some("Service `cipherclipboard`, account `db_encryption_key`"),
-            128.0,
+            136.0,
             |ui| {
                 if ui
-                    .button(format!("{} Keyring Info", icons::SHIELD_CHECK))
+                    .button(format!("{} {}", icons::SHIELD_CHECK, s.keyring_info_btn))
                     .clicked()
                 {
                     self.settings.keyring_explanation_shown = false;
@@ -2303,11 +2305,14 @@ impl ClipboardApp {
         Self::settings_row(
             ui,
             is_dark,
-            "Clear unpinned history",
-            Some("Permanently removes unpinned items; pinned snippets and secrets are preserved"),
-            128.0,
+            &s.clear_history_label,
+            Some(&s.clear_history_desc),
+            136.0,
             |ui| {
-                if ui.button(format!("{} Clear All…", icons::TRASH)).clicked() {
+                if ui
+                    .button(format!("{} {}", icons::TRASH, s.clear_all_btn))
+                    .clicked()
+                {
                     self.dialogs.show_clear_confirm_dialog = true;
                 }
             },
@@ -2348,12 +2353,13 @@ impl ClipboardApp {
     fn render_auto_clear_secret_selector(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let mut clear_secs = self.settings.auto_clear_secret_secs;
         let mut changed = false;
+        let s = &crate::i18n::current().settings;
         Self::settings_row(
             ui,
             is_dark,
-            "Auto-clear copied secrets",
-            Some("Automatically wipe the OS clipboard after copying a masked secret"),
-            92.0,
+            &s.auto_clear_secret_label,
+            Some(&s.auto_clear_secret_desc),
+            100.0,
             |ui| {
                 let selected_label = format_secret_clear_secs(clear_secs);
                 egui::ComboBox::from_id_salt("auto_clear_secret_combo")
@@ -2376,19 +2382,18 @@ impl ClipboardApp {
     }
 
     fn render_logging_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {
             ui.label(
-                egui::RichText::new(format!("{} Diagnostics & Logs", icons::FILE_TEXT))
+                egui::RichText::new(format!("{} {}", icons::FILE_TEXT, s.diagnostics_title))
                     .color(crate::theme::text_primary(is_dark))
                     .strong(),
             );
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new(
-                    "Application events, errors, and crash diagnostics are recorded to a local log file.",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
+                egui::RichText::new(&s.diagnostics_desc)
+                    .color(crate::theme::text_secondary(is_dark))
+                    .size(11.0),
             );
             ui.add_space(6.0);
 
@@ -2400,7 +2405,7 @@ impl ClipboardApp {
                 .map_or_else(|| "(unavailable)".to_string(), |p| p.display().to_string());
 
             ui.label(
-                egui::RichText::new("Log file path:")
+                egui::RichText::new(&s.log_file_path)
                     .color(crate::theme::text_secondary(is_dark))
                     .size(11.0),
             );
@@ -2433,7 +2438,7 @@ impl ClipboardApp {
                 if ui
                     .add_enabled(
                         open_enabled,
-                        egui::Button::new(format!("{} Open Folder", icons::ARROW_SQUARE_OUT)),
+                        egui::Button::new(format!("{} {}", icons::ARROW_SQUARE_OUT, s.open_folder)),
                     )
                     .on_hover_text("Open the folder containing the log file in your file manager")
                     .clicked()
@@ -2449,7 +2454,7 @@ impl ClipboardApp {
                 if ui
                     .add_enabled(
                         copy_enabled,
-                        egui::Button::new(format!("{} Copy Path", icons::COPY)),
+                        egui::Button::new(format!("{} {}", icons::COPY, s.copy_path)),
                     )
                     .on_hover_text("Copy the full path of the log file to clipboard")
                     .clicked()
@@ -2464,18 +2469,17 @@ impl ClipboardApp {
     }
 
     fn render_scripts_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {
             ui.label(
-                egui::RichText::new(format!("{} Custom Transform Scripts (Rhai)", icons::CODE))
+                egui::RichText::new(format!("{} {}", icons::CODE, s.scripts_title))
                     .color(crate::theme::text_primary(is_dark))
                     .strong(),
             );
             ui.label(
-                egui::RichText::new(
-                    "Drop sandboxed .rhai scripts into the transforms folder to add custom menu actions. Scripts cannot access disk, network, or environment variables.",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(11.0),
+                egui::RichText::new(&s.scripts_desc)
+                    .color(crate::theme::text_secondary(is_dark))
+                    .size(11.0),
             );
             ui.add_space(6.0);
 
@@ -2546,9 +2550,10 @@ impl ClipboardApp {
     }
 
     fn render_scripts_settings_actions(&mut self, ui: &mut egui::Ui, dir_str: &str) {
+        let s = &crate::i18n::current().settings;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Reload Scripts")
+                .button(&s.scripts_reload)
                 .on_hover_text("Rescan and recompile all .rhai scripts in the transforms folder")
                 .clicked()
             {
@@ -2569,7 +2574,7 @@ impl ClipboardApp {
             }
 
             if ui
-                .button("Restore Demo Scripts")
+                .button(&s.scripts_restore_demo)
                 .on_hover_text(
                     "Write the bundled demo scripts (filter_errors.rhai, black_and_white.rhai) and reload",
                 )
@@ -2588,7 +2593,7 @@ impl ClipboardApp {
             }
 
             if ui
-                .button(format!("{} Open Folder", icons::ARROW_SQUARE_OUT))
+                .button(format!("{} {}", icons::ARROW_SQUARE_OUT, s.open_folder))
                 .on_hover_text("Open the transforms folder in your file manager")
                 .clicked()
             {
@@ -2601,7 +2606,7 @@ impl ClipboardApp {
             }
 
             if ui
-                .button(format!("{} Copy Folder Path", icons::COPY))
+                .button(format!("{} {}", icons::COPY, s.copy_folder_path))
                 .on_hover_text("Copy the transforms folder path to clipboard")
                 .clicked()
             {
@@ -2617,15 +2622,10 @@ impl ClipboardApp {
     }
 
     fn render_shell_history_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         let mut open_picker = false;
         Self::settings_card(ui, is_dark, |ui| {
-            Self::settings_card_header(
-                ui,
-                is_dark,
-                icons::TERMINAL,
-                "Shell History Curation",
-                None,
-            );
+            Self::settings_card_header(ui, is_dark, icons::TERMINAL, &s.shell_history_title, None);
             let title = format!(
                 "Pin from {} history",
                 crate::platform::SHELL_HISTORY_DESCRIPTION
@@ -2634,11 +2634,15 @@ impl ClipboardApp {
                 ui,
                 is_dark,
                 &title,
-                Some("Search local history files read-only (commands are never executed) and pin reusable commands"),
-                154.0,
+                Some(&s.shell_history_desc),
+                164.0,
                 |ui| {
                     if ui
-                        .button(format!("{} Open Picker…", icons::TERMINAL))
+                        .button(format!(
+                            "{} {}",
+                            icons::TERMINAL,
+                            s.shell_history_open_picker
+                        ))
                         .on_hover_text(
                             "Open the shell history picker to search and pin reusable commands.",
                         )
@@ -2655,13 +2659,14 @@ impl ClipboardApp {
     }
 
     fn render_about_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
         let mut open_github = false;
         Self::settings_card(ui, is_dark, |ui| {
             Self::settings_card_header(
                 ui,
                 is_dark,
                 icons::INFO,
-                "About CipherClipboard",
+                &s.about_title,
                 Some(concat!(
                     "Version ",
                     env!("CARGO_PKG_VERSION"),
@@ -2671,7 +2676,7 @@ impl ClipboardApp {
             Self::settings_row(
                 ui,
                 is_dark,
-                "Source code & releases",
+                &s.about_source_code,
                 Some("github.com/BrunoO/clipboard"),
                 138.0,
                 |ui| {
@@ -2693,7 +2698,7 @@ impl ClipboardApp {
 
 fn format_secret_clear_secs(secs: u64) -> String {
     if secs == 0 {
-        "Off".to_string()
+        crate::i18n::current().settings.off.clone()
     } else {
         format!("{secs}s")
     }
@@ -2701,7 +2706,7 @@ fn format_secret_clear_secs(secs: u64) -> String {
 
 fn format_max_db_size_mb(limit_mb: u64) -> String {
     if limit_mb == 0 {
-        "Unlimited".to_string()
+        crate::i18n::current().settings.unlimited.clone()
     } else if limit_mb >= 1024 && limit_mb.is_multiple_of(1024) {
         format!("{} GB", limit_mb / 1024)
     } else {

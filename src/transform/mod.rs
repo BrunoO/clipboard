@@ -65,17 +65,18 @@ pub(crate) enum TransformCategory {
 
 impl TransformCategory {
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
+        let cats = &crate::i18n::current().transform_categories;
         match self {
-            Self::AiPrompt => "AI & Prompt",
-            Self::Excel => "Excel / Table",
-            Self::PowerBi => "Power BI",
-            Self::Cleanup => "Cleanup",
-            Self::Case => "Case",
-            Self::Lines => "Lines",
-            Self::Developer => "Developer & Encode",
-            Self::Url => "URL & Web",
-            Self::Custom => "Custom Scripts",
+            Self::AiPrompt => &cats.ai_prompt,
+            Self::Excel => &cats.excel,
+            Self::PowerBi => &cats.power_bi,
+            Self::Cleanup => &cats.cleanup,
+            Self::Case => &cats.case,
+            Self::Lines => &cats.lines,
+            Self::Developer => &cats.developer,
+            Self::Url => &cats.url,
+            Self::Custom => &cats.custom,
         }
     }
 

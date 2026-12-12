@@ -20,12 +20,13 @@ enum CommandFilter {
 impl CommandFilter {
     const ALL_VARIANTS: [Self; 4] = [Self::Useful, Self::All, Self::Repeated, Self::Multiline];
 
-    const fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
+        let sh = &crate::i18n::current().shell_history;
         match self {
-            Self::Useful => "Useful",
-            Self::All => "All",
-            Self::Repeated => "Repeated",
-            Self::Multiline => "Multiline",
+            Self::Useful => &sh.filter_useful,
+            Self::All => &sh.filter_all,
+            Self::Repeated => &sh.filter_repeated,
+            Self::Multiline => &sh.filter_multiline,
         }
     }
 
@@ -147,7 +148,7 @@ impl ClipboardApp {
 
         let root_rect = ctx.input(|input| input.viewport().outer_rect);
         let mut viewport_builder = egui::ViewportBuilder::default()
-            .with_title("Pin from Shell History")
+            .with_title(crate::i18n::current().shell_history.title.as_str())
             .with_titlebar_shown(true)
             .with_title_shown(true)
             .with_inner_size([720.0, 580.0])
@@ -336,11 +337,12 @@ impl ClipboardApp {
                 state.pinned_indices.insert(index);
                 state.pending_sensitive_confirm = None;
                 state.error = None;
+                let sh = &crate::i18n::current().shell_history;
                 if summary.added > 0 || summary.promoted > 0 {
                     state.session_pinned_count += 1;
-                    self.show_toast(&format!("{} Command pinned to vault.", icons::PUSH_PIN));
+                    self.show_toast(&format!("{} {}", icons::PUSH_PIN, sh.toast_pinned));
                 } else {
-                    self.show_toast(&format!("{} Already pinned in vault.", icons::CHECK));
+                    self.show_toast(&format!("{} {}", icons::CHECK, sh.toast_already_pinned));
                 }
             }
             Err(error) => {
@@ -431,18 +433,19 @@ fn render_header_source_row(
     is_dark: bool,
     action: &mut Option<PickerAction>,
 ) {
+    let sh = &crate::i18n::current().shell_history;
     ui.horizontal(|ui| {
         ui.label(icons::label_job(
             icons::TERMINAL,
             false,
-            "Pin from Shell History",
+            &sh.title,
             15.0,
             crate::theme::text_primary(is_dark),
         ));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .button("Browse…")
+                .button(&sh.browse)
                 .on_hover_text(format!(
                     "Open a custom {} history file",
                     crate::platform::SHELL_HISTORY_DESCRIPTION
@@ -462,7 +465,7 @@ fn render_header_source_row(
                         state
                             .selected_source
                             .and_then(|idx| state.sources.get(idx))
-                            .map_or_else(|| "Choose history…".to_string(), source_compact_label)
+                            .map_or_else(|| sh.choose_history.clone(), source_compact_label)
                     },
                     |path| short_path_label(path, state.format),
                 );
@@ -577,14 +580,16 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
                         .size(14.0)
                         .color(crate::theme::text_secondary(is_dark)),
                 );
+                let sh = &crate::i18n::current().shell_history;
+                let chrome = &crate::i18n::current().chrome;
                 let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
                 let has_query = !state.search.trim().is_empty();
                 let match_label = if has_query {
                     let count = state.cached_matches.len();
                     if count == 1 {
-                        "1 match".to_string()
+                        chrome.match_singular.clone()
                     } else {
-                        format!("{count} matches")
+                        crate::i18n::fmt1(&chrome.match_plural, count)
                     }
                 } else {
                     String::new()
@@ -598,9 +603,7 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
                         .id(search_id)
                         .frame(egui::Frame::NONE)
                         .desired_width(desired_width)
-                        .hint_text(format!(
-                            "Search commands (AND terms or \"quoted phrase\")… ({modifier}+F)"
-                        )),
+                        .hint_text(crate::i18n::fmt1(&sh.search_hint, modifier)),
                 );
                 if focus_requested {
                     response.request_focus();
@@ -623,7 +626,7 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
                                 .frame(false)
                                 .min_size(egui::vec2(20.0, 20.0)),
                         )
-                        .on_hover_text("Clear search")
+                        .on_hover_text(&sh.clear_search)
                         .clicked()
                 {
                     state.search.clear();
@@ -653,16 +656,17 @@ fn render_command_list_panel(
             }
 
             if state.cached_matches.is_empty() {
+                let sh = &crate::i18n::current().shell_history;
                 ui.vertical_centered(|ui| {
                     ui.add_space(40.0);
                     ui.label(
-                        egui::RichText::new("No commands match your search.")
+                        egui::RichText::new(&sh.no_matches)
                             .size(13.0)
                             .color(crate::theme::text_secondary(is_dark)),
                     );
                     if state.filter != CommandFilter::All {
                         ui.add_space(8.0);
-                        if ui.button("Search in All commands").clicked() {
+                        if ui.button(&sh.search_in_all).clicked() {
                             state.filter = CommandFilter::All;
                             state.filter_dirty = true;
                             state.visible_limit = VISIBLE_BATCH_STEP;
@@ -689,8 +693,9 @@ fn render_command_list_panel(
                         ui.vertical_centered(|ui| {
                             let remaining = total_matches - visible_count;
                             if ui
-                                .button(format!(
-                                    "Show more ({remaining} remaining — or refine search)"
+                                .button(crate::i18n::fmt1(
+                                    &crate::i18n::current().shell_history.show_more,
+                                    remaining,
                                 ))
                                 .clicked()
                             {
@@ -918,7 +923,12 @@ fn render_card_meta_row(
             );
         }
         if needs_expansion {
-            let toggle_label = if is_expanded { "Collapse" } else { "Show full" };
+            let sh = &crate::i18n::current().shell_history;
+            let toggle_label = if is_expanded {
+                &sh.collapse
+            } else {
+                &sh.show_full
+            };
             if ui
                 .add(
                     egui::Button::new(
@@ -956,18 +966,17 @@ fn render_inline_sensitive_confirm(
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                let sh = &crate::i18n::current().shell_history;
                 ui.label(
-                    egui::RichText::new(
-                        "May contain a secret or token. Pin to encrypted vault anyway?",
-                    )
-                    .size(11.0)
-                    .color(crate::theme::text_primary(is_dark)),
+                    egui::RichText::new(&sh.sensitive_prompt)
+                        .size(11.0)
+                        .color(crate::theme::text_primary(is_dark)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("Confirm Pin")
+                                egui::RichText::new(&sh.confirm_pin)
                                     .size(11.0)
                                     .strong()
                                     .color(egui::Color32::WHITE),
@@ -979,7 +988,7 @@ fn render_inline_sensitive_confirm(
                     {
                         *action = Some(PickerAction::PinCommand(index));
                     }
-                    if ui.small_button("Cancel").clicked() {
+                    if ui.small_button(&sh.cancel).clicked() {
                         state.pending_sensitive_confirm = None;
                     }
                 });
@@ -1024,20 +1033,20 @@ fn render_footer_panel(
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                let sh = &crate::i18n::current().shell_history;
                 let status = if state.session_pinned_count > 0 {
-                    let noun = if state.session_pinned_count == 1 {
-                        "command"
-                    } else {
-                        "commands"
-                    };
+                    let template = crate::i18n::plural(
+                        state.session_pinned_count,
+                        &sh.footer_pinned_one,
+                        &sh.footer_pinned_other,
+                    );
                     format!(
-                        "{} Pinned {} {noun} · Read-only · Never executed",
+                        "{} {}",
                         icons::PUSH_PIN,
-                        state.session_pinned_count
+                        crate::i18n::fmt1(template, state.session_pinned_count)
                     )
                 } else {
-                    "Read-only · Commands are never executed · Saved to encrypted Pinned vault"
-                        .to_string()
+                    sh.footer_idle.clone()
                 };
                 ui.label(
                     egui::RichText::new(status)
@@ -1047,9 +1056,9 @@ fn render_footer_panel(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let done_label = if state.session_pinned_count > 0 {
-                        "Done"
+                        &sh.done
                     } else {
-                        "Close"
+                        &sh.close
                     };
                     let accent = crate::theme::accent_color(is_dark);
                     let button = if state.session_pinned_count > 0 {

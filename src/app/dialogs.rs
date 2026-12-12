@@ -357,7 +357,11 @@ impl ClipboardApp {
                     if ui
                         .add_sized(
                             [btn_width, btn_height],
-                            egui::Button::new(format!("{} Got it", icons::CHECK)),
+                            egui::Button::new(format!(
+                                "{} {}",
+                                icons::CHECK,
+                                crate::i18n::current().dialogs.got_it
+                            )),
                         )
                         .clicked()
                     {
@@ -386,9 +390,10 @@ impl ClipboardApp {
             self.dialogs.editing_annotation_id = None;
         }
 
+        let dlg = &crate::i18n::current().dialogs;
         let mut open = true;
         Self::modal_window(
-            format!("{} Edit Annotation", icons::PENCIL),
+            format!("{} {}", icons::PENCIL, dlg.edit_annotation_title),
             &mut open,
             ctx,
             is_dark,
@@ -397,24 +402,24 @@ impl ClipboardApp {
         )
         .show(ctx, |ui| {
             ui.label(
-                egui::RichText::new("Title / Label")
+                egui::RichText::new(&dlg.annotation_label)
                     .color(crate::theme::text_primary(is_dark))
                     .strong(),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut self.dialogs.annotation_label_input)
-                    .hint_text("e.g. GitHub Production PAT")
+                    .hint_text(&dlg.annotation_label_hint)
                     .desired_width(f32::INFINITY),
             );
             ui.add_space(8.0);
             ui.label(
-                egui::RichText::new("Notes")
+                egui::RichText::new(&dlg.annotation_notes)
                     .color(crate::theme::text_primary(is_dark))
                     .strong(),
             );
             ui.add(
                 egui::TextEdit::multiline(&mut self.dialogs.annotation_notes_input)
-                    .hint_text("Optional notes, username, recovery info...")
+                    .hint_text(&dlg.annotation_notes_hint)
                     .desired_rows(4)
                     .desired_width(f32::INFINITY),
             );
@@ -430,13 +435,13 @@ impl ClipboardApp {
                 ui.add_space(spacing);
 
                 if ui
-                    .add_sized([btn_width, btn_height], egui::Button::new("Cancel (Esc)"))
+                    .add_sized([btn_width, btn_height], egui::Button::new(&dlg.cancel_esc))
                     .clicked()
                 {
                     self.dialogs.editing_annotation_id = None;
                 }
 
-                let save_btn = egui::Button::new(format!("{} Save", icons::CHECK));
+                let save_btn = egui::Button::new(format!("{} {}", icons::CHECK, dlg.save));
                 let save_clicked = ui.add_sized([btn_width, btn_height], save_btn).clicked();
                 if save_clicked || save_shortcut {
                     let label = self.dialogs.annotation_label_input.clone();
@@ -449,7 +454,11 @@ impl ClipboardApp {
                         Ok(()) => {
                             self.dialogs.editing_annotation_id = None;
                             self.refresh_items();
-                            self.show_toast(&format!("{} Annotation saved.", icons::CHECK));
+                            self.show_toast(&format!(
+                                "{} {}",
+                                icons::CHECK,
+                                dlg.annotation_saved_toast
+                            ));
                         }
                         Err(error) => {
                             self.report_db_write_failure("save annotation", &error);
@@ -500,7 +509,11 @@ impl ClipboardApp {
 
         let mut open = self.dialogs.show_new_secret_dialog;
         Self::modal_window(
-            format!("{} New Secret", icons::LOCK_KEY),
+            format!(
+                "{} {}",
+                icons::LOCK_KEY,
+                crate::i18n::current().dialogs.new_secret_title
+            ),
             &mut open,
             ctx,
             is_dark,
@@ -519,27 +532,28 @@ impl ClipboardApp {
     }
 
     fn render_new_secret_form_fields(ui: &mut egui::Ui, dialogs: &mut DialogState, is_dark: bool) {
+        let dlg = &crate::i18n::current().dialogs;
         ui.label(
-            egui::RichText::new("Label / Title")
+            egui::RichText::new(&dlg.new_secret_label)
                 .color(crate::theme::text_primary(is_dark))
                 .strong(),
         );
         ui.add(
             egui::TextEdit::singleline(&mut dialogs.new_secret_label)
-                .hint_text("e.g. AWS Root Password")
+                .hint_text(&dlg.new_secret_label_hint)
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(8.0);
 
         ui.label(
-            egui::RichText::new("Secret Value")
+            egui::RichText::new(&dlg.new_secret_value)
                 .color(crate::theme::text_primary(is_dark))
                 .strong(),
         );
         ui.horizontal(|ui| {
             let edit = egui::TextEdit::singleline(&mut *dialogs.new_secret_value)
                 .password(!dialogs.new_secret_reveal)
-                .hint_text("Enter secret value")
+                .hint_text(&dlg.new_secret_value_hint)
                 .desired_width(ui.available_width() - 34.0);
             ui.add(edit);
             let eye = if dialogs.new_secret_reveal {
@@ -550,9 +564,9 @@ impl ClipboardApp {
             if ui
                 .small_button(icons::button_icon(eye))
                 .on_hover_text(if dialogs.new_secret_reveal {
-                    "Hide secret"
+                    &dlg.new_secret_hide
                 } else {
-                    "Reveal secret"
+                    &dlg.new_secret_reveal
                 })
                 .clicked()
             {
@@ -562,19 +576,20 @@ impl ClipboardApp {
         ui.add_space(8.0);
 
         ui.label(
-            egui::RichText::new("Notes / Username (optional)")
+            egui::RichText::new(&dlg.new_secret_notes)
                 .color(crate::theme::text_primary(is_dark))
                 .strong(),
         );
         ui.add(
             egui::TextEdit::multiline(&mut dialogs.new_secret_notes)
-                .hint_text("Optional notes or username")
+                .hint_text(&dlg.new_secret_notes_hint)
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
     }
 
     fn render_new_secret_actions(&mut self, ui: &mut egui::Ui) {
+        let dlg = &crate::i18n::current().dialogs;
         let can_save = !self.dialogs.new_secret_value.trim().is_empty();
         let save_shortcut = can_save
             && ui.input_mut(|i| {
@@ -589,7 +604,7 @@ impl ClipboardApp {
             ui.add_space(spacing);
 
             if ui
-                .add_sized([btn_width, btn_height], egui::Button::new("Cancel (Esc)"))
+                .add_sized([btn_width, btn_height], egui::Button::new(&dlg.cancel_esc))
                 .clicked()
             {
                 self.close_new_secret_dialog();
@@ -599,10 +614,10 @@ impl ClipboardApp {
             let save_clicked = ui
                 .add_enabled(
                     can_save,
-                    egui::Button::new(format!("{} Save Secret", icons::LOCK))
+                    egui::Button::new(format!("{} {}", icons::LOCK, dlg.new_secret_save))
                         .min_size(egui::vec2(btn_width, btn_height)),
                 )
-                .on_hover_text("Save directly as a pinned secret (without copying to clipboard)")
+                .on_hover_text(&dlg.new_secret_save_tooltip)
                 .clicked();
             if save_clicked || save_shortcut {
                 self.save_new_secret_from_dialog();
@@ -623,7 +638,11 @@ impl ClipboardApp {
             Ok(_) => {
                 self.close_new_secret_dialog();
                 self.refresh_items();
-                self.show_toast(&format!("{} Secret saved & pinned.", icons::LOCK));
+                self.show_toast(&format!(
+                    "{} {}",
+                    icons::LOCK,
+                    crate::i18n::current().dialogs.new_secret_saved_toast
+                ));
             }
             Err(error) => {
                 self.report_db_write_failure("save pinned secret", &error);
