@@ -7,8 +7,10 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
 ### Added
-- **Internationalization (English & French, live switching):** Added a zero-dependency compile-time i18n catalog (`locales/en.json`, `locales/fr.json`) with OS locale auto-detection (`sys-locale`), live language switching in **Settings → Appearance**, localized core UI, Settings, dialogs, Password Forge, Shell History Import, Transform Workbench, transform categories, Windows native tray menu, and French starter cards (`docs/locales/fr/`).
+- **English and French localization:** Added embedded compile-time catalogs with OS locale detection and live language switching in **Settings → Appearance**. Localized the core UI, Settings, dialogs, hotkeys, Password Forge, Shell History Import, Transform Workbench, transform categories, Windows tray menu, and starter cards.
 - **Identical re-copy badge (`• ✓ Identical`):** When a new clipboard copy is byte-for-byte identical to the latest entry (via OS clipboard change counters on macOS and Windows) or promotes an older history entry, CipherClipboard keeps history deduplicated and displays a green `• ✓ Identical` (or `×N`) badge on that card until a distinct new item is copied, making it immediately obvious whether a second copy matched or differed.
 - **Rhai string & array toolbox helpers:** Registered `lines(s)`, `words(s)`, `join(arr, sep)`, `trimmed(s)`, `trim_start(s)`, `trim_end(s)`, `strip_prefix(s, prefix)`, `strip_suffix(s, suffix)`, and `repeat(s, n)` in the sandboxed Rhai scripting engine (all enforcing collection/string size caps) and updated the bundled Rhai script prompt.
 - **Rhai image toolbox helpers:** Registered `resize_to_fit(max_w, max_h)`, `pad(px, r, g, b, a)`, `flatten(r, g, b)`, `auto_crop(tolerance)`, `fill_rect(x, y, w, h, r, g, b, a)`, `pixelate_rect(x, y, w, h, block)`, `sharpen(sigma, threshold)`, `round_corners(radius)`, and `get_pixel(x, y)` for custom Rhai image scripts and documented the full image API in `docs/RHAI_SCRIPT_PROMPT.md`.
@@ -17,9 +19,12 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Changed
 - **Shell History Import search polish:** Upgraded the shell history picker search to multi-term AND + `"quoted phrase"` matching with match highlighting, shifted collapsed previews around matches, and a live match count inside the search bar; also updated the bundled **Keyboard Shortcuts** starter card with Transform Workbench and Password Forge shortcuts.
 - **Dependencies:** Upgraded `rusqlite` to `0.44` (`libsqlite3-sys 0.41.0`, bundled `SQLCipher 4.21.0`) and refreshed compatible crates in `Cargo.lock`.
+- **Password generator controls:** Made slider tracks visibly draggable, kept the value editor within the card, and wrapped controls when the window is narrow.
+- **Icon buttons:** Centered icon-and-label alignment consistently while preserving normal button text sizing.
 
 ### Fixed
 - **Narrow card header overlap:** Slimmed the card **Copy** button to icon-only below 680 px and automatically wrapped overflowing card header metadata (timestamp, `via <app>`, hidden-character alerts, and `✓ Identical` badges) onto a clean second strip below the header so metadata never overlaps action buttons and no information is hidden.
+- **Password generator value clipping:** Reserved space for the editable slider value so it no longer overlaps the window edge or pushes settings controls out of the card.
 
 ## [0.8.1] - 2026-12-11
 
@@ -135,7 +140,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/BrunoO/clipboard/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/BrunoO/clipboard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.8.0
 [0.7.2]: https://github.com/BrunoO/clipboard/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.7.1

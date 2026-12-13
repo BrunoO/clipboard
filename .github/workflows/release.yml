@@ -48,7 +48,18 @@ jobs:
               $tag = "v0.1.0"
             }
           }
-          $version = $tag.TrimStart('v')
+          if (-not $tag.StartsWith("v")) {
+            throw "Release tag must start with 'v' (got: $tag)"
+          }
+          $version = $tag.Substring(1)
+          $cargoToml = Get-Content Cargo.toml -Raw
+          if ($cargoToml -notmatch 'version\s*=\s*"([^"]+)"') {
+            throw "Could not read the package version from Cargo.toml"
+          }
+          $cargoVersion = $matches[1]
+          if ($version -ne $cargoVersion) {
+            throw "Release tag version $version does not match Cargo.toml version $cargoVersion"
+          }
           Write-Host "Resolved Version: $version"
           Write-Host "Resolved Tag: $tag"
           "VERSION=$version" >> $env:GITHUB_ENV
@@ -214,7 +225,16 @@ jobs:
             version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
             tag="v$version"
           fi
+          if [[ "$tag" != v* ]]; then
+            echo "Release tag must start with 'v' (got: $tag)" >&2
+            exit 1
+          fi
           version="${tag#v}"
+          cargo_version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          if [ "$version" != "$cargo_version" ]; then
+            echo "Release tag version $version does not match Cargo.toml version $cargo_version" >&2
+            exit 1
+          fi
           echo "Resolved Version: $version"
           echo "Resolved Tag: $tag"
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -299,7 +319,16 @@ jobs:
             version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
             tag="v$version"
           fi
+          if [[ "$tag" != v* ]]; then
+            echo "Release tag must start with 'v' (got: $tag)" >&2
+            exit 1
+          fi
           version="${tag#v}"
+          cargo_version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          if [ "$version" != "$cargo_version" ]; then
+            echo "Release tag version $version does not match Cargo.toml version $cargo_version" >&2
+            exit 1
+          fi
           echo "Resolved Version: $version"
           echo "Resolved Tag: $tag"
           echo "VERSION=$version" >> "$GITHUB_ENV"
