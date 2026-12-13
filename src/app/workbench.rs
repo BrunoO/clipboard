@@ -44,23 +44,27 @@ impl WorkbenchSource {
     #[must_use]
     pub(crate) fn badge_label(&self) -> String {
         match self {
-            Self::AdHoc => "Ad-hoc buffer".to_string(),
+            Self::AdHoc => crate::i18n::current().workbench.badge_adhoc.clone(),
             Self::HistoryItem { id, kind, .. } => {
+                let card = &crate::i18n::current().card;
                 let kind_name = match kind {
-                    ItemKind::Text => "Text",
-                    ItemKind::Image => "Image",
-                    ItemKind::Files => "Files",
+                    ItemKind::Text => card.kind_text.as_str(),
+                    ItemKind::Image => card.kind_image.as_str(),
+                    ItemKind::Files => card.kind_files.as_str(),
                     ItemKind::Url => "URL",
                     ItemKind::Code => "Code",
-                    ItemKind::Color => "Color",
-                    ItemKind::Secret => "Secret",
+                    ItemKind::Color => card.kind_color.as_str(),
+                    ItemKind::Secret => card.kind_secret.as_str(),
                 };
                 format!("#{id} · {kind_name}")
             }
-            Self::ImageOcr { id, width, height } => match (width, height) {
-                (Some(w), Some(h)) => format!("#{id} · Image ({w}×{h})"),
-                _ => format!("#{id} · Image"),
-            },
+            Self::ImageOcr { id, width, height } => {
+                let image = &crate::i18n::current().card.kind_image;
+                match (width, height) {
+                    (Some(w), Some(h)) => format!("#{id} · {image} ({w}×{h})"),
+                    _ => format!("#{id} · {image}"),
+                }
+            }
         }
     }
 }
@@ -155,10 +159,13 @@ impl Default for WorkbenchState {
             search_query: String::new(),
             focus_search: false,
             steps: vec![WorkbenchStep {
-                label: "Source snapshot".to_string(),
+                label: crate::i18n::current()
+                    .workbench
+                    .step_source_snapshot
+                    .clone(),
                 origin: StepOrigin::Source,
                 output: Zeroizing::new(String::new()),
-                summary: Some("Empty ad-hoc buffer".to_string()),
+                summary: Some(crate::i18n::current().workbench.summary_empty_adhoc.clone()),
             }],
             cursor: 0,
             draft_buffer: None,
@@ -189,6 +196,7 @@ impl WorkbenchState {
 
     /// Loads a detached snapshot of `item` as step 0 of a new Workbench session.
     pub(crate) fn load_item(&mut self, item: &ClipboardItem, focus_search: bool) {
+        let wb = &crate::i18n::current().workbench;
         self.session_id = self.session_id.wrapping_add(1);
         self.draft_buffer = None;
         self.editor_buffer = Zeroizing::new(String::new());
@@ -207,15 +215,13 @@ impl WorkbenchState {
             };
             self.is_secret = false;
             self.steps = vec![WorkbenchStep {
-                label: "Source image".to_string(),
+                label: wb.step_source_image.clone(),
                 origin: StepOrigin::Source,
                 output: Zeroizing::new(String::new()),
-                summary: Some("Awaiting on-device OCR extraction".to_string()),
+                summary: Some(wb.summary_awaiting_ocr.clone()),
             }];
             self.cursor = 0;
-            self.status = WorkbenchStatus::Info(
-                "Image loaded · Click Extract Text (OCR) to create step 1".to_string(),
-            );
+            self.status = WorkbenchStatus::Info(wb.status_image_loaded.clone());
             return;
         }
 
@@ -227,17 +233,18 @@ impl WorkbenchState {
         };
         self.is_secret = is_secret;
         self.steps = vec![WorkbenchStep {
-            label: "Source snapshot".to_string(),
+            label: wb.step_source_snapshot.clone(),
             origin: StepOrigin::Source,
             output: Zeroizing::new(item.content.clone()),
-            summary: Some("Detached snapshot".to_string()),
+            summary: Some(wb.summary_detached.clone()),
         }];
         self.cursor = 0;
-        self.status = WorkbenchStatus::Info("Detached snapshot loaded at step 0".to_string());
+        self.status = WorkbenchStatus::Info(wb.status_detached_loaded.clone());
     }
 
     /// Starts a fresh empty ad-hoc Workbench session.
     pub(crate) fn load_empty(&mut self, focus_search: bool) {
+        let wb = &crate::i18n::current().workbench;
         self.session_id = self.session_id.wrapping_add(1);
         self.source = WorkbenchSource::AdHoc;
         self.is_secret = false;
@@ -250,13 +257,13 @@ impl WorkbenchState {
         self.focus_search = focus_search;
         self.bump_buffer_rev();
         self.steps = vec![WorkbenchStep {
-            label: "Source snapshot".to_string(),
+            label: wb.step_source_snapshot.clone(),
             origin: StepOrigin::Source,
             output: Zeroizing::new(String::new()),
-            summary: Some("Empty ad-hoc buffer".to_string()),
+            summary: Some(wb.summary_empty_adhoc.clone()),
         }];
         self.cursor = 0;
-        self.status = WorkbenchStatus::Info("Empty buffer ready · paste or type text".to_string());
+        self.status = WorkbenchStatus::Info(wb.status_empty_ready.clone());
     }
 
     /// Returns `true` when an image source has not yet produced an OCR text step.
@@ -361,10 +368,10 @@ impl WorkbenchState {
         }
         self.steps.truncate(self.cursor + 1);
         self.steps.push(WorkbenchStep {
-            label: "Manual edit".to_string(),
+            label: crate::i18n::current().workbench.step_manual_edit.clone(),
             origin: StepOrigin::ManualEdit,
             output: draft,
-            summary: Some("Edited output buffer manually".to_string()),
+            summary: Some(crate::i18n::current().workbench.summary_manual_edit.clone()),
         });
         self.cursor = self.steps.len() - 1;
         self.confirm_reset = false;
@@ -404,8 +411,9 @@ impl WorkbenchState {
     /// # Errors
     /// Returns an inline error message if the transform rejects the buffer.
     pub(crate) fn apply_builtin(&mut self, transform: TextTransform) -> Result<bool, String> {
+        let wb = &crate::i18n::current().workbench;
         if self.is_ocr_pending() {
-            let msg = "Run OCR first to extract text from the image.".to_string();
+            let msg = wb.status_run_ocr_first.clone();
             self.status = WorkbenchStatus::Error(msg.clone());
             return Err(msg);
         }
@@ -422,12 +430,14 @@ impl WorkbenchState {
                 );
                 if changed {
                     self.status = WorkbenchStatus::Info(summary.map_or_else(
-                        || format!("Applied {}", transform.label()),
-                        |s| format!("{} — {s}", transform.label()),
+                        || crate::i18n::fmt1(&wb.status_applied, transform.label()),
+                        |s| crate::i18n::fmt2(&wb.status_applied_summary, transform.label(), s),
                     ));
                 } else {
-                    self.status =
-                        WorkbenchStatus::Info(format!("{}: no changes needed", transform.label()));
+                    self.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &wb.status_no_changes,
+                        transform.label(),
+                    ));
                 }
                 Ok(changed)
             }
@@ -448,8 +458,9 @@ impl WorkbenchState {
         registry: &ScriptRegistry,
         script: &CustomScript,
     ) -> Result<bool, String> {
+        let wb = &crate::i18n::current().workbench;
         if self.is_ocr_pending() {
-            let msg = "Run OCR first to extract text from the image.".to_string();
+            let msg = wb.status_run_ocr_first.clone();
             self.status = WorkbenchStatus::Error(msg.clone());
             return Err(msg);
         }
@@ -464,19 +475,23 @@ impl WorkbenchState {
                         name: script.name.clone(),
                     },
                     out,
-                    Some(format!("Rhai script ({})", script.filename)),
+                    Some(crate::i18n::fmt1(&wb.summary_rhai, &script.filename)),
                 );
                 if changed {
-                    self.status =
-                        WorkbenchStatus::Info(format!("Applied script '{}'", script.name));
+                    self.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &wb.status_script_applied,
+                        &script.name,
+                    ));
                 } else {
-                    self.status =
-                        WorkbenchStatus::Info(format!("'{}': no changes needed", script.name));
+                    self.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &wb.status_script_no_changes,
+                        &script.name,
+                    ));
                 }
                 Ok(changed)
             }
             Err(err) => {
-                let msg = format!("Script '{}' failed: {err}", script.name);
+                let msg = crate::i18n::fmt2(&wb.status_script_failed, &script.name, err);
                 self.status = WorkbenchStatus::Error(msg.clone());
                 Err(msg)
             }
@@ -490,11 +505,12 @@ impl WorkbenchState {
         if session_id != self.session_id {
             return false;
         }
+        let wb = &crate::i18n::current().workbench;
         match result {
             Ok(text) => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
-                    self.status = WorkbenchStatus::Error("No text detected in image.".to_string());
+                    self.status = WorkbenchStatus::Error(wb.status_no_text.clone());
                     return false;
                 }
                 if crate::secret::is_likely_secret(trimmed) {
@@ -503,9 +519,9 @@ impl WorkbenchState {
                 }
                 let lines = trimmed.lines().count();
                 let chars = trimmed.chars().count();
-                let summary = format!("Extracted {chars} chars ({lines} lines) via OCR");
+                let summary = crate::i18n::fmt2(&wb.summary_ocr, chars, lines);
                 let changed = self.push_step(
-                    "OCR extraction".to_string(),
+                    wb.step_ocr.clone(),
                     StepOrigin::Ocr,
                     trimmed.to_string(),
                     Some(summary.clone()),
@@ -514,7 +530,7 @@ impl WorkbenchState {
                 changed
             }
             Err(err) => {
-                self.status = WorkbenchStatus::Error(format!("OCR failed: {err}"));
+                self.status = WorkbenchStatus::Error(crate::i18n::fmt1(&wb.status_ocr_failed, err));
                 false
             }
         }
@@ -542,7 +558,11 @@ impl WorkbenchState {
         }
         self.cursor -= 1;
         let label = self.steps[self.cursor].label.clone();
-        self.status = WorkbenchStatus::Info(format!("Undid to step {}: {label}", self.cursor));
+        self.status = WorkbenchStatus::Info(crate::i18n::fmt2(
+            &crate::i18n::current().workbench.status_undid,
+            self.cursor,
+            label,
+        ));
         self.confirm_reset = false;
         self.bump_buffer_rev();
         true
@@ -555,7 +575,11 @@ impl WorkbenchState {
         self.draft_buffer = None;
         self.cursor += 1;
         let label = self.steps[self.cursor].label.clone();
-        self.status = WorkbenchStatus::Info(format!("Redid to step {}: {label}", self.cursor));
+        self.status = WorkbenchStatus::Info(crate::i18n::fmt2(
+            &crate::i18n::current().workbench.status_redid,
+            self.cursor,
+            label,
+        ));
         self.confirm_reset = false;
         self.bump_buffer_rev();
         true
@@ -571,7 +595,11 @@ impl WorkbenchState {
         }
         self.cursor = index;
         let label = self.steps[self.cursor].label.clone();
-        self.status = WorkbenchStatus::Info(format!("Jumped to step {index}: {label}"));
+        self.status = WorkbenchStatus::Info(crate::i18n::fmt2(
+            &crate::i18n::current().workbench.status_jumped,
+            index,
+            label,
+        ));
         self.confirm_reset = false;
         self.bump_buffer_rev();
         true
@@ -583,7 +611,7 @@ impl WorkbenchState {
         self.cursor = 0;
         self.confirm_reset = false;
         self.bump_buffer_rev();
-        self.status = WorkbenchStatus::Info("Reset to step 0 (source snapshot)".to_string());
+        self.status = WorkbenchStatus::Info(crate::i18n::current().workbench.status_reset.clone());
     }
 
     /// Recomputes cached transform and Rhai script applicability only when `buffer_rev` changed.

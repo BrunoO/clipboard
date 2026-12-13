@@ -235,13 +235,14 @@ pub(super) fn render_inline_changelog(ui: &mut egui::Ui, is_dark: bool) {
     ui.separator();
     ui.add_space(4.0);
 
+    let tr = &crate::i18n::current().changelog;
     ui.label(
-        egui::RichText::new("Changelog")
+        egui::RichText::new(&tr.title)
             .color(crate::theme::text_primary(is_dark))
             .strong(),
     );
     ui.label(
-        egui::RichText::new("Release history bundled with this build.")
+        egui::RichText::new(&tr.subtitle)
             .color(crate::theme::text_secondary(is_dark))
             .size(11.0),
     );

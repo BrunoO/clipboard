@@ -222,11 +222,13 @@ impl ClipboardApp {
             return ItemAction::None;
         }
         let mut action = ItemAction::None;
+        let card = &crate::i18n::current().card;
         let dir_arrow = if state.is_newest_item { "↓" } else { "↑" };
         let shortcut_hint = format!("{}+Shift+M", crate::platform::PRIMARY_MODIFIER_NAME);
         if ui
             .button(format!(
-                "{dir_arrow} Paste next from here ({shortcut_hint})"
+                "{dir_arrow} {}",
+                crate::i18n::fmt1(&card.menu_paste_next_here, &shortcut_hint)
             ))
             .clicked()
         {
@@ -237,12 +239,11 @@ impl ClipboardApp {
             let count = cells.len();
             if ui
                 .button(format!(
-                    "{} Form Mode: Queue {count} cells for Paste Next",
-                    icons::STACK
+                    "{} {}",
+                    icons::STACK,
+                    crate::i18n::fmt1(&card.menu_form_queue, count)
                 ))
-                .on_hover_text(
-                    "Paste each spreadsheet cell one-by-one using Paste Next (empty cells advance without pasting)",
-                )
+                .on_hover_text(&card.menu_form_queue_tooltip)
                 .clicked()
             {
                 action = ItemAction::StartFormQueue(item.id);
@@ -470,9 +471,7 @@ impl ClipboardApp {
         )
         .on_hover_ui(|ui| {
             let summary = super::search_highlight::summarize_hidden_warning_chars(&item.content);
-            ui.label(format!(
-                "Contains hidden characters: {summary}\nClick ¶ in the toolbar to reveal, or use ⋯ → Strip Formatting."
-            ));
+            ui.label(crate::i18n::fmt1(&card.hidden_chars_tooltip, summary));
         });
     }
 
@@ -873,9 +872,8 @@ impl ClipboardApp {
         is_dark: bool,
     ) {
         let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, true);
-        let tip = format!(
-            "Form Mode active ({current}/{total}) — press {hotkey_badge} to paste cells sequentially"
-        );
+        let card = &crate::i18n::current().card;
+        let tip = crate::i18n::fmt3(&card.form_mode_active_tooltip, current, total, hotkey_badge);
         egui::Frame::new()
             .corner_radius(crate::theme::pill_rounding())
             .fill(bg_c)
@@ -883,7 +881,7 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::symmetric(6, 2))
             .show(ui, |ui| {
                 ui.label(
-                    egui::RichText::new(format!("FORM {current}/{total}"))
+                    egui::RichText::new(crate::i18n::fmt2(&card.form_progress, current, total))
                         .size(9.5_f32)
                         .color(text_c)
                         .strong(),
@@ -901,17 +899,16 @@ impl ClipboardApp {
     ) {
         let is_fifo = mode == super::StackMode::Fifo;
         let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, is_fifo);
+        let card = &crate::i18n::current().card;
         let (label, tip) = if is_fifo {
             (
                 "↑ NEXT",
-                format!(
-                    "Next to paste with {hotkey_badge} — pasting upward (oldest → newest, then back to LIFO)"
-                ),
+                crate::i18n::fmt1(&card.next_marker_up_tooltip, hotkey_badge),
             )
         } else {
             (
                 "↓ NEXT",
-                format!("Next to paste with {hotkey_badge} — pasting downward (newest → oldest)"),
+                crate::i18n::fmt1(&card.next_marker_down_tooltip, hotkey_badge),
             )
         };
         egui::Frame::new()
@@ -1179,20 +1176,21 @@ impl ClipboardApp {
         let is_fifo_target = !state.is_newest_item;
         let (text_c, bg_c, stroke_c) =
             crate::theme::paste_stack_pill_colors(state.is_dark, is_fifo_target);
+        let card = &crate::i18n::current().card;
         let (arrow, tip) = if state.is_newest_item {
             (
                 "↓",
-                format!(
-                    "Paste next from here — LIFO ({}+Shift+M)",
-                    crate::platform::PRIMARY_MODIFIER_NAME
+                crate::i18n::fmt1(
+                    &card.paste_here_lifo_tooltip,
+                    crate::platform::PRIMARY_MODIFIER_NAME,
                 ),
             )
         } else {
             (
                 "↑",
-                format!(
-                    "Paste next from here — FIFO ({}+Shift+M)",
-                    crate::platform::PRIMARY_MODIFIER_NAME
+                crate::i18n::fmt1(
+                    &card.paste_here_fifo_tooltip,
+                    crate::platform::PRIMARY_MODIFIER_NAME,
                 ),
             )
         };
@@ -1214,10 +1212,11 @@ impl ClipboardApp {
         is_revealed: bool,
     ) -> ItemAction {
         if item.kind == ItemKind::Secret {
+            let card = &crate::i18n::current().card;
             let (eye_icon, eye_tip) = if is_revealed {
-                (icons::EYE_SLASH, "Mask secret")
+                (icons::EYE_SLASH, card.secret_mask_tooltip.as_str())
             } else {
-                (icons::EYE, "Reveal secret")
+                (icons::EYE, card.secret_reveal_tooltip.as_str())
             };
             if ui
                 .small_button(icons::button_icon(eye_icon))
@@ -1235,21 +1234,22 @@ impl ClipboardApp {
         item: &ClipboardItem,
     ) -> ItemAction {
         if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
+            let card = &crate::i18n::current().card;
             let is_secret = item.kind == ItemKind::Secret;
             let (lock_icon, lock_tip) = if is_secret {
                 (
                     icons::LOCK_OPEN,
-                    format!(
-                        "Unmark as Secret ({}+L)",
-                        crate::platform::PRIMARY_MODIFIER_NAME
+                    crate::i18n::fmt1(
+                        &card.unmark_secret_tooltip,
+                        crate::platform::PRIMARY_MODIFIER_NAME,
                     ),
                 )
             } else {
                 (
                     icons::LOCK,
-                    format!(
-                        "Mask as Secret (hide content & auto-clear on copy, {}+L)",
-                        crate::platform::PRIMARY_MODIFIER_NAME
+                    crate::i18n::fmt1(
+                        &card.mark_secret_tooltip,
+                        crate::platform::PRIMARY_MODIFIER_NAME,
                     ),
                 )
             };
@@ -1280,10 +1280,11 @@ impl ClipboardApp {
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
     ) -> ItemAction {
+        let card = &crate::i18n::current().card;
         let mut action = if item.kind == ItemKind::Url
             && ui
-                .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
-                .on_hover_text("Open link in default browser")
+                .small_button(format!("{} {}", icons::ARROW_SQUARE_OUT, card.open))
+                .on_hover_text(&card.open_link_tooltip)
                 .clicked()
         {
             ItemAction::OpenBrowser(item.content.trim().to_string())
@@ -1298,14 +1299,14 @@ impl ClipboardApp {
             == Some(crate::code::CodeLanguage::Json);
         if is_json
             && ui
-                .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
-                .on_hover_text("Copy formatted JSON with indentation")
+                .small_button(format!("{} {}", icons::BRACKETS_CURLY, card.prettify))
+                .on_hover_text(&card.prettify_json_tooltip)
                 .clicked()
         {
             if let Some(pretty) = crate::code::format_json(&item.content) {
                 action = ItemAction::CopyTransformed {
                     content: pretty,
-                    toast: format!("{} Copied formatted JSON to clipboard!", icons::CHECK),
+                    toast: format!("{} {}", icons::CHECK, card.toast_json_copied),
                     is_secret: item.kind == ItemKind::Secret,
                 };
             }
@@ -1313,16 +1314,14 @@ impl ClipboardApp {
 
         if crate::transform::has_strippable_formatting(item)
             && ui
-                .small_button(format!("{} Raw", icons::FILE_TEXT))
-                .on_hover_text(
-                    "Copy stripped plain text (no HTML, Markdown, or ANSI formatting, Shift+Enter)",
-                )
+                .small_button(format!("{} {}", icons::FILE_TEXT, card.raw))
+                .on_hover_text(&card.raw_tooltip)
                 .clicked()
         {
             let raw = crate::transform::strip_source_formatting(&item.content);
             action = ItemAction::CopyTransformed {
                 content: raw,
-                toast: format!("{} Copied raw plain text to clipboard!", icons::CHECK),
+                toast: format!("{} {}", icons::CHECK, card.toast_raw_copied),
                 is_secret: item.kind == ItemKind::Secret,
             };
         }
@@ -1330,8 +1329,8 @@ impl ClipboardApp {
         if item.kind == ItemKind::Image
             && crate::platform::supports_image_ocr()
             && ui
-                .small_button(format!("{} Extract Text", icons::FILE_TEXT))
-                .on_hover_text("Extract text from image using on-device OCR")
+                .small_button(format!("{} {}", icons::FILE_TEXT, card.extract_text))
+                .on_hover_text(&card.extract_text_tooltip)
                 .clicked()
         {
             action = ItemAction::ExtractTextFromImage(item.id);
@@ -1339,8 +1338,8 @@ impl ClipboardApp {
 
         if item.kind == ItemKind::Image
             && ui
-                .small_button(format!("{} Scan QR", icons::MAGNIFYING_GLASS))
-                .on_hover_text("Find QR codes and show their contents")
+                .small_button(format!("{} {}", icons::MAGNIFYING_GLASS, card.scan_qr))
+                .on_hover_text(&card.scan_qr_tooltip)
                 .clicked()
         {
             action = ItemAction::ScanQr(item.id);
@@ -1357,6 +1356,7 @@ impl ClipboardApp {
         invisible_mode: crate::settings::InvisibleCharsMode,
     ) {
         let warn_c = crate::theme::warning_color(is_dark);
+        let card = &crate::i18n::current().card;
 
         tinted_card_frame(
             is_dark,
@@ -1370,13 +1370,13 @@ impl ClipboardApp {
             if is_revealed {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("{} Sensitive", icons::WARNING))
+                        egui::RichText::new(format!("{} {}", icons::WARNING, card.sensitive))
                             .size(10.5)
                             .color(warn_c)
                             .strong(),
                     );
                     ui.label(
-                        egui::RichText::new("• Double-click to copy")
+                        egui::RichText::new(&card.double_click_copy)
                             .size(10.0)
                             .color(crate::theme::text_secondary(is_dark)),
                     );
@@ -1429,7 +1429,7 @@ impl ClipboardApp {
 
                 ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new("Encrypted vault entry • Double-click to copy")
+                    egui::RichText::new(&card.encrypted_entry_hint)
                         .size(10.0)
                         .color(crate::theme::text_secondary(is_dark)),
                 );
@@ -1481,17 +1481,14 @@ impl ClipboardApp {
                     | crate::code::CodeLanguage::PowerQuery
             ) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let card = &crate::i18n::current().card;
                     let hover = match lang {
-                        crate::code::CodeLanguage::Dax => {
-                            "Copy formatted DAX with indentation and uppercase keywords"
-                        }
-                        crate::code::CodeLanguage::PowerQuery => {
-                            "Copy formatted Power Query (M) with clean step indentation"
-                        }
-                        _ => "Copy formatted JSON with indentation",
+                        crate::code::CodeLanguage::Dax => card.prettify_dax_tooltip.as_str(),
+                        crate::code::CodeLanguage::PowerQuery => card.prettify_pq_tooltip.as_str(),
+                        _ => card.prettify_json_tooltip.as_str(),
                     };
                     if ui
-                        .small_button(format!("{} Prettify", icons::BRACKETS_CURLY))
+                        .small_button(format!("{} {}", icons::BRACKETS_CURLY, card.prettify))
                         .on_hover_text(hover)
                         .clicked()
                     {
@@ -1685,6 +1682,7 @@ impl ClipboardApp {
         color: crate::color::ParsedColor,
     ) -> ItemAction {
         let mut action = ItemAction::None;
+        let card = &crate::i18n::current().card;
         for (btn_label, value, kind_label) in [
             ("# HEX", color.to_hex(), "HEX"),
             ("RGB", color.to_rgb_string(), "RGB"),
@@ -1692,7 +1690,7 @@ impl ClipboardApp {
         ] {
             if ui
                 .small_button(btn_label)
-                .on_hover_text(format!("Copy {value}"))
+                .on_hover_text(crate::i18n::fmt1(&card.copy_value, &value))
                 .clicked()
             {
                 action = ItemAction::CopyColor(value, kind_label.to_string());
@@ -1714,7 +1712,7 @@ impl ClipboardApp {
                 if let Some(argb) = crate::color::parse_argb_hex(raw_content) {
                     if ui
                         .small_button("ARGB")
-                        .on_hover_text("Copy as Android/Flutter ARGB (AARRGGBB)")
+                        .on_hover_text(&crate::i18n::current().card.argb_tooltip)
                         .clicked()
                     {
                         action = ItemAction::CopyColor(argb.to_rgb_string(), "ARGB".to_string());
@@ -1835,19 +1833,18 @@ impl ClipboardApp {
     }
 
     fn render_color_tooltip(ui: &mut egui::Ui, parsed: crate::color::ParsedColor) {
+        let card = &crate::i18n::current().card;
         if parsed.a == 255 {
-            ui.label(format!("Color: {}", parsed.to_hex()));
-            ui.label(format!("RGB: {}", parsed.to_rgb_string()));
-            ui.label(format!("HSL: {}", parsed.to_hsl_string()));
+            ui.label(crate::i18n::fmt1(&card.color_label, parsed.to_hex()));
+            ui.label(crate::i18n::fmt1(&card.rgb_label, parsed.to_rgb_string()));
+            ui.label(crate::i18n::fmt1(&card.hsl_label, parsed.to_hsl_string()));
         } else {
             let opacity_pct = u32::from(parsed.a) * 100 / 255;
-            ui.label(format!(
-                "Left: 100% Opaque (#{:02X}{:02X}{:02X})",
-                parsed.r, parsed.g, parsed.b
-            ));
-            ui.label(format!("Right: {opacity_pct}% Opacity over light canvas"));
-            ui.label(format!("RGBA: {}", parsed.to_rgb_string()));
-            ui.label(format!("HSLA: {}", parsed.to_hsl_string()));
+            let hex = format!("{:02X}{:02X}{:02X}", parsed.r, parsed.g, parsed.b);
+            ui.label(crate::i18n::fmt1(&card.opaque_left_label, hex));
+            ui.label(crate::i18n::fmt1(&card.opacity_right_label, opacity_pct));
+            ui.label(crate::i18n::fmt1(&card.rgba_label, parsed.to_rgb_string()));
+            ui.label(crate::i18n::fmt1(&card.hsla_label, parsed.to_hsl_string()));
         }
     }
 
@@ -1880,10 +1877,14 @@ impl ClipboardApp {
 
         ui.vertical(|ui| {
             ui.label(
-                egui::RichText::new(format!("{} Colors:", icons::PALETTE))
-                    .size(11.0)
-                    .color(crate::theme::warning_color(is_dark))
-                    .strong(),
+                egui::RichText::new(format!(
+                    "{} {}",
+                    icons::PALETTE,
+                    crate::i18n::current().card.colors_heading
+                ))
+                .size(11.0)
+                .color(crate::theme::warning_color(is_dark))
+                .strong(),
             );
 
             let (bg, stroke) = if is_dark {
@@ -1905,17 +1906,20 @@ impl ClipboardApp {
                 }
             }
             if colors.len() > VISIBLE {
-                egui::CollapsingHeader::new(format!("{} more colors", colors.len() - VISIBLE))
-                    .id_salt(("more_colors", colors.len(), colors[0].to_hex()))
-                    .show(ui, |ui| {
-                        for &color in &colors[VISIBLE..] {
-                            let chip_action =
-                                Self::render_embedded_color_chip(ui, color, bg, stroke, is_dark);
-                            if !matches!(chip_action, ItemAction::None) {
-                                action = chip_action;
-                            }
+                egui::CollapsingHeader::new(crate::i18n::fmt1(
+                    &crate::i18n::current().card.more_colors,
+                    colors.len() - VISIBLE,
+                ))
+                .id_salt(("more_colors", colors.len(), colors[0].to_hex()))
+                .show(ui, |ui| {
+                    for &color in &colors[VISIBLE..] {
+                        let chip_action =
+                            Self::render_embedded_color_chip(ui, color, bg, stroke, is_dark);
+                        if !matches!(chip_action, ItemAction::None) {
+                            action = chip_action;
                         }
-                    });
+                    }
+                });
             }
         });
 
@@ -1967,7 +1971,7 @@ impl ClipboardApp {
                     if color.a < 255
                         && ui
                             .small_button("ARGB")
-                            .on_hover_text("Copy as Android/Flutter ARGB")
+                            .on_hover_text(&crate::i18n::current().card.argb_tooltip)
                             .clicked()
                     {
                         let argb_hex = format!(
@@ -2062,8 +2066,12 @@ impl ClipboardApp {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .small_button(format!("{} Open", icons::ARROW_SQUARE_OUT))
-                        .on_hover_text("Open link in default browser")
+                        .small_button(format!(
+                            "{} {}",
+                            icons::ARROW_SQUARE_OUT,
+                            crate::i18n::current().card.open
+                        ))
+                        .on_hover_text(&crate::i18n::current().card.open_link_tooltip)
                         .clicked()
                     {
                         action = ItemAction::OpenBrowser(trimmed.to_string());
@@ -2133,9 +2141,12 @@ impl ClipboardApp {
         if count > 1 {
             ui.add_space(2.0);
             ui.label(
-                egui::RichText::new(format!("{count} matches"))
-                    .size(10.0)
-                    .color(crate::theme::text_secondary(is_dark)),
+                egui::RichText::new(crate::i18n::fmt1(
+                    &crate::i18n::current().chrome.match_plural,
+                    count,
+                ))
+                .size(10.0)
+                .color(crate::theme::text_secondary(is_dark)),
             );
         }
     }
@@ -2211,21 +2222,22 @@ impl ClipboardApp {
         search_query: &str,
         is_dark: bool,
     ) -> ItemAction {
+        let card = &crate::i18n::current().card;
         if let Some(status) = qr_scan_results.get(&item.id) {
             match status {
                 super::QrScanStatus::Scanning => {
-                    ui.label("Scanning QR codes…");
+                    ui.label(&card.qr_scanning);
                     ItemAction::None
                 }
                 super::QrScanStatus::Complete(payloads) if payloads.is_empty() => {
-                    ui.label("No QR code found.");
+                    ui.label(&card.qr_none);
                     ItemAction::None
                 }
                 super::QrScanStatus::Complete(payloads) => {
                     Self::render_qr_payloads(ui, payloads, search_query, is_dark)
                 }
                 super::QrScanStatus::Failed => {
-                    ui.label("QR scan failed. Select Scan QR to try again.");
+                    ui.label(&card.qr_failed);
                     ItemAction::None
                 }
             }
@@ -2246,14 +2258,18 @@ impl ClipboardApp {
             ui.add(egui::Image::new(texture).max_size(egui::vec2(340.0, 160.0)));
             if let (Some(w), Some(h)) = (item.width, item.height) {
                 ui.label(
-                    egui::RichText::new(format!("{w} × {h} px"))
-                        .size(10.0)
-                        .color(crate::theme::text_secondary(is_dark)),
+                    egui::RichText::new(crate::i18n::fmt2(
+                        &crate::i18n::current().card.dimensions_px,
+                        w,
+                        h,
+                    ))
+                    .size(10.0)
+                    .color(crate::theme::text_secondary(is_dark)),
                 );
             }
         } else {
             ui.label(
-                egui::RichText::new("Failed to load image preview")
+                egui::RichText::new(&crate::i18n::current().card.image_preview_failed)
                     .color(crate::theme::text_secondary(is_dark)),
             );
         }
@@ -2279,9 +2295,13 @@ impl ClipboardApp {
                 ui.allocate_exact_size(preview_size, egui::Sense::hover());
                 if let (Some(w), Some(h)) = (item.width, item.height) {
                     ui.label(
-                        egui::RichText::new(format!("{w} × {h} px"))
-                            .size(10.0)
-                            .color(crate::theme::text_secondary(state.is_dark)),
+                        egui::RichText::new(crate::i18n::fmt2(
+                            &crate::i18n::current().card.dimensions_px,
+                            w,
+                            h,
+                        ))
+                        .size(10.0)
+                        .color(crate::theme::text_secondary(state.is_dark)),
                     );
                 }
                 return action;
@@ -2291,9 +2311,13 @@ impl ClipboardApp {
                 ui.allocate_exact_size(preview_size, egui::Sense::hover());
                 if let (Some(w), Some(h)) = (item.width, item.height) {
                     ui.label(
-                        egui::RichText::new(format!("{w} × {h} px"))
-                            .size(10.0)
-                            .color(crate::theme::text_secondary(state.is_dark)),
+                        egui::RichText::new(crate::i18n::fmt2(
+                            &crate::i18n::current().card.dimensions_px,
+                            w,
+                            h,
+                        ))
+                        .size(10.0)
+                        .color(crate::theme::text_secondary(state.is_dark)),
                     );
                 }
                 render_ctx.ctx.request_repaint();
@@ -2450,7 +2474,7 @@ impl ClipboardApp {
         if item.ocr_looks_secret {
             return Some(ImageIndexBadge {
                 icon: icons::WARNING,
-                label: "Possible secret in extracted text".to_string(),
+                label: crate::i18n::current().card.possible_secret_ocr.clone(),
                 is_warning: true,
                 is_ocr_snippet: false,
             });
@@ -2459,8 +2483,10 @@ impl ClipboardApp {
             .ocr_text
             .as_deref()
             .and_then(|text| Self::format_ocr_snippet(text, search_query, max_chars));
-        let (label, is_ocr_snippet) =
-            snippet.map_or_else(|| ("Searchable text".to_string(), false), |s| (s, true));
+        let (label, is_ocr_snippet) = snippet.map_or_else(
+            || (crate::i18n::current().card.searchable_text.clone(), false),
+            |s| (s, true),
+        );
         Some(ImageIndexBadge {
             icon: icons::MAGNIFYING_GLASS,
             label,
@@ -2555,7 +2581,7 @@ impl ClipboardApp {
         let files = item.file_refs();
         if files.is_empty() {
             ui.label(
-                egui::RichText::new("Invalid file reference entry")
+                egui::RichText::new(&crate::i18n::current().card.invalid_file_ref)
                     .size(11.5)
                     .color(crate::theme::text_secondary(is_dark)),
             );
@@ -2631,10 +2657,13 @@ impl ClipboardApp {
             if files.len() > MAX_PREVIEW_FILES {
                 let remaining = files.len() - MAX_PREVIEW_FILES;
                 ui.label(
-                    egui::RichText::new(format!("and {remaining} more"))
-                        .size(11.0)
-                        .italics()
-                        .color(text_secondary),
+                    egui::RichText::new(crate::i18n::fmt1(
+                        &crate::i18n::current().card.and_more,
+                        remaining,
+                    ))
+                    .size(11.0)
+                    .italics()
+                    .color(text_secondary),
                 );
             }
         });

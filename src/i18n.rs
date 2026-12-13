@@ -94,6 +94,7 @@ pub(crate) struct Translations {
     pub(crate) transform_tooltips: TransformTooltipStrings,
     pub(crate) transform_toasts: TransformToastStrings,
     pub(crate) toasts: ToastStrings,
+    pub(crate) changelog: ChangelogStrings,
 }
 
 #[derive(Debug, Deserialize)]
@@ -262,6 +263,67 @@ pub(crate) struct CardStrings {
     pub(crate) forget_image_text: String,
     pub(crate) forget_image_text_tooltip: String,
     pub(crate) image_scripts: String,
+    pub(crate) menu_paste_next_here: String,
+    pub(crate) menu_form_queue: String,
+    pub(crate) menu_form_queue_tooltip: String,
+    pub(crate) hidden_chars_tooltip: String,
+    pub(crate) next_marker_up_tooltip: String,
+    pub(crate) next_marker_down_tooltip: String,
+    pub(crate) paste_here_lifo_tooltip: String,
+    pub(crate) paste_here_fifo_tooltip: String,
+    pub(crate) secret_mask_tooltip: String,
+    pub(crate) secret_reveal_tooltip: String,
+    pub(crate) unmark_secret_tooltip: String,
+    pub(crate) mark_secret_tooltip: String,
+    pub(crate) open_link_tooltip: String,
+    pub(crate) prettify: String,
+    pub(crate) prettify_json_tooltip: String,
+    pub(crate) prettify_dax_tooltip: String,
+    pub(crate) prettify_pq_tooltip: String,
+    pub(crate) toast_json_copied: String,
+    pub(crate) raw: String,
+    pub(crate) raw_tooltip: String,
+    pub(crate) toast_raw_copied: String,
+    pub(crate) sensitive: String,
+    pub(crate) double_click_copy: String,
+    pub(crate) encrypted_entry_hint: String,
+    pub(crate) argb_tooltip: String,
+    pub(crate) colors_heading: String,
+    pub(crate) more_colors: String,
+    pub(crate) qr_scanning: String,
+    pub(crate) qr_none: String,
+    pub(crate) qr_failed: String,
+    pub(crate) image_preview_failed: String,
+    pub(crate) invalid_file_ref: String,
+    pub(crate) possible_secret_ocr: String,
+    pub(crate) searchable_text: String,
+    pub(crate) preview_secret_hidden: String,
+    pub(crate) preview_large_omitted: String,
+    pub(crate) script_origin: String,
+    pub(crate) image_script_origin: String,
+    pub(crate) script_error: String,
+    pub(crate) transform_failed: String,
+    pub(crate) menu_unmark_secret: String,
+    pub(crate) menu_mark_secret: String,
+    pub(crate) menu_mask_content: String,
+    pub(crate) menu_reveal_content: String,
+    pub(crate) menu_unpin: String,
+    pub(crate) menu_pin: String,
+    pub(crate) menu_edit_annotation: String,
+    pub(crate) menu_copy: String,
+    pub(crate) menu_delete: String,
+    pub(crate) form_progress: String,
+    pub(crate) form_mode_active_tooltip: String,
+    pub(crate) copy_value: String,
+    pub(crate) color_label: String,
+    pub(crate) rgb_label: String,
+    pub(crate) hsl_label: String,
+    pub(crate) opaque_left_label: String,
+    pub(crate) opacity_right_label: String,
+    pub(crate) rgba_label: String,
+    pub(crate) hsla_label: String,
+    pub(crate) dimensions_px: String,
+    pub(crate) and_more: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -419,6 +481,23 @@ pub(crate) struct SettingsStrings {
     pub(crate) quick_transform_none: String,
     pub(crate) quick_transform_image_none: String,
     pub(crate) quick_transform_custom_scripts: String,
+    pub(crate) hotkey_format_hint: String,
+    pub(crate) hotkey_press: String,
+    pub(crate) hotkey_disabled: String,
+    pub(crate) hotkey_reset_tooltip: String,
+    pub(crate) hotkey_manual_tooltip: String,
+    pub(crate) registration_status: String,
+    pub(crate) permission_prompt: String,
+    pub(crate) permission_open_settings: String,
+    pub(crate) clear_source_apps_tooltip: String,
+    pub(crate) clear_image_index_tooltip: String,
+    pub(crate) open_log_folder_tooltip: String,
+    pub(crate) copy_log_path_tooltip: String,
+    pub(crate) folder_label: String,
+    pub(crate) reload_scripts_tooltip: String,
+    pub(crate) open_transforms_folder_tooltip: String,
+    pub(crate) copy_transforms_folder_tooltip: String,
+    pub(crate) github_button: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -533,6 +612,61 @@ pub(crate) struct WorkbenchStrings {
     pub(crate) uncommitted_edit: String,
     pub(crate) step_current: String,
     pub(crate) step_go: String,
+    pub(crate) status_ready: String,
+    pub(crate) status_ocr_running: String,
+    pub(crate) step_source_snapshot: String,
+    pub(crate) step_source_image: String,
+    pub(crate) step_manual_edit: String,
+    pub(crate) step_ocr: String,
+    pub(crate) summary_empty_adhoc: String,
+    pub(crate) summary_awaiting_ocr: String,
+    pub(crate) summary_detached: String,
+    pub(crate) summary_manual_edit: String,
+    pub(crate) summary_rhai: String,
+    pub(crate) summary_ocr: String,
+    pub(crate) status_image_loaded: String,
+    pub(crate) status_detached_loaded: String,
+    pub(crate) status_empty_ready: String,
+    pub(crate) status_run_ocr_first: String,
+    pub(crate) status_applied: String,
+    pub(crate) status_applied_summary: String,
+    pub(crate) status_no_changes: String,
+    pub(crate) status_script_applied: String,
+    pub(crate) status_script_no_changes: String,
+    pub(crate) status_script_failed: String,
+    pub(crate) status_no_text: String,
+    pub(crate) status_ocr_failed: String,
+    pub(crate) status_undid: String,
+    pub(crate) status_redid: String,
+    pub(crate) status_jumped: String,
+    pub(crate) status_reset: String,
+    pub(crate) badge_adhoc: String,
+    pub(crate) steps_title: String,
+    pub(crate) steps_summary_one: String,
+    pub(crate) steps_summary_other: String,
+    pub(crate) mono: String,
+    pub(crate) wrap: String,
+    pub(crate) metrics: String,
+    pub(crate) secret_masked_title: String,
+    pub(crate) secret_masked_desc: String,
+    pub(crate) ocr_image_title: String,
+    pub(crate) ocr_dims: String,
+    pub(crate) ocr_dims_unknown: String,
+    pub(crate) ocr_stage_hint: String,
+    pub(crate) ocr_unavailable: String,
+    pub(crate) ocr_extracting: String,
+    pub(crate) ocr_extract_button: String,
+    pub(crate) not_auto_text: String,
+    pub(crate) not_auto_image: String,
+    pub(crate) image_script_tooltip: String,
+    pub(crate) image_script_copies: String,
+    pub(crate) image_scripts_heading: String,
+    pub(crate) custom_scripts_heading: String,
+    pub(crate) reloaded_toast: String,
+    pub(crate) original_unavailable: String,
+    pub(crate) toast_copied_secret_autoclear: String,
+    pub(crate) toast_copied_secret: String,
+    pub(crate) toast_copied_output: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -691,6 +825,13 @@ pub(crate) struct ToastStrings {
     pub(crate) entry_deleted: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChangelogStrings {
+    pub(crate) title: String,
+    pub(crate) subtitle: String,
+}
+
 fn merge_json_overlay(base: &mut serde_json::Value, overlay: serde_json::Value) {
     if let (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) =
         (base, overlay)
@@ -753,6 +894,20 @@ pub(crate) fn fmt2(
     template
         .replace("{0}", &first.to_string())
         .replace("{1}", &second.to_string())
+}
+
+/// Replaces `{0}`, `{1}`, and `{2}` in a localized template.
+#[must_use]
+pub(crate) fn fmt3(
+    template: &str,
+    first: impl std::fmt::Display,
+    second: impl std::fmt::Display,
+    third: impl std::fmt::Display,
+) -> String {
+    template
+        .replace("{0}", &first.to_string())
+        .replace("{1}", &second.to_string())
+        .replace("{2}", &third.to_string())
 }
 
 /// Selects singular (`count == 1`) or plural (`count != 1`) template.
@@ -892,6 +1047,7 @@ mod tests {
 
         assert_eq!(fmt1("{0} matches", 3), "3 matches");
         assert_eq!(fmt2("{0} · {1}", "a", "b"), "a · b");
+        assert_eq!(fmt3("{0}/{1} — {2}", 1, 4, "x"), "1/4 — x");
         assert_eq!(plural(1, "1 match", "{0} matches"), "1 match");
         assert_eq!(plural(2, "1 match", "{0} matches"), "{0} matches");
     }

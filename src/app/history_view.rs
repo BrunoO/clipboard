@@ -87,10 +87,14 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("FORM {current}/{total}"))
-                            .size(10.5)
-                            .strong()
-                            .color(text_c),
+                        egui::RichText::new(crate::i18n::fmt2(
+                            &crate::i18n::current().card.form_progress,
+                            current,
+                            total,
+                        ))
+                        .size(10.5)
+                        .strong()
+                        .color(text_c),
                     );
                     ui.add(
                         egui::Label::new(

@@ -1077,7 +1077,7 @@ impl ClipboardApp {
         }
         ui.add_space(4.0);
         ui.label(
-            egui::RichText::new("Format: Modifier+Key (Ctrl, Alt, Shift, Cmd)")
+            egui::RichText::new(&crate::i18n::current().settings.hotkey_format_hint)
                 .color(crate::theme::text_secondary(is_dark))
                 .size(10.0),
         );
@@ -1098,7 +1098,7 @@ impl ClipboardApp {
                 let held_mods = super::active_modifier_labels(ui.input(|i| i.modifiers));
                 if held_mods.is_empty() {
                     ui.label(
-                        egui::RichText::new("Press shortcut…")
+                        egui::RichText::new(&crate::i18n::current().settings.hotkey_press)
                             .color(accent)
                             .size(12.0)
                             .strong(),
@@ -1116,7 +1116,7 @@ impl ClipboardApp {
                 }
             } else if current_binding.is_empty() {
                 ui.label(
-                    egui::RichText::new("Disabled — click to record…")
+                    egui::RichText::new(&crate::i18n::current().settings.hotkey_disabled)
                         .color(crate::theme::text_secondary(is_dark))
                         .size(12.0),
                 );
@@ -1281,11 +1281,14 @@ impl ClipboardApp {
             && !default_binding.is_empty()
             && ui
                 .button(&s.shortcut_reset)
-                .on_hover_text(format!("Reset to default ({default_binding})"))
+                .on_hover_text(crate::i18n::fmt1(
+                    &crate::i18n::current().settings.hotkey_reset_tooltip,
+                    default_binding,
+                ))
                 .clicked();
         let manual_clicked = ui
             .button(&s.shortcut_type)
-            .on_hover_text("Enter shortcut text manually")
+            .on_hover_text(&s.hotkey_manual_tooltip)
             .clicked();
 
         if clear_clicked {
@@ -1402,7 +1405,7 @@ impl ClipboardApp {
         ui.separator();
         ui.add_space(4.0);
         ui.label(
-            egui::RichText::new("Registration Status:")
+            egui::RichText::new(&crate::i18n::current().settings.registration_status)
                 .color(crate::theme::text_primary(is_dark))
                 .strong(),
         );
@@ -1906,13 +1909,21 @@ impl ClipboardApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
-                .small_button(format!("{} Prompt Permission", icons::SHIELD_CHECK))
+                .small_button(format!(
+                    "{} {}",
+                    icons::SHIELD_CHECK,
+                    crate::i18n::current().settings.permission_prompt
+                ))
                 .clicked()
             {
                 crate::platform::prompt_auto_paste_permission();
             }
             if ui
-                .small_button(format!("{} Open System Settings", icons::ARROW_SQUARE_OUT))
+                .small_button(format!(
+                    "{} {}",
+                    icons::ARROW_SQUARE_OUT,
+                    crate::i18n::current().settings.permission_open_settings
+                ))
                 .clicked()
             {
                 crate::platform::open_auto_paste_permission_settings();
@@ -2144,7 +2155,7 @@ impl ClipboardApp {
         ui.horizontal(|ui| {
             if ui
                 .button(format!("{} {}", icons::TRASH, s.clear_source_apps_btn))
-                .on_hover_text("Remove the recorded source app from every history entry")
+                .on_hover_text(&s.clear_source_apps_tooltip)
                 .clicked()
             {
                 self.dialogs.show_clear_source_apps_confirm = true;
@@ -2233,7 +2244,7 @@ impl ClipboardApp {
         ui.horizontal(|ui| {
             if ui
                 .button(format!("{} {}", icons::TRASH, s.clear_image_index_btn))
-                .on_hover_text("Delete all stored OCR text and QR payloads")
+                .on_hover_text(&s.clear_image_index_tooltip)
                 .clicked()
             {
                 self.dialogs.show_clear_image_index_confirm = true;
@@ -2451,7 +2462,7 @@ impl ClipboardApp {
                         open_enabled,
                         egui::Button::new(format!("{} {}", icons::ARROW_SQUARE_OUT, s.open_folder)),
                     )
-                    .on_hover_text("Open the folder containing the log file in your file manager")
+                    .on_hover_text(&s.open_log_folder_tooltip)
                     .clicked()
                 {
                     if let Some(dir) = log_dir {
@@ -2467,7 +2478,7 @@ impl ClipboardApp {
                         copy_enabled,
                         egui::Button::new(format!("{} {}", icons::COPY, s.copy_path)),
                     )
-                    .on_hover_text("Copy the full path of the log file to clipboard")
+                    .on_hover_text(&s.copy_log_path_tooltip)
                     .clicked()
                 {
                     self.copy_plain_text(
@@ -2499,7 +2510,7 @@ impl ClipboardApp {
             let dir_str = display_dir.display().to_string();
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    egui::RichText::new("Folder:")
+                    egui::RichText::new(&s.folder_label)
                         .size(11.0)
                         .color(crate::theme::text_secondary(is_dark)),
                 );
@@ -2565,7 +2576,7 @@ impl ClipboardApp {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(&s.scripts_reload)
-                .on_hover_text("Rescan and recompile all .rhai scripts in the transforms folder")
+                .on_hover_text(&s.reload_scripts_tooltip)
                 .clicked()
             {
                 self.script_registry.reload();
@@ -2605,7 +2616,7 @@ impl ClipboardApp {
 
             if ui
                 .button(format!("{} {}", icons::ARROW_SQUARE_OUT, s.open_folder))
-                .on_hover_text("Open the transforms folder in your file manager")
+                .on_hover_text(&s.open_transforms_folder_tooltip)
                 .clicked()
             {
                 let dir = self.script_registry.scripts_dir().to_path_buf();
@@ -2618,7 +2629,7 @@ impl ClipboardApp {
 
             if ui
                 .button(format!("{} {}", icons::COPY, s.copy_folder_path))
-                .on_hover_text("Copy the transforms folder path to clipboard")
+                .on_hover_text(&s.copy_transforms_folder_tooltip)
                 .clicked()
             {
                 self.copy_plain_text(
@@ -2692,7 +2703,11 @@ impl ClipboardApp {
                 138.0,
                 |ui| {
                     if ui
-                        .button(format!("{} GitHub", icons::ARROW_SQUARE_OUT))
+                        .button(format!(
+                            "{} {}",
+                            icons::ARROW_SQUARE_OUT,
+                            crate::i18n::current().settings.github_button
+                        ))
                         .clicked()
                     {
                         open_github = true;

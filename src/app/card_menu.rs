@@ -127,9 +127,12 @@ impl ClipboardApp {
                         ui.set_max_width(320.0);
                         ui.label(&script.tooltip);
                         ui.label(
-                            egui::RichText::new(format!("Rhai image script · {}", script.filename))
-                                .small()
-                                .weak(),
+                            egui::RichText::new(crate::i18n::fmt1(
+                                &card.image_script_origin,
+                                &script.filename,
+                            ))
+                            .small()
+                            .weak(),
                         );
                     });
                     if clicked {
@@ -254,6 +257,7 @@ impl ClipboardApp {
         is_revealed: bool,
     ) -> ItemAction {
         const MAX_HOVER_PREVIEW_BYTES: usize = 32_768;
+        let card = &crate::i18n::current().card;
 
         let resp = ui.button(format!("{} {}", icons::CODE, script.name));
         let clicked = resp.clicked();
@@ -262,7 +266,7 @@ impl ClipboardApp {
             ui.set_max_width(360.0);
             ui.label(&script.tooltip);
             ui.label(
-                egui::RichText::new(format!("Rhai script · {}", script.filename))
+                egui::RichText::new(crate::i18n::fmt1(&card.script_origin, &script.filename))
                     .small()
                     .weak(),
             );
@@ -270,7 +274,7 @@ impl ClipboardApp {
             if item.kind == ItemKind::Secret && !is_revealed {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Preview hidden while secret is masked.")
+                    egui::RichText::new(&card.preview_secret_hidden)
                         .small()
                         .weak()
                         .italics(),
@@ -281,7 +285,7 @@ impl ClipboardApp {
             if item.content.len() > MAX_HOVER_PREVIEW_BYTES {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Preview omitted for large clipboard entries.")
+                    egui::RichText::new(&card.preview_large_omitted)
                         .small()
                         .weak()
                         .italics(),
@@ -299,7 +303,7 @@ impl ClipboardApp {
                 Err(err) => {
                     ui.add_space(4.0);
                     ui.label(
-                        egui::RichText::new(format!("Script error: {err}"))
+                        egui::RichText::new(crate::i18n::fmt1(&card.script_error, err))
                             .small()
                             .italics(),
                     );
@@ -318,7 +322,11 @@ impl ClipboardApp {
                 content,
                 is_secret: item.kind == ItemKind::Secret,
             },
-            Err(err) => ItemAction::ShowWarning(format!("Script '{}' failed: {err}", script.name)),
+            Err(err) => ItemAction::ShowWarning(crate::i18n::fmt2(
+                &crate::i18n::current().workbench.status_script_failed,
+                &script.name,
+                err,
+            )),
         }
     }
 
@@ -329,6 +337,7 @@ impl ClipboardApp {
         is_revealed: bool,
     ) -> ItemAction {
         const MAX_HOVER_PREVIEW_BYTES: usize = 32_768;
+        let card = &crate::i18n::current().card;
 
         let resp = ui.button(t.label());
         let clicked = resp.clicked();
@@ -340,7 +349,7 @@ impl ClipboardApp {
             if item.kind == ItemKind::Secret && !is_revealed {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Preview hidden while secret is masked.")
+                    egui::RichText::new(&card.preview_secret_hidden)
                         .small()
                         .weak()
                         .italics(),
@@ -351,7 +360,7 @@ impl ClipboardApp {
             if item.content.len() > MAX_HOVER_PREVIEW_BYTES {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Preview omitted for large clipboard entries.")
+                    egui::RichText::new(&card.preview_large_omitted)
                         .small()
                         .weak()
                         .italics(),
@@ -382,7 +391,7 @@ impl ClipboardApp {
                 content: output.text,
                 is_secret: item.kind == ItemKind::Secret,
             },
-            Err(e) => ItemAction::ShowWarning(format!("Transformation failed: {e}")),
+            Err(e) => ItemAction::ShowWarning(crate::i18n::fmt1(&card.transform_failed, e)),
         }
     }
 
@@ -391,21 +400,28 @@ impl ClipboardApp {
         item: &ClipboardItem,
         is_revealed: bool,
     ) -> ItemAction {
+        let card = &crate::i18n::current().card;
         let mut action = ItemAction::None;
 
         if !matches!(item.kind, ItemKind::Image | ItemKind::Files) {
             let is_secret = item.kind == ItemKind::Secret;
             let secret_label = if is_secret {
                 format!(
-                    "{} Unmark as Secret ({}+L)",
+                    "{} {}",
                     icons::LOCK_OPEN,
-                    crate::platform::PRIMARY_MODIFIER_NAME
+                    crate::i18n::fmt1(
+                        &card.menu_unmark_secret,
+                        crate::platform::PRIMARY_MODIFIER_NAME
+                    )
                 )
             } else {
                 format!(
-                    "{} Mask as Secret ({}+L)",
+                    "{} {}",
                     icons::LOCK,
-                    crate::platform::PRIMARY_MODIFIER_NAME
+                    crate::i18n::fmt1(
+                        &card.menu_mark_secret,
+                        crate::platform::PRIMARY_MODIFIER_NAME
+                    )
                 )
             };
             if ui.button(secret_label).clicked() {
@@ -415,9 +431,9 @@ impl ClipboardApp {
 
             if is_secret {
                 let reveal_label = if is_revealed {
-                    format!("{} Mask Secret Content", icons::EYE_SLASH)
+                    format!("{} {}", icons::EYE_SLASH, card.menu_mask_content)
                 } else {
-                    format!("{} Reveal Secret Content", icons::EYE)
+                    format!("{} {}", icons::EYE, card.menu_reveal_content)
                 };
                 if ui.button(reveal_label).clicked() {
                     ui.close();
@@ -427,9 +443,9 @@ impl ClipboardApp {
         }
 
         let pin_label = if item.is_pinned {
-            format!("{} Unpin Item", icons::PUSH_PIN)
+            format!("{} {}", icons::PUSH_PIN, card.menu_unpin)
         } else {
-            format!("{} Pin Item", icons::PUSH_PIN)
+            format!("{} {}", icons::PUSH_PIN, card.menu_pin)
         };
         if ui.button(pin_label).clicked() {
             ui.close();
@@ -437,7 +453,7 @@ impl ClipboardApp {
         }
 
         if ui
-            .button(format!("{} Edit Annotation (F2)", icons::PENCIL))
+            .button(format!("{} {}", icons::PENCIL, card.menu_edit_annotation))
             .clicked()
         {
             ui.close();
@@ -449,7 +465,11 @@ impl ClipboardApp {
     }
 
     fn render_transform_menu_footer_actions(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
-        let copy_action = if ui.button(format!("{} Copy (Enter)", icons::COPY)).clicked() {
+        let card = &crate::i18n::current().card;
+        let copy_action = if ui
+            .button(format!("{} {}", icons::COPY, card.menu_copy))
+            .clicked()
+        {
             ui.close();
             Self::item_copy_action(item)
         } else {
@@ -457,7 +477,7 @@ impl ClipboardApp {
         };
 
         if ui
-            .button(format!("{} Delete Entry (Delete)", icons::TRASH))
+            .button(format!("{} {}", icons::TRASH, card.menu_delete))
             .clicked()
         {
             ui.close();

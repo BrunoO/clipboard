@@ -530,10 +530,15 @@ fn render_header_filter_row(ui: &mut egui::Ui, state: &mut ShellHistoryImportSta
                 );
             }
             if !state.search.is_empty() {
+                let chrome = &crate::i18n::current().chrome;
+                let matches = state.cached_matches.len();
                 ui.label(
-                    egui::RichText::new(format!("{} matches", state.cached_matches.len()))
-                        .size(11.0)
-                        .color(crate::theme::text_secondary(is_dark)),
+                    egui::RichText::new(crate::i18n::fmt1(
+                        crate::i18n::plural(matches, &chrome.match_singular, &chrome.match_plural),
+                        matches,
+                    ))
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(is_dark)),
                 );
             }
         });

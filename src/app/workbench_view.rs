@@ -463,10 +463,17 @@ impl ClipboardApp {
 
         if let Some(item) = self.items.iter().find(|item| item.id == item_id).cloned() {
             self.workbench.load_item(&item, false);
-            self.show_toast(&format!("{} Reloaded original snapshot.", icons::CHECK));
+            self.show_toast(&format!(
+                "{} {}",
+                icons::CHECK,
+                crate::i18n::current().workbench.reloaded_toast
+            ));
         } else {
             self.workbench.status = WorkbenchStatus::Error(
-                "Original history entry is no longer available.".to_string(),
+                crate::i18n::current()
+                    .workbench
+                    .original_unavailable
+                    .clone(),
             );
         }
     }
@@ -574,13 +581,13 @@ impl ClipboardApp {
     }
 
     fn workbench_transform_tooltip(tooltip: &str, applies: bool) -> String {
-        const NOTE: &str = "Not auto-detected for this text — click to try anyway.";
+        let note = crate::i18n::current().workbench.not_auto_text.as_str();
         if applies {
             tooltip.to_string()
         } else if tooltip.is_empty() {
-            NOTE.to_string()
+            note.to_string()
         } else {
-            format!("{tooltip}\n{NOTE}")
+            format!("{tooltip}\n{note}")
         }
     }
 
@@ -628,8 +635,9 @@ impl ClipboardApp {
             return false;
         }
 
+        let wb = &crate::i18n::current().workbench;
         ui.label(
-            egui::RichText::new("Image Scripts (Rhai)")
+            egui::RichText::new(&wb.image_scripts_heading)
                 .strong()
                 .size(11.0)
                 .color(crate::theme::text_secondary(is_dark)),
@@ -641,15 +649,14 @@ impl ClipboardApp {
             let job = catalog_button_job(Some(icons::IMAGE), &name, raw_query, applies, is_dark);
             let hover_tooltip = if applies {
                 if tooltip.is_empty() {
-                    "Runs image script and copies the transformed image to the clipboard."
-                        .to_string()
+                    wb.image_script_tooltip.clone()
                 } else {
-                    format!("{tooltip}\nCopies the transformed image to the clipboard.")
+                    format!("{tooltip}\n{}", wb.image_script_copies)
                 }
             } else if tooltip.is_empty() {
-                "Not auto-detected for this image — click to try anyway.".to_string()
+                wb.not_auto_image.clone()
             } else {
-                format!("{tooltip}\nNot auto-detected for this image — click to try anyway.")
+                format!("{tooltip}\n{}", wb.not_auto_image)
             };
             let resp = ui
                 .add_sized([ui.available_width(), 22.0], egui::Button::new(job))
@@ -758,7 +765,7 @@ impl ClipboardApp {
             return false;
         }
         ui.label(
-            egui::RichText::new("Custom Scripts (Rhai)")
+            egui::RichText::new(&crate::i18n::current().workbench.custom_scripts_heading)
                 .strong()
                 .size(11.0)
                 .color(crate::theme::text_secondary(is_dark)),
@@ -782,7 +789,8 @@ impl ClipboardApp {
     fn render_workbench_output_toolbar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let has_uncommitted_edit = self.workbench.has_uncommitted_edit();
         let (line_count, char_count) = self.workbench.current_text_metrics();
-        let metrics_text = format!("{line_count} lines · {char_count} chars");
+        let wb = &crate::i18n::current().workbench;
+        let metrics_text = crate::i18n::fmt2(&wb.metrics, line_count, char_count);
 
         if output_toolbar_fits_single_row(
             ui.available_width(),
@@ -798,8 +806,8 @@ impl ClipboardApp {
                             .size(10.5)
                             .color(crate::theme::text_secondary(is_dark)),
                     );
-                    ui.checkbox(&mut self.workbench.monospace_output, "Mono");
-                    ui.checkbox(&mut self.workbench.wrap_output, "Wrap");
+                    ui.checkbox(&mut self.workbench.monospace_output, &wb.mono);
+                    ui.checkbox(&mut self.workbench.wrap_output, &wb.wrap);
                 });
             });
         } else {
@@ -807,8 +815,8 @@ impl ClipboardApp {
                 render_output_toolbar_title(ui, has_uncommitted_edit, is_dark);
             });
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.workbench.wrap_output, "Wrap");
-                ui.checkbox(&mut self.workbench.monospace_output, "Mono");
+                ui.checkbox(&mut self.workbench.wrap_output, &wb.wrap);
+                ui.checkbox(&mut self.workbench.monospace_output, &wb.mono);
                 ui.label(
                     egui::RichText::new(&metrics_text)
                         .monospace()
@@ -870,6 +878,7 @@ impl ClipboardApp {
     }
 
     fn render_workbench_secret_mask(ui: &mut egui::Ui, is_dark: bool) {
+        let wb = &crate::i18n::current().workbench;
         egui::Frame::new()
             .fill(crate::theme::panel_background(is_dark))
             .stroke(egui::Stroke::new(
@@ -881,17 +890,15 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("{} Secret Buffer Masked", icons::LOCK))
+                        egui::RichText::new(format!("{} {}", icons::LOCK, wb.secret_masked_title))
                             .strong()
                             .color(crate::theme::warning_color(is_dark)),
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        egui::RichText::new(
-                            "Transforms can still be applied while masked. Reveal only if you need to inspect or edit the secret text.",
-                        )
-                        .size(11.0)
-                        .color(crate::theme::text_secondary(is_dark)),
+                        egui::RichText::new(&wb.secret_masked_desc)
+                            .size(11.0)
+                            .color(crate::theme::text_secondary(is_dark)),
                     );
                     ui.add_space(8.0);
                     ui.label(
@@ -913,6 +920,7 @@ impl ClipboardApp {
             return;
         };
         let is_running = matches!(self.workbench.status, WorkbenchStatus::OcrRunning);
+        let wb = &crate::i18n::current().workbench;
 
         egui::Frame::new()
             .fill(crate::theme::panel_background(is_dark))
@@ -922,28 +930,31 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     let dims = match (width, height) {
-                        (Some(w), Some(h)) => format!("{w} × {h} PNG"),
-                        _ => "PNG image".to_string(),
+                        (Some(w), Some(h)) => crate::i18n::fmt2(&wb.ocr_dims, w, h),
+                        _ => wb.ocr_dims_unknown.clone(),
                     };
                     ui.label(
-                        egui::RichText::new(format!("{} Image #{id} ({dims})", icons::IMAGE))
-                            .strong()
-                            .color(crate::theme::text_primary(is_dark)),
+                        egui::RichText::new(format!(
+                            "{} {}",
+                            icons::IMAGE,
+                            crate::i18n::fmt2(&wb.ocr_image_title, id, dims)
+                        ))
+                        .strong()
+                        .color(crate::theme::text_primary(is_dark)),
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        egui::RichText::new(
-                            "Run an Image Script from the catalog on the left, or extract text with on-device OCR to start a text transformation chain.",
-                        )
-                        .size(11.0)
-                        .color(crate::theme::text_secondary(is_dark)),
+                        egui::RichText::new(&wb.ocr_stage_hint)
+                            .size(11.0)
+                            .color(crate::theme::text_secondary(is_dark)),
                     );
                     ui.add_space(8.0);
                     if !crate::platform::supports_image_ocr() {
                         ui.label(
                             egui::RichText::new(format!(
-                                "{} On-device OCR is not available on this platform.",
-                                icons::WARNING
+                                "{} {}",
+                                icons::WARNING,
+                                wb.ocr_unavailable
                             ))
                             .size(11.0)
                             .color(crate::theme::warning_color(is_dark)),
@@ -951,13 +962,14 @@ impl ClipboardApp {
                     } else if is_running {
                         ui.label(
                             egui::RichText::new(format!(
-                                "{} Extracting text from image...",
-                                icons::ARROWS_CLOCKWISE
+                                "{} {}",
+                                icons::ARROWS_CLOCKWISE,
+                                wb.ocr_extracting
                             ))
                             .color(crate::theme::accent_color(is_dark)),
                         );
                     } else if ui
-                        .button(format!("{} Extract Text (OCR)", icons::FILE_TEXT))
+                        .button(format!("{} {}", icons::FILE_TEXT, wb.ocr_extract_button))
                         .clicked()
                     {
                         self.workbench.status = WorkbenchStatus::OcrRunning;
@@ -974,13 +986,14 @@ impl ClipboardApp {
     }
 
     fn render_workbench_status_bar(&self, ui: &mut egui::Ui, is_dark: bool) {
+        let wb = &crate::i18n::current().workbench;
         let (text, color) = match &self.workbench.status {
             WorkbenchStatus::Idle => (
-                "Ready · non-destructive (original history entry unchanged)".to_string(),
+                wb.status_ready.clone(),
                 crate::theme::text_secondary(is_dark),
             ),
             WorkbenchStatus::OcrRunning => (
-                format!("{} Running on-device OCR...", icons::ARROWS_CLOCKWISE),
+                format!("{} {}", icons::ARROWS_CLOCKWISE, wb.status_ocr_running),
                 crate::theme::accent_color(is_dark),
             ),
             WorkbenchStatus::Info(msg) => (msg.clone(), crate::theme::text_secondary(is_dark)),
@@ -1000,29 +1013,27 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::same(8));
 
         let mut jump_target: Option<usize> = None;
+        let wb = &crate::i18n::current().workbench;
 
         frame.show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("Steps")
+                    egui::RichText::new(&wb.steps_title)
                         .strong()
                         .size(12.0)
                         .color(crate::theme::text_primary(is_dark)),
                 );
+                let step_count = self.workbench.steps.len();
+                let steps_text = if step_count == 1 {
+                    crate::i18n::fmt1(&wb.steps_summary_one, self.workbench.cursor)
+                } else {
+                    crate::i18n::fmt2(&wb.steps_summary_other, step_count, self.workbench.cursor)
+                };
                 ui.label(
-                    egui::RichText::new(format!(
-                        "{} step{} · cursor at {}",
-                        self.workbench.steps.len(),
-                        if self.workbench.steps.len() == 1 {
-                            ""
-                        } else {
-                            "s"
-                        },
-                        self.workbench.cursor
-                    ))
-                    .monospace()
-                    .size(10.5)
-                    .color(crate::theme::text_secondary(is_dark)),
+                    egui::RichText::new(steps_text)
+                        .monospace()
+                        .size(10.5)
+                        .color(crate::theme::text_secondary(is_dark)),
                 );
             });
             ui.add_space(4.0);
@@ -1098,18 +1109,22 @@ impl ClipboardApp {
             return;
         }
         let is_secret = self.workbench.is_secret;
+        let wb = &crate::i18n::current().workbench;
         let toast = if is_secret {
             if self.settings.auto_clear_secret_secs > 0 {
                 format!(
-                    "{} Copied secret from Workbench (auto-clears in {}s)",
+                    "{} {}",
                     icons::LOCK,
-                    self.settings.auto_clear_secret_secs
+                    crate::i18n::fmt1(
+                        &wb.toast_copied_secret_autoclear,
+                        self.settings.auto_clear_secret_secs
+                    )
                 )
             } else {
-                format!("{} Copied secret from Workbench!", icons::LOCK)
+                format!("{} {}", icons::LOCK, wb.toast_copied_secret)
             }
         } else {
-            format!("{} Copied Workbench output to clipboard!", icons::CHECK)
+            format!("{} {}", icons::CHECK, wb.toast_copied_output)
         };
 
         let copied =
