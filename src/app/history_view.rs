@@ -316,9 +316,9 @@ impl ClipboardApp {
             .corner_radius(crate::theme::pill_rounding())
             .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.65))),
         )
-        .on_hover_text(format!(
-            "Search your {} history and pin reusable commands to your vault.",
-            crate::platform::SHELL_HISTORY_DESCRIPTION
+        .on_hover_text(crate::i18n::fmt1(
+            &crate::i18n::current().history.search_shell_history_tooltip,
+            crate::platform::shell_history_description(),
         ))
         .clicked()
     }
@@ -599,6 +599,7 @@ impl ClipboardApp {
             });
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn dispatch_item_action(&mut self, action: ItemAction, ctx: &egui::Context) {
         match action {
             ItemAction::CopyText(content) => self.copy_text_to_clipboard(&content, ctx),
@@ -613,7 +614,11 @@ impl ClipboardApp {
             }
             ItemAction::CopyColor(val, name) => {
                 self.copy_text_to_clipboard(&val, ctx);
-                self.show_toast(&format!("{} Copied {name}: {val}", icons::CHECK));
+                self.show_toast(&format!(
+                    "{} {}",
+                    icons::CHECK,
+                    crate::i18n::fmt2(&crate::i18n::current().history.copied_color, &name, &val)
+                ));
             }
             ItemAction::CopyImage(id) => self.copy_image_by_id(id, ctx),
             ItemAction::CopyFiles(serialized) => self.copy_files_to_clipboard(&serialized, ctx),
@@ -642,9 +647,17 @@ impl ClipboardApp {
                 Ok(is_pinned) => {
                     self.refresh_items();
                     let msg = if is_pinned {
-                        format!("{} Item pinned.", icons::PUSH_PIN)
+                        format!(
+                            "{} {}",
+                            icons::PUSH_PIN,
+                            crate::i18n::current().history.item_pinned
+                        )
                     } else {
-                        format!("{} Item unpinned.", icons::PUSH_PIN)
+                        format!(
+                            "{} {}",
+                            icons::PUSH_PIN,
+                            crate::i18n::current().history.item_unpinned
+                        )
                     };
                     self.show_toast(&msg);
                 }
@@ -688,7 +701,11 @@ impl ClipboardApp {
                 self.revealed_secrets.remove(&id);
                 self.texture_cache.remove(id);
                 self.refresh_items();
-                self.show_toast(&format!("{} Entry deleted.", icons::TRASH));
+                self.show_toast(&format!(
+                    "{} {}",
+                    icons::TRASH,
+                    crate::i18n::current().history.entry_deleted
+                ));
             }
             ItemAction::ShowWarning(msg) => self.show_warning_toast(&msg),
             ItemAction::None => {}
@@ -708,9 +725,17 @@ impl ClipboardApp {
         self.revealed_secrets.remove(&id);
         self.refresh_items();
         let msg = if make_secret {
-            format!("{} Marked entry as Secret (masked).", icons::LOCK)
+            format!(
+                "{} {}",
+                icons::LOCK,
+                crate::i18n::current().history.marked_secret
+            )
         } else {
-            format!("{} Unmarked entry as Secret.", icons::LOCK_OPEN)
+            format!(
+                "{} {}",
+                icons::LOCK_OPEN,
+                crate::i18n::current().history.unmarked_secret
+            )
         };
         self.show_toast(&msg);
     }
@@ -718,18 +743,24 @@ impl ClipboardApp {
     pub(super) fn open_url_in_browser(&mut self, raw_url: &str) {
         let Some(safe_url) = sanitize_browser_url(raw_url) else {
             self.show_warning_toast(&format!(
-                "{} Blocked invalid or unsupported URL scheme.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().history.blocked_url
             ));
             return;
         };
         if let Err(e) = webbrowser::open(&safe_url) {
             crate::logging::log_message("WARN", &format!("Failed to open link in browser: {e}"));
-            self.show_warning_toast(&format!("{} Failed to open browser.", icons::WARNING));
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().history.failed_open_browser
+            ));
         } else {
             self.show_toast(&format!(
-                "{} Opened in default browser!",
-                icons::ARROW_SQUARE_OUT
+                "{} {}",
+                icons::ARROW_SQUARE_OUT,
+                crate::i18n::current().history.opened_browser
             ));
         }
     }

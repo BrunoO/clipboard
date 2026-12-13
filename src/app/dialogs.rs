@@ -137,7 +137,9 @@ impl ClipboardApp {
                     self.reset_paste_stack_to_newest();
                     self.dialogs.show_clear_confirm_dialog = false;
                     self.show_error_toast(
-                        "History rows were removed, but secure compaction failed. Restart and clear again to purge residual data.",
+                        &crate::i18n::current()
+                            .dialogs
+                            .clear_history_compaction_failed,
                     );
                 }
             }

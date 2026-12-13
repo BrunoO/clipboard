@@ -570,8 +570,12 @@ fn build_startup_toast(
         || {
             (!hotkey_available && !toggle_hotkey.is_empty()).then(|| Toast {
                 message: format!(
-                    "{} Global hotkey ({toggle_hotkey}) is unavailable or in use by another app",
+                    "{} {}",
                     icons::WARNING,
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().toasts.hotkey_unavailable,
+                        toggle_hotkey
+                    )
                 ),
                 severity: ToastSeverity::Warning,
                 shown_at: Instant::now(),
@@ -588,6 +592,7 @@ fn build_startup_toast(
 }
 
 impl ClipboardApp {
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         db: Database,
@@ -618,7 +623,14 @@ impl ClipboardApp {
             Err(e) => {
                 eprintln!("⚠️ Failed to load clipboard history: {e}");
                 startup_toast = Some(Toast {
-                    message: format!("{} Failed to load history: {e}", icons::WARNING),
+                    message: format!(
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.failed_load_history_detail,
+                            &e
+                        )
+                    ),
                     severity: ToastSeverity::Error,
                     shown_at: Instant::now(),
                 });
@@ -847,8 +859,9 @@ impl ClipboardApp {
                     &format!("Failed to load clipboard history: {error}"),
                 );
                 self.show_error_toast(&format!(
-                    "{} Failed to load clipboard history.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().toasts.failed_load_history
                 ));
             }
         }
@@ -918,18 +931,17 @@ impl ClipboardApp {
 
     fn report_db_write_failure(&mut self, operation: &str, error: &dyn std::error::Error) {
         crate::logging::log_message("ERROR", &format!("Failed to {operation}: {error}"));
-        self.show_error_toast(&format!(
-            "{} Failed to {operation}. Nothing was changed.",
-            icons::WARNING
-        ));
+        let message = crate::i18n::current().toasts.db_write_failure(operation);
+        self.show_error_toast(&format!("{} {message}", icons::WARNING));
     }
 
     fn persist_settings(&mut self) -> bool {
         if let Err(error) = self.settings.save(&self.db) {
             crate::logging::log_message("ERROR", &format!("Failed to save settings: {error}"));
             self.show_error_toast(&format!(
-                "{} Failed to save settings. Changes will be lost on restart.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_save_settings
             ));
             false
         } else {
@@ -955,8 +967,16 @@ impl ClipboardApp {
         let dest = rfd::FileDialog::new()
             .set_directory(&default_dir)
             .set_file_name(&file_name)
-            .add_filter("CipherClipboard backup", &["db"])
-            .set_title("Export encrypted backup")
+            .add_filter(
+                crate::i18n::current().toasts.backup_file_filter.clone(),
+                &["db"],
+            )
+            .set_title(
+                crate::i18n::current()
+                    .toasts
+                    .export_backup_dialog_title
+                    .clone(),
+            )
             .save_file();
         // Native file dialogs blur the main window; reset the focus grace window so
         // `hide_on_blur` does not immediately hide the app and swallow the feedback toast.
@@ -974,8 +994,12 @@ impl ClipboardApp {
                         &format!("Backup export failed to load encryption key: {error}"),
                     );
                     self.show_error_toast(&format!(
-                        "{} Backup export failed: {error}",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.backup_export_failed,
+                            &error
+                        )
                     ));
                     return;
                 }
@@ -988,14 +1012,21 @@ impl ClipboardApp {
                     &format!("Encrypted backup exported to {}", dest.display()),
                 );
                 self.show_toast(&format!(
-                    "{} Backup exported: {}",
+                    "{} {}",
                     icons::CHECK,
-                    dest.display()
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().toasts.backup_exported,
+                        dest.display()
+                    )
                 ));
             }
             Err(error) => {
                 crate::logging::log_message("ERROR", &format!("Backup export failed: {error}"));
-                self.show_error_toast(&format!("{} Backup export failed: {error}", icons::WARNING));
+                self.show_error_toast(&format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&crate::i18n::current().toasts.backup_export_failed, &error)
+                ));
             }
         }
     }
@@ -1004,8 +1035,16 @@ impl ClipboardApp {
         let default_dir = dirs::download_dir().unwrap_or_else(|| self.data_dir.clone());
         let path = rfd::FileDialog::new()
             .set_directory(&default_dir)
-            .add_filter("CipherClipboard backup", &["db"])
-            .set_title("Select encrypted backup to restore")
+            .add_filter(
+                crate::i18n::current().toasts.backup_file_filter.clone(),
+                &["db"],
+            )
+            .set_title(
+                crate::i18n::current()
+                    .toasts
+                    .restore_backup_dialog_title
+                    .clone(),
+            )
             .pick_file();
         // Reset the focus grace window after the native dialog closes so `hide_on_blur`
         // does not immediately hide the app and swallow the confirmation toast.
@@ -1036,20 +1075,29 @@ impl ClipboardApp {
         let staged_db = self.data_dir.join("pending_restore.db");
         let marker = self.data_dir.join("pending_restore.marker");
         if let Err(e) = std::fs::copy(&path, &staged_db) {
-            self.show_error_toast(&format!("{} Failed to stage restore: {e}", icons::WARNING));
+            self.show_error_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt1(&crate::i18n::current().toasts.restore_failed_stage, &e)
+            ));
             return;
         }
         if crate::platform::fs_security::set_restricted_permissions(&staged_db) {
             let _ = std::fs::remove_file(&staged_db);
             self.show_error_toast(&format!(
-                "{} Failed to restrict permissions on staged backup.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.restore_failed_permissions
             ));
             return;
         }
         if let Err(e) = std::fs::write(&marker, b"pending") {
             let _ = std::fs::remove_file(&staged_db);
-            self.show_error_toast(&format!("{} Failed to mark restore: {e}", icons::WARNING));
+            self.show_error_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt1(&crate::i18n::current().toasts.restore_failed_mark, &e)
+            ));
             return;
         }
 
@@ -1058,8 +1106,9 @@ impl ClipboardApp {
             &format!("Staged backup restore from {}", path.display()),
         );
         self.show_warning_toast(&format!(
-            "{} Restore staged. Restart CipherClipboard to apply. Current DB will be backed up first.",
-            icons::WARNING
+            "{} {}",
+            icons::WARNING,
+            crate::i18n::current().toasts.restore_staged
         ));
     }
 
@@ -1209,7 +1258,11 @@ impl ClipboardApp {
     }
 
     fn copy_text_to_clipboard(&mut self, content: &str, ctx: &egui::Context) {
-        let msg = format!("{} Copied text to clipboard!", icons::CHECK);
+        let msg = format!(
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::current().toasts.copied_text
+        );
         let _ = self.copy_text_with_options(content, &msg, self.settings.hide_on_copy, ctx);
     }
 
@@ -1221,14 +1274,19 @@ impl ClipboardApp {
         ctx: &egui::Context,
     ) -> bool {
         let Some(cb) = self.ensure_clipboard_writer() else {
-            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.clipboard_unavailable
+            ));
             return false;
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, content) {
             crate::logging::log_message("WARN", &format!("Failed to write text to clipboard: {e}"));
             self.show_error_toast(&format!(
-                "{} Failed to copy text to clipboard",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_copy_text
             ));
             false
         } else {
@@ -1241,12 +1299,20 @@ impl ClipboardApp {
         // Avoid queuing a second, deferred egui clipboard write after the
         // platform writer publishes this text with its native owner window.
         let Some(cb) = self.ensure_clipboard_writer() else {
-            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.clipboard_unavailable
+            ));
             return;
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, text) {
             crate::logging::log_message("WARN", &format!("Failed to write text to clipboard: {e}"));
-            self.show_error_toast(&format!("{} Failed to copy to clipboard", icons::WARNING));
+            self.show_error_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_copy_generic
+            ));
         } else {
             self.show_toast(toast);
         }
@@ -1255,12 +1321,19 @@ impl ClipboardApp {
     fn copy_secret_to_clipboard(&mut self, secret: &str, ctx: &egui::Context) {
         let msg = if self.settings.auto_clear_secret_secs > 0 {
             format!(
-                "{} Copied secret (auto-clears in {}s)",
+                "{} {}",
                 icons::LOCK,
-                self.settings.auto_clear_secret_secs
+                crate::i18n::fmt1(
+                    &crate::i18n::current().toasts.copied_secret_autoclear,
+                    self.settings.auto_clear_secret_secs
+                )
             )
         } else {
-            format!("{} Copied secret to clipboard!", icons::LOCK)
+            format!(
+                "{} {}",
+                icons::LOCK,
+                crate::i18n::current().toasts.copied_secret
+            )
         };
         let _ = self.copy_secret_with_options(secret, &msg, self.settings.hide_on_copy, ctx);
     }
@@ -1278,7 +1351,11 @@ impl ClipboardApp {
             )));
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.db.clear_skip_capture();
-            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.clipboard_unavailable
+            ));
             return false;
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, secret) {
@@ -1288,8 +1365,9 @@ impl ClipboardApp {
                 &format!("Failed to write secret to clipboard: {e}"),
             );
             self.show_error_toast(&format!(
-                "{} Failed to copy secret to clipboard",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_copy_secret
             ));
             false
         } else {
@@ -1326,7 +1404,11 @@ impl ClipboardApp {
 
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.db.clear_skip_capture();
-            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.clipboard_unavailable
+            ));
             return;
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, secret.as_str()) {
@@ -1336,30 +1418,43 @@ impl ClipboardApp {
                 &format!("Failed to write generated password to clipboard: {e}"),
             );
             self.show_error_toast(&format!(
-                "{} Failed to copy password to clipboard",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_copy_password
             ));
             return;
         }
         crate::platform::mark_clipboard_concealed();
         self.schedule_secret_clipboard_clear(&secret);
         if self.password_gen.skip_history {
-            let msg = format!("{} Copied password (not saved to history)", icons::CHECK);
+            let msg = format!(
+                "{} {}",
+                icons::CHECK,
+                crate::i18n::current().toasts.copied_password_not_saved
+            );
             self.finish_copy(ctx, &msg, dismiss);
         } else if self.db.insert_secret(&secret).is_ok() {
             self.refresh_items();
-            let msg = format!("{} Copied & saved password as Secret!", icons::LOCK);
+            let msg = format!(
+                "{} {}",
+                icons::LOCK,
+                crate::i18n::current().toasts.copied_password_saved
+            );
             self.finish_copy(ctx, &msg, dismiss);
         } else {
             crate::logging::log_message("ERROR", "Failed to save generated password to database");
-            self.show_error_toast("Copied password, but failed to save it to history.");
+            self.show_error_toast(&crate::i18n::current().toasts.failed_save_password);
         }
     }
 
     fn copy_image_to_clipboard(&mut self, png_bytes: &[u8], ctx: &egui::Context) {
         match media::png_to_rgba(png_bytes) {
             Ok((width, height, rgba)) => {
-                let msg = format!("{} Copied image to clipboard!", icons::CHECK);
+                let msg = format!(
+                    "{} {}",
+                    icons::CHECK,
+                    crate::i18n::current().toasts.copied_image
+                );
                 self.copy_rgba_to_clipboard_with_png(
                     width,
                     height,
@@ -1375,8 +1470,9 @@ impl ClipboardApp {
                     &format!("Failed to decode PNG image for clipboard copy: {e}"),
                 );
                 self.show_error_toast(&format!(
-                    "{} Failed to decode image for clipboard",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().toasts.failed_decode_image
                 ));
             }
         }
@@ -1403,7 +1499,11 @@ impl ClipboardApp {
         ctx: &egui::Context,
     ) {
         let Some(cb) = self.ensure_clipboard_writer() else {
-            self.show_warning_toast(&format!("{} Clipboard unavailable", icons::WARNING));
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.clipboard_unavailable
+            ));
             return;
         };
         if let Err(e) = crate::platform::write_clipboard_image(cb, width, height, rgba, png_bytes) {
@@ -1412,8 +1512,9 @@ impl ClipboardApp {
                 &format!("Failed to write image to clipboard: {e}"),
             );
             self.show_error_toast(&format!(
-                "{} Failed to copy image to clipboard",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_copy_image
             ));
         } else {
             self.finish_copy(ctx, toast, self.settings.hide_on_copy);
@@ -1511,7 +1612,10 @@ impl ClipboardApp {
 
                 if active_mods.is_empty() {
                     self.dialogs.hotkey_recording_hint = Some(
-                        "Include at least one modifier key (Ctrl, Alt, Shift, or Cmd)".to_string(),
+                        crate::i18n::current()
+                            .hotkeys
+                            .recording_need_modifier
+                            .clone(),
                     );
                     return;
                 }
@@ -1533,8 +1637,10 @@ impl ClipboardApp {
                     }
                 } else {
                     self.dialogs.hotkey_recording_hint = Some(
-                        "That key is not supported for global hotkeys. Try a letter, digit, or function key."
-                            .to_string(),
+                        crate::i18n::current()
+                            .hotkeys
+                            .recording_unsupported_key
+                            .clone(),
                     );
                 }
                 return;
@@ -1628,8 +1734,9 @@ impl ClipboardApp {
                     if let Some(item) = self.items.get(item_idx).cloned() {
                         if item.kind == ItemKind::Files {
                             self.show_warning_toast(&format!(
-                                "{} File lists cannot be opened in the Transform Workbench.",
-                                icons::WARNING
+                                "{} {}",
+                                icons::WARNING,
+                                crate::i18n::current().toasts.files_workbench_unsupported
                             ));
                         } else {
                             self.open_workbench_for_item(&item, true);
@@ -1717,15 +1824,20 @@ impl ClipboardApp {
                 Ok(Some(bytes)) => Some(bytes),
                 Ok(None) => {
                     self.show_warning_toast(&format!(
-                        "{} Image data is no longer available.",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.image_missing
                     ));
                     return;
                 }
                 Err(error) => {
                     self.show_error_toast(&format!(
-                        "{} Failed to load image for drag: {error}",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.failed_load_image_drag,
+                            &error
+                        )
                     ));
                     return;
                 }
@@ -1738,7 +1850,11 @@ impl ClipboardApp {
         let payload = match crate::platform::build_drag_payload(&item, image_png, now) {
             Ok(payload) => payload,
             Err(error) => {
-                self.show_error_toast(&format!("{} Drag unavailable: {error}", icons::WARNING));
+                self.show_error_toast(&format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&crate::i18n::current().toasts.drag_unavailable, &error)
+                ));
                 return;
             }
         };
@@ -1754,7 +1870,11 @@ impl ClipboardApp {
         ctx.request_repaint();
 
         if let Err(error) = result {
-            self.show_error_toast(&format!("{} Drag failed: {error}", icons::WARNING));
+            self.show_error_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt1(&crate::i18n::current().toasts.drag_failed, &error)
+            ));
         }
     }
 
@@ -1762,11 +1882,16 @@ impl ClipboardApp {
         match self.db.get_image_data(id) {
             Ok(Some(png_bytes)) => self.copy_image_to_clipboard(&png_bytes, ctx),
             Ok(None) => self.show_warning_toast(&format!(
-                "{} Image data is no longer available.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.image_missing
             )),
             Err(error) => {
-                self.show_error_toast(&format!("{} Failed to load image: {error}", icons::WARNING));
+                self.show_error_toast(&format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &error)
+                ));
             }
         }
     }
@@ -1774,8 +1899,9 @@ impl ClipboardApp {
     pub(super) fn copy_files_to_clipboard(&mut self, serialized: &str, ctx: &egui::Context) {
         let Some(urls) = crate::files::parse_file_urls(serialized) else {
             self.show_warning_toast(&format!(
-                "{} File reference list is invalid or corrupted.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.files_invalid
             ));
             return;
         };
@@ -1803,13 +1929,18 @@ impl ClipboardApp {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
                 self.show_warning_toast(&format!(
-                    "{} Image data is no longer available.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().toasts.image_missing
                 ));
                 return;
             }
             Err(err) => {
-                self.show_error_toast(&format!("{} Failed to load image: {err}", icons::WARNING));
+                self.show_error_toast(&format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
+                ));
                 return;
             }
         };
@@ -1822,8 +1953,12 @@ impl ClipboardApp {
                 .find(|s| s.filename == script_filename)
             else {
                 self.show_warning_toast(&format!(
-                    "{} Script '{script_filename}' is no longer loaded.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().toasts.script_unloaded,
+                        script_filename
+                    )
                 ));
                 return;
             };
@@ -1841,8 +1976,9 @@ impl ClipboardApp {
             }
             Err((name, err)) => {
                 self.show_warning_toast(&format!(
-                    "{} Script '{name}' failed: {err}",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt2(&crate::i18n::current().toasts.script_failed, &name, &err)
                 ));
             }
         }
@@ -1865,8 +2001,9 @@ impl ClipboardApp {
     ) {
         if !crate::platform::supports_image_ocr() {
             self.show_warning_toast(&format!(
-                "{} Image OCR is not supported on this platform.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.ocr_unsupported
             ));
             return;
         }
@@ -1875,13 +2012,18 @@ impl ClipboardApp {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
                 self.show_warning_toast(&format!(
-                    "{} Image data is no longer available.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().toasts.image_missing
                 ));
                 return;
             }
             Err(err) => {
-                self.show_error_toast(&format!("{} Failed to load image: {err}", icons::WARNING));
+                self.show_error_toast(&format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
+                ));
                 return;
             }
         };
@@ -1894,7 +2036,11 @@ impl ClipboardApp {
                         "ERROR",
                         &format!("Failed to spawn OCR worker: {e}"),
                     );
-                    self.show_error_toast(&format!("{} Failed to start OCR: {e}", icons::WARNING));
+                    self.show_error_toast(&format!(
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(&crate::i18n::current().toasts.failed_start_ocr, &e)
+                    ));
                     return;
                 }
             }
@@ -1911,22 +2057,25 @@ impl ClipboardApp {
                 Ok(()) => {
                     if matches!(destination, OcrDestination::Clipboard) {
                         self.show_toast(&format!(
-                            "{} Extracting text from image...",
-                            icons::ARROWS_CLOCKWISE
+                            "{} {}",
+                            icons::ARROWS_CLOCKWISE,
+                            crate::i18n::current().toasts.ocr_extracting
                         ));
                     }
                 }
                 Err(crossbeam_channel::TrySendError::Full(_)) => {
                     self.show_warning_toast(&format!(
-                        "{} OCR is busy — please wait for the current extraction to finish.",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.ocr_busy
                     ));
                 }
                 Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
                     self.ocr_worker = None;
                     self.show_error_toast(&format!(
-                        "{} OCR worker stopped unexpectedly.",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.ocr_stopped
                     ));
                 }
             }
@@ -1942,13 +2091,18 @@ impl ClipboardApp {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
                 self.show_warning_toast(&format!(
-                    "{} Image data is no longer available.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().toasts.image_missing
                 ));
                 return;
             }
             Err(error) => {
-                self.show_error_toast(&format!("{} Failed to load image: {error}", icons::WARNING));
+                self.show_error_toast(&format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &error)
+                ));
                 return;
             }
         };
@@ -1961,7 +2115,11 @@ impl ClipboardApp {
                         "ERROR",
                         &format!("Failed to spawn QR scan worker: {error}"),
                     );
-                    self.show_error_toast(&format!("{} Failed to start QR scan.", icons::WARNING));
+                    self.show_error_toast(&format!(
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.failed_start_qr
+                    ));
                     return;
                 }
             }
@@ -1986,22 +2144,25 @@ impl ClipboardApp {
         if let Some(worker) = &self.qr_worker {
             match worker.enqueue(job) {
                 Ok(()) => self.show_toast(&format!(
-                    "{} Scanning image for QR codes...",
-                    icons::ARROWS_CLOCKWISE
+                    "{} {}",
+                    icons::ARROWS_CLOCKWISE,
+                    crate::i18n::current().toasts.qr_scanning
                 )),
                 Err(crossbeam_channel::TrySendError::Full(_)) => {
                     self.qr_scan_results.insert(id, QrScanStatus::Failed);
                     self.show_warning_toast(&format!(
-                        "{} QR scanner is busy — please wait for the current scan.",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.qr_busy
                     ));
                 }
                 Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
                     self.qr_worker = None;
                     self.qr_scan_results.insert(id, QrScanStatus::Failed);
                     self.show_error_toast(&format!(
-                        "{} QR scanner stopped unexpectedly.",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.qr_stopped
                     ));
                 }
             }
@@ -2086,8 +2247,13 @@ impl ClipboardApp {
                             let line_count = trimmed.lines().count();
                             let is_secret = crate::secret::is_likely_secret(trimmed);
                             let toast = format!(
-                                "{} Extracted {char_count} chars ({line_count} lines) to clipboard!",
-                                icons::CHECK
+                                "{} {}",
+                                icons::CHECK,
+                                crate::i18n::fmt2(
+                                    &crate::i18n::current().toasts.extracted_chars,
+                                    char_count,
+                                    line_count
+                                )
                             );
                             let dismiss = self.settings.hide_on_copy;
                             self.copy_transformed_to_clipboard(
@@ -2096,7 +2262,11 @@ impl ClipboardApp {
                         }
                     }
                     Err((_id, err)) => {
-                        self.show_warning_toast(&format!("{} OCR failed: {err}", icons::WARNING));
+                        self.show_warning_toast(&format!(
+                            "{} {}",
+                            icons::WARNING,
+                            crate::i18n::fmt1(&crate::i18n::current().toasts.ocr_failed, &err)
+                        ));
                     }
                 },
                 OcrDestination::Workbench { session_id } => {
@@ -2154,7 +2324,11 @@ impl ClipboardApp {
                     _ => {
                         let raw = crate::transform::strip_source_formatting(&item.content);
                         let is_secret = item.kind == ItemKind::Secret;
-                        let toast = format!("{} Copied raw plain text to clipboard!", icons::CHECK);
+                        let toast = format!(
+                            "{} {}",
+                            icons::CHECK,
+                            crate::i18n::current().toasts.copied_raw_text
+                        );
                         let dismiss = self.settings.hide_on_copy;
                         self.copy_transformed_to_clipboard(&raw, &toast, is_secret, dismiss, ctx);
                     }
@@ -2392,8 +2566,9 @@ impl ClipboardApp {
         let full_ids = self.full_history_ids();
         if !full_ids.contains(&id) {
             self.show_warning_toast(&format!(
-                "{} File items are not included in Paste Next.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.paste_next_files_excluded
             ));
             return;
         }
@@ -2403,8 +2578,12 @@ impl ClipboardApp {
             StackMode::Fifo => "FIFO ↑",
         };
         self.show_toast(&format!(
-            "{} Paste Next marker set ({mode_label})",
-            icons::CHECK
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::fmt1(
+                &crate::i18n::current().toasts.paste_next_marker_set,
+                mode_label
+            )
         ));
     }
 
@@ -2452,41 +2631,48 @@ impl ClipboardApp {
         item: &ClipboardItem,
     ) -> Result<crate::platform::PasteNextPayload, String> {
         match item.kind {
-            ItemKind::Secret => {
-                Err("Quick Transform is disabled for masked secret entries.".to_string())
-            }
-            ItemKind::Files => {
-                Err("Quick Transform does not support file reference entries.".to_string())
-            }
+            ItemKind::Secret => Err(crate::i18n::current().toasts.qt_secret_disabled.clone()),
+            ItemKind::Files => Err(crate::i18n::current().toasts.qt_files_unsupported.clone()),
             ItemKind::Text | ItemKind::Url | ItemKind::Code | ItemKind::Color => {
                 let spec = self.settings.quick_transform_text.trim();
                 let transformed = if let Some(id) = spec.strip_prefix("builtin:") {
                     let Some(transform) = crate::transform::TextTransform::from_id(id) else {
-                        return Err(format!("Unknown built-in Quick Transform '{id}'."));
+                        return Err(crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.qt_unknown_builtin,
+                            id,
+                        ));
                     };
-                    transform
-                        .apply(&item.content)
-                        .map_err(|err| format!("{} failed: {err}", transform.label()))?
+                    transform.apply(&item.content).map_err(|err| {
+                        crate::i18n::fmt2(
+                            &crate::i18n::current().toasts.qt_transform_failed,
+                            transform.label(),
+                            &err,
+                        )
+                    })?
                 } else if let Some(filename) = spec.strip_prefix("script:") {
                     let Some(script) = self.script_registry.scripts().iter().find(|s| {
                         s.filename == filename && s.target == crate::script::ScriptTarget::Text
                     }) else {
-                        return Err(format!(
-                            "Quick Transform script '{filename}' is no longer loaded."
+                        return Err(crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.qt_script_missing,
+                            filename,
                         ));
                     };
                     self.script_registry
                         .execute(script, &item.content)
-                        .map_err(|err| format!("Script '{}' failed: {err}", script.name))?
+                        .map_err(|err| {
+                            crate::i18n::fmt2(
+                                &crate::i18n::current().toasts.qt_script_failed,
+                                &script.name,
+                                &err,
+                            )
+                        })?
                 } else {
-                    return Err("No Quick Transform is configured for text entries.".to_string());
+                    return Err(crate::i18n::current().toasts.qt_text_not_configured.clone());
                 };
 
                 if transformed.len() > crate::monitor::MAX_TEXT_LENGTH {
-                    return Err(
-                        "Quick Transform output exceeds the maximum clipboard size limit."
-                            .to_string(),
-                    );
+                    return Err(crate::i18n::current().toasts.qt_output_too_large.clone());
                 }
                 Ok(crate::platform::PasteNextPayload::Text {
                     text: zeroize::Zeroizing::new(transformed),
@@ -2496,27 +2682,36 @@ impl ClipboardApp {
             ItemKind::Image => {
                 let spec = self.settings.quick_transform_image.trim();
                 let Some(filename) = spec.strip_prefix("script:") else {
-                    return Err(
-                        "No Quick Transform image script is configured (choose one in Settings → Global Shortcuts)."
-                            .to_string(),
-                    );
+                    return Err(crate::i18n::current()
+                        .toasts
+                        .qt_image_not_configured
+                        .clone());
                 };
                 let Some(script) = self.script_registry.scripts().iter().find(|s| {
                     s.filename == filename && s.target == crate::script::ScriptTarget::Image
                 }) else {
-                    return Err(format!(
-                        "Quick Transform image script '{filename}' is no longer loaded."
+                    return Err(crate::i18n::fmt1(
+                        &crate::i18n::current().toasts.qt_image_script_missing,
+                        filename,
                     ));
                 };
                 let png_bytes = self
                     .db
                     .get_image_data(item.id)
-                    .map_err(|err| format!("Failed to load image: {err}"))?
-                    .ok_or_else(|| "Image data is no longer available.".to_string())?;
+                    .map_err(|err| {
+                        crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
+                    })?
+                    .ok_or_else(|| crate::i18n::current().toasts.image_missing.clone())?;
                 let (width, height, rgba) = self
                     .script_registry
                     .execute_image_rgba(script, &png_bytes)
-                    .map_err(|err| format!("Image script '{}' failed: {err}", script.name))?;
+                    .map_err(|err| {
+                        crate::i18n::fmt2(
+                            &crate::i18n::current().toasts.qt_image_script_failed,
+                            &script.name,
+                            &err,
+                        )
+                    })?;
                 Ok(crate::platform::PasteNextPayload::Image {
                     width,
                     height,
@@ -2545,7 +2740,7 @@ impl ClipboardApp {
             return;
         }
         let Some(item) = self.resolve_quick_transform_target() else {
-            self.surface_background_warning("Quick Transform skipped: clipboard history is empty.");
+            self.surface_background_warning(&crate::i18n::current().toasts.qt_skipped_empty);
             return;
         };
 
@@ -2614,8 +2809,9 @@ impl ClipboardApp {
                         );
                         if self.window_state.is_visible {
                             self.show_warning_toast(&format!(
-                                "{} Skipped invalid or oversized image.",
-                                icons::WARNING
+                                "{} {}",
+                                icons::WARNING,
+                                crate::i18n::current().toasts.paste_next_skipped_image
                             ));
                         }
                         None
@@ -2634,8 +2830,9 @@ impl ClipboardApp {
                     );
                     if self.window_state.is_visible {
                         self.show_warning_toast(&format!(
-                            "{} Skipped oversized text entry.",
-                            icons::WARNING
+                            "{} {}",
+                            icons::WARNING,
+                            crate::i18n::current().toasts.paste_next_skipped_text
                         ));
                     }
                     return None;
@@ -2657,8 +2854,9 @@ impl ClipboardApp {
         };
         let Some(cells) = crate::transform::extract_form_mode_cells(item) else {
             self.show_warning_toast(&format!(
-                "{} Could not extract spreadsheet cells for Form Mode.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.form_mode_no_cells
             ));
             return;
         };
@@ -2666,8 +2864,9 @@ impl ClipboardApp {
         self.paste_stack.start_form_queue(id, cells);
         let badge = self.settings.paste_next_hotkey_badge().to_string();
         self.show_toast(&format!(
-            "{} Form Mode ready ({count} cells) — press {badge} to paste cell-by-cell",
-            icons::CHECK
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::fmt2(&crate::i18n::current().toasts.form_mode_ready, count, badge)
         ));
         if self.settings.hide_on_copy {
             self.hide_window(ctx, true, false);
@@ -2694,8 +2893,9 @@ impl ClipboardApp {
                         self.paste_stack.skip_form_cell();
                         if self.window_state.is_visible {
                             self.show_warning_toast(&format!(
-                                "{} Skipped oversized Form Mode cell.",
-                                icons::WARNING
+                                "{} {}",
+                                icons::WARNING,
+                                crate::i18n::current().toasts.paste_next_skipped_cell
                             ));
                         }
                         return;
@@ -2766,11 +2966,11 @@ impl ClipboardApp {
                 } => {
                     self.db.clear_skip_capture();
                     let msg = if reason == "Accessibility permission missing" {
-                        "Accessibility permission required for Quick Transform auto-paste (grant in System Settings).".to_string()
+                        crate::i18n::current().toasts.qt_permission_missing.clone()
                     } else if reason.contains("elevated") {
-                        "Quick Transform copied the result, but the target window is elevated — press Ctrl+V manually.".to_string()
+                        crate::i18n::current().toasts.qt_elevated.clone()
                     } else {
-                        format!("Quick Transform failed: {reason}")
+                        crate::i18n::fmt1(&crate::i18n::current().toasts.qt_failed, reason)
                     };
                     self.surface_background_warning(&msg);
                 }
@@ -2795,16 +2995,25 @@ impl ClipboardApp {
                     );
                     let msg = if reason == "Accessibility permission missing" {
                         format!(
-                            "{} Accessibility permission required for Paste Next (grant in System Settings).",
-                            icons::WARNING
+                            "{} {}",
+                            icons::WARNING,
+                            crate::i18n::current().toasts.paste_next_permission_missing
                         )
                     } else if reason.contains("elevated") {
                         format!(
-                            "{} Paste Next copied the item, but the target window is elevated — press Ctrl+V manually.",
-                            icons::WARNING
+                            "{} {}",
+                            icons::WARNING,
+                            crate::i18n::current().toasts.paste_next_elevated
                         )
                     } else {
-                        format!("{} Paste Next failed: {reason}", icons::WARNING)
+                        format!(
+                            "{} {}",
+                            icons::WARNING,
+                            crate::i18n::fmt1(
+                                &crate::i18n::current().toasts.paste_next_failed,
+                                reason
+                            )
+                        )
                     };
                     if self.window_state.is_visible {
                         self.show_warning_toast(&msg);

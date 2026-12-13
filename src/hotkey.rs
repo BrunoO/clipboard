@@ -16,11 +16,12 @@ pub(crate) enum HotkeyAction {
 
 impl HotkeyAction {
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
+        let hk = &crate::i18n::current().hotkeys;
         match self {
-            Self::ToggleWindow => "Toggle Window",
-            Self::PasteNext => "Paste Next",
-            Self::QuickTransform => "Quick Transform",
+            Self::ToggleWindow => hk.action_toggle_window.as_str(),
+            Self::PasteNext => hk.action_paste_next.as_str(),
+            Self::QuickTransform => hk.action_quick_transform.as_str(),
         }
     }
 }

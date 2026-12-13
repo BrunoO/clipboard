@@ -244,9 +244,9 @@ impl ClipboardApp {
     }
 
     fn browse_shell_history_file(&mut self) {
-        let title = format!(
-            "Select {} history file",
-            crate::platform::SHELL_HISTORY_DESCRIPTION
+        let title = crate::i18n::fmt1(
+            &crate::i18n::current().shell_history.select_history_file,
+            crate::platform::shell_history_description(),
         );
         let path = rfd::FileDialog::new().set_title(title).pick_file();
         self.window_state.last_show_instant = Some(Instant::now());
@@ -446,9 +446,11 @@ fn render_header_source_row(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .button(&sh.browse)
-                .on_hover_text(format!(
-                    "Open a custom {} history file",
-                    crate::platform::SHELL_HISTORY_DESCRIPTION
+                .on_hover_text(crate::i18n::fmt1(
+                    &crate::i18n::current()
+                        .shell_history
+                        .open_custom_history_tooltip,
+                    crate::platform::shell_history_description(),
                 ))
                 .clicked()
             {
@@ -518,16 +520,17 @@ fn render_header_filter_row(ui: &mut egui::Ui, state: &mut ShellHistoryImportSta
             if state.skipped_invalid_encoding > 0 {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} {} skipped",
+                        "{} {}",
                         icons::WARNING,
-                        state.skipped_invalid_encoding
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().shell_history.skipped_suffix,
+                            state.skipped_invalid_encoding
+                        )
                     ))
                     .size(10.5)
                     .color(crate::theme::warning_color(is_dark)),
                 )
-                .on_hover_text(
-                    "Entries with invalid text encoding were skipped without modifying the history file.",
-                );
+                .on_hover_text(&crate::i18n::current().shell_history.skipped_tooltip);
             }
             if !state.search.is_empty() {
                 let chrome = &crate::i18n::current().chrome;
@@ -736,18 +739,26 @@ fn render_empty_state(
                     );
                     ui.add_space(8.0);
                     let title = if state.sources.is_empty() && state.custom_path.is_none() {
-                        "No Shell History Detected"
+                        crate::i18n::current()
+                            .shell_history
+                            .empty_no_history_title
+                            .as_str()
                     } else {
-                        "No Commands Found"
+                        crate::i18n::current()
+                            .shell_history
+                            .empty_no_commands_title
+                            .as_str()
                     };
                     let body = if state.sources.is_empty() && state.custom_path.is_none() {
-                        format!(
-                            "Browse to a {} history file to search and pin reusable commands.",
-                            crate::platform::SHELL_HISTORY_DESCRIPTION
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().shell_history.empty_browse_body,
+                            crate::platform::shell_history_description(),
                         )
                     } else {
-                        "This history file has no readable commands. Try browsing to another file."
-                            .to_string()
+                        crate::i18n::current()
+                            .shell_history
+                            .empty_no_readable_commands
+                            .clone()
                     };
                     ui.label(
                         egui::RichText::new(title)
@@ -858,7 +869,7 @@ fn render_card_action_button(
         crate::theme::render_pill_tag(
             ui,
             icons::CHECK,
-            "Pinned",
+            crate::i18n::current().shell_history.pinned_badge.as_str(),
             success,
             success.gamma_multiply(if is_dark { 0.18 } else { 0.12 }),
             success.gamma_multiply(0.55),
@@ -868,13 +879,21 @@ fn render_card_action_button(
         let (btn_text, btn_stroke, text_color) = if potentially_sensitive {
             let warn = crate::theme::warning_color(is_dark);
             (
-                format!("{} Pin…", icons::WARNING),
+                format!(
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().shell_history.pin_button_warning
+                ),
                 egui::Stroke::new(1.0, warn),
                 warn,
             )
         } else {
             (
-                format!("{} Pin", icons::PUSH_PIN),
+                format!(
+                    "{} {}",
+                    icons::PUSH_PIN,
+                    crate::i18n::current().shell_history.pin_button
+                ),
                 egui::Stroke::new(1.0, accent.gamma_multiply(0.65)),
                 accent,
             )
@@ -924,7 +943,7 @@ fn render_card_meta_row(
             crate::theme::render_pill_tag(
                 ui,
                 icons::WARNING,
-                "Sensitive",
+                &crate::i18n::current().shell_history.sensitive_badge,
                 warn,
                 warn.gamma_multiply(if is_dark { 0.18 } else { 0.12 }),
                 warn.gamma_multiply(0.55),
@@ -1148,7 +1167,12 @@ fn source_compact_label(source: &HistorySource) -> String {
         .path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("history");
+        .unwrap_or_else(|| {
+            crate::i18n::current()
+                .shell_history
+                .default_file_name
+                .as_str()
+        });
     let size_kib = source.size_bytes / 1024;
     format!(
         "{} · {file_name} ({size_kib} KiB)",
@@ -1160,7 +1184,12 @@ fn short_path_label(path: &std::path::Path, format: HistoryFormat) -> String {
     let file_name = path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("custom history");
+        .unwrap_or_else(|| {
+            crate::i18n::current()
+                .shell_history
+                .default_custom_name
+                .as_str()
+        });
     format!("{} · {file_name}", format.display_name())
 }
 

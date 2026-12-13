@@ -1148,13 +1148,11 @@ impl ClipboardApp {
         match res {
             Ok(_) => {
                 self.refresh_items();
+                let wb = &crate::i18n::current().workbench;
                 let msg = if self.workbench.is_secret {
-                    format!("{} Saved Workbench output as Secret entry.", icons::LOCK)
+                    format!("{} {}", icons::LOCK, wb.saved_secret)
                 } else {
-                    format!(
-                        "{} Saved Workbench output as new history entry.",
-                        icons::CHECK
-                    )
+                    format!("{} {}", icons::CHECK, wb.saved_entry)
                 };
                 self.show_toast(&msg);
             }

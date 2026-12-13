@@ -357,17 +357,27 @@ impl ClipboardApp {
         let (text_c, bg_c, stroke_c) = crate::theme::paste_stack_pill_colors(is_dark, is_fifo);
         let base_label = if is_fifo { "FIFO ↑" } else { "LIFO ↓" };
         let label = if hidden_by_filter {
-            format!("{base_label} · hidden")
+            format!(
+                "{}{}",
+                base_label,
+                crate::i18n::current().chrome.paste_next_hidden_suffix
+            )
         } else {
             base_label.to_string()
         };
         let hotkey_badge = self.settings.paste_next_hotkey_badge();
         let tip = if hidden_by_filter {
-            format!(
-                "Paste Next ({hotkey_badge}): {base_label} — marked entry is hidden by current filter (run still walks full history)"
+            crate::i18n::fmt2(
+                &crate::i18n::current().chrome.paste_next_tooltip_hidden,
+                hotkey_badge,
+                base_label,
             )
         } else {
-            format!("Paste Next ({hotkey_badge}): {base_label} — click to jump to the NEXT entry")
+            crate::i18n::fmt2(
+                &crate::i18n::current().chrome.paste_next_tooltip,
+                hotkey_badge,
+                base_label,
+            )
         };
 
         let chip_resp = egui::Frame::new()

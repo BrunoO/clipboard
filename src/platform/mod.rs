@@ -30,9 +30,11 @@ pub(crate) const fn shell_history_import_supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "windows"))
 }
 
-/// Human-readable label for the shell history formats supported on the current OS.
-pub(crate) const SHELL_HISTORY_DESCRIPTION: &str =
-    platform_select("Bash or Zsh", "PowerShell or Git Bash", "Bash or Zsh");
+/// Localized human-readable label for the shell history formats supported on the current OS.
+pub(crate) fn shell_history_description() -> &'static str {
+    let sh = &crate::i18n::current().shell_history;
+    platform_select(&sh.formats_unix, &sh.formats_windows, &sh.formats_unix)
+}
 
 /// Returns existing common shell-history files for the current platform.
 ///

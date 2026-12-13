@@ -169,9 +169,12 @@ impl CustomScript {
     #[must_use]
     pub(crate) fn toast_success(&self) -> String {
         format!(
-            "{} Copied '{}' result to clipboard!",
+            "{} {}",
             icons::CHECK,
-            self.name
+            crate::i18n::fmt1(
+                &crate::i18n::current().toasts.copied_script_result,
+                &self.name
+            )
         )
     }
 }

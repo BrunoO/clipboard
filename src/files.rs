@@ -158,10 +158,11 @@ pub(crate) fn parse_file_urls(serialized: &str) -> Option<Vec<String>> {
 /// Formats a user-facing confirmation toast for replaying file references.
 #[must_use]
 pub(crate) fn format_copy_toast(count: usize) -> String {
+    let tr = &crate::i18n::current().toasts;
     if count == 1 {
-        "Copied 1 file reference to clipboard".to_string()
+        tr.copied_files_one.clone()
     } else {
-        format!("Copied {count} file references to clipboard")
+        crate::i18n::fmt1(&tr.copied_files_plural, count)
     }
 }
 

@@ -38,11 +38,12 @@ pub(crate) enum HotkeyValidationError {
 
 impl HotkeyValidationError {
     #[must_use]
-    pub(crate) const fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> String {
+        let hk = &crate::i18n::current().hotkeys;
         match self {
-            Self::MissingModifier => "Shortcut must include at least one modifier key.",
-            Self::ReservedOsPaste => "Cannot bind the standard OS Paste shortcut (Cmd+V / Ctrl+V).",
-            Self::ConflictsWithOtherAction => "Shortcut conflicts with the other global shortcut.",
+            Self::MissingModifier => hk.validation_missing_modifier.clone(),
+            Self::ReservedOsPaste => hk.validation_reserved_paste.clone(),
+            Self::ConflictsWithOtherAction => hk.validation_conflicts.clone(),
         }
     }
 }
@@ -179,14 +180,11 @@ pub(crate) enum HotkeyParseError {
 impl HotkeyParseError {
     #[must_use]
     pub(crate) fn message(&self) -> String {
+        let hk = &crate::i18n::current().hotkeys;
         match self {
-            Self::InvalidFormat => "Invalid hotkey format".to_string(),
-            Self::RequiresAltGr(ch) => format!(
-                "Key '{ch}' requires AltGr on your current keyboard layout and cannot be used as a global hotkey. Try a letter, digit, or function key (e.g. Ctrl+Alt+V or Ctrl+F9)."
-            ),
-            Self::UnsupportedKey(ch) => format!(
-                "Key '{ch}' is not supported for global hotkeys on Windows. Try a letter, digit, or function key (e.g. Ctrl+Alt+V or Ctrl+F9)."
-            ),
+            Self::InvalidFormat => hk.parse_invalid_format.clone(),
+            Self::RequiresAltGr(ch) => crate::i18n::fmt1(&hk.parse_requires_altgr, ch),
+            Self::UnsupportedKey(ch) => crate::i18n::fmt1(&hk.parse_unsupported_key, ch),
         }
     }
 }
@@ -669,7 +667,8 @@ impl ParsedHotkey {
 
     /// Returns a soft warning if this global hotkey shadows an in-app or common OS shortcut.
     #[must_use]
-    pub(crate) fn soft_conflict_warning(&self) -> Option<&'static str> {
+    pub(crate) fn soft_conflict_warning(&self) -> Option<String> {
+        let hk = &crate::i18n::current().hotkeys;
         let primary = crate::platform::platform_select(
             Modifiers::META,
             Modifiers::CONTROL,
@@ -697,7 +696,7 @@ impl ParsedHotkey {
                     | Code::Digit9
             )
         {
-            return Some("Shadows an in-app shortcut (global hotkeys are grabbed system-wide).");
+            return Some(hk.warn_shadows_shortcut.clone());
         }
         if is_ctrl_only
             && matches!(
@@ -705,17 +704,13 @@ impl ParsedHotkey {
                 Code::KeyN | Code::KeyP | Code::KeyJ | Code::KeyK | Code::KeyD
             )
         {
-            return Some(
-                "Shadows an in-app navigation/delete shortcut (global hotkeys are grabbed system-wide).",
-            );
+            return Some(hk.warn_shadows_navigation.clone());
         }
         if is_primary_shift && self.key == Code::KeyM {
-            return Some(
-                "Shadows the in-app \"Paste next from here\" shortcut (global hotkeys are grabbed system-wide).",
-            );
+            return Some(hk.warn_shadows_paste_next.clone());
         }
         if is_primary_only && self.key == Code::Space {
-            return Some("May conflict with system Spotlight / input-source switching.");
+            return Some(hk.warn_spotlight.clone());
         }
         None
     }

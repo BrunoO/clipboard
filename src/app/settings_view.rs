@@ -427,9 +427,12 @@ impl ClipboardApp {
                 ui.ctx().request_repaint();
                 if saved {
                     self.show_toast(&format!(
-                        "{} Theme changed to {}",
+                        "{} {}",
                         icons::CHECK,
-                        selected_theme.display_name()
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().settings.theme_changed,
+                            selected_theme.display_name()
+                        )
                     ));
                 }
             }
@@ -483,9 +486,12 @@ impl ClipboardApp {
             self.settings.ui_mode = selected_ui_mode;
             if self.persist_settings() {
                 self.show_toast(&format!(
-                    "{} Interface mode set to {}",
+                    "{} {}",
                     icons::CHECK,
-                    selected_ui_mode.display_name()
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().settings.ui_mode_changed,
+                        selected_ui_mode.display_name()
+                    )
                 ));
             }
         }
@@ -582,9 +588,12 @@ impl ClipboardApp {
             self.settings.invisible_chars_mode = selected_invis;
             if self.persist_settings() {
                 self.show_toast(&format!(
-                    "{} Invisible characters: {}",
+                    "{} {}",
                     icons::CHECK,
-                    selected_invis.display_name()
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().settings.invisible_chars_changed,
+                        selected_invis.display_name()
+                    )
                 ));
             }
         }
@@ -625,7 +634,7 @@ impl ClipboardApp {
             {
                 ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new(format!("{} {warn}", icons::WARNING))
+                    egui::RichText::new(format!("{} {}", icons::WARNING, warn))
                         .color(crate::theme::warning_color(is_dark))
                         .size(10.5),
                 );
@@ -655,7 +664,7 @@ impl ClipboardApp {
             {
                 ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new(format!("{} {warn}", icons::WARNING))
+                    egui::RichText::new(format!("{} {}", icons::WARNING, warn))
                         .color(crate::theme::warning_color(is_dark))
                         .size(10.5),
                 );
@@ -676,8 +685,9 @@ impl ClipboardApp {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "{} Paste Next is paused because it matches Toggle Window. Record a different binding to re-enable it.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().settings.collision_paste_next
                 ))
                 .color(crate::theme::warning_color(is_dark))
                 .size(10.5),
@@ -687,8 +697,9 @@ impl ClipboardApp {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "{} Quick Transform is paused because it collides with another shortcut. Record a different binding to re-enable it.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().settings.collision_quick_transform
                 ))
                 .color(crate::theme::warning_color(is_dark))
                 .size(10.5),
@@ -698,7 +709,7 @@ impl ClipboardApp {
             if let Some(err) = &self.dialogs.hotkey_conflict_error {
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(format!("{} {err}", icons::WARNING))
+                    egui::RichText::new(format!("{} {}", icons::WARNING, err))
                         .color(crate::theme::warning_color(is_dark))
                         .size(10.5),
                 );
@@ -712,7 +723,15 @@ impl ClipboardApp {
             if let Some(t) = crate::transform::TextTransform::from_id(id) {
                 return (t.label().to_string(), false);
             }
-            return (format!("Unknown transform ({id})"), true);
+            return (
+                crate::i18n::fmt1(
+                    &crate::i18n::current()
+                        .settings
+                        .quick_transform_unknown_transform,
+                    id,
+                ),
+                true,
+            );
         }
         if let Some(filename) = spec.strip_prefix("script:") {
             if let Some(script) =
@@ -720,9 +739,23 @@ impl ClipboardApp {
                     s.filename == filename && s.target == crate::script::ScriptTarget::Text
                 })
             {
-                return (format!("Script: {}", script.name), false);
+                return (
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().settings.quick_transform_script_label,
+                        &script.name,
+                    ),
+                    false,
+                );
             }
-            return (format!("Missing script ({filename})"), true);
+            return (
+                crate::i18n::fmt1(
+                    &crate::i18n::current()
+                        .settings
+                        .quick_transform_missing_script,
+                    filename,
+                ),
+                true,
+            );
         }
         (
             crate::i18n::current().settings.quick_transform_none.clone(),
@@ -747,11 +780,31 @@ impl ClipboardApp {
                     s.filename == filename && s.target == crate::script::ScriptTarget::Image
                 })
             {
-                return (format!("Script: {}", script.name), false);
+                return (
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().settings.quick_transform_script_label,
+                        &script.name,
+                    ),
+                    false,
+                );
             }
-            return (format!("Missing script ({filename})"), true);
+            return (
+                crate::i18n::fmt1(
+                    &crate::i18n::current()
+                        .settings
+                        .quick_transform_missing_script,
+                    filename,
+                ),
+                true,
+            );
         }
-        (format!("Unknown ({spec})"), true)
+        (
+            crate::i18n::fmt1(
+                &crate::i18n::current().settings.quick_transform_unknown_spec,
+                spec,
+            ),
+            true,
+        )
     }
 
     fn render_quick_transform_settings_subsection(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -776,7 +829,7 @@ impl ClipboardApp {
         {
             ui.add_space(2.0);
             ui.label(
-                egui::RichText::new(format!("{} {warn}", icons::WARNING))
+                egui::RichText::new(format!("{} {}", icons::WARNING, warn))
                     .color(crate::theme::warning_color(is_dark))
                     .size(10.5),
             );
@@ -903,8 +956,9 @@ impl ClipboardApp {
         if is_missing {
             ui.label(
                 egui::RichText::new(format!(
-                    "{} The configured text transform is unavailable — select another.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().settings.text_transform_unavailable
                 ))
                 .color(crate::theme::warning_color(is_dark))
                 .size(10.5),
@@ -915,8 +969,12 @@ impl ClipboardApp {
             let (label, _) = self.quick_transform_text_display_label();
             if self.persist_settings() {
                 self.show_toast(&format!(
-                    "{} Quick Transform (text) set to {label}",
-                    icons::CHECK
+                    "{} {}",
+                    icons::CHECK,
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().settings.quick_transform_text_set,
+                        &label
+                    )
                 ));
             }
         }
@@ -969,8 +1027,9 @@ impl ClipboardApp {
         if is_missing {
             ui.label(
                 egui::RichText::new(format!(
-                    "{} The configured image script is unavailable — select another or None.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().settings.image_script_unavailable
                 ))
                 .color(crate::theme::warning_color(is_dark))
                 .size(10.5),
@@ -981,8 +1040,12 @@ impl ClipboardApp {
             let (label, _) = self.quick_transform_image_display_label();
             if self.persist_settings() {
                 self.show_toast(&format!(
-                    "{} Quick Transform (image) set to {label}",
-                    icons::CHECK
+                    "{} {}",
+                    icons::CHECK,
+                    crate::i18n::fmt1(
+                        &crate::i18n::current().settings.quick_transform_image_set,
+                        &label
+                    )
                 ));
             }
         }
@@ -1030,9 +1093,18 @@ impl ClipboardApp {
         action: crate::hotkey::HotkeyAction,
     ) {
         let hint = match action {
-            crate::hotkey::HotkeyAction::ToggleWindow => "e.g. Ctrl+Shift+V or Ctrl+ù",
-            crate::hotkey::HotkeyAction::PasteNext => "e.g. Cmd+Option+V or Ctrl+Alt+V",
-            crate::hotkey::HotkeyAction::QuickTransform => "e.g. Cmd+Option+T or Ctrl+Alt+T",
+            crate::hotkey::HotkeyAction::ToggleWindow => crate::i18n::current()
+                .settings
+                .manual_hotkey_hint_toggle
+                .as_str(),
+            crate::hotkey::HotkeyAction::PasteNext => crate::i18n::current()
+                .settings
+                .manual_hotkey_hint_paste_next
+                .as_str(),
+            crate::hotkey::HotkeyAction::QuickTransform => crate::i18n::current()
+                .settings
+                .manual_hotkey_hint_quick_transform
+                .as_str(),
         };
         let mut should_apply = false;
         let mut should_cancel = false;
@@ -1229,9 +1301,9 @@ impl ClipboardApp {
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(if is_recording {
-                    "Listening for a key combination…"
+                    crate::i18n::current().settings.listening_for_keys.as_str()
                 } else {
-                    "Click to record a new shortcut"
+                    crate::i18n::current().settings.click_to_record_new.as_str()
                 });
 
             if click_resp.clicked() && !is_recording {
@@ -1363,7 +1435,7 @@ impl ClipboardApp {
             let (hint_text, hint_color) = recording_hint.map_or_else(
                 || {
                     (
-                        "Esc to cancel · Backspace to clear",
+                        crate::i18n::current().settings.esc_to_cancel.as_str(),
                         crate::theme::text_secondary(is_dark),
                     )
                 },
@@ -1372,11 +1444,9 @@ impl ClipboardApp {
             ui.label(egui::RichText::new(hint_text).color(hint_color).size(10.5));
         } else {
             ui.label(
-                egui::RichText::new(
-                    "Click the box to record a shortcut, or use Type for manual entry",
-                )
-                .color(crate::theme::text_secondary(is_dark))
-                .size(10.0),
+                egui::RichText::new(crate::i18n::current().settings.click_box_to_record.as_str())
+                    .color(crate::theme::text_secondary(is_dark))
+                    .size(10.0),
             );
         }
     }
@@ -1388,8 +1458,9 @@ impl ClipboardApp {
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "{} Global shortcuts are unavailable in this session (for example, pure Wayland or OS hotkey manager initialization failed).",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().settings.global_shortcuts_unavailable
                 ))
                 .size(11.0)
                 .color(crate::theme::warning_color(is_dark)),
@@ -1418,8 +1489,12 @@ impl ClipboardApp {
                 };
                 ui.label(egui::RichText::new(icon).color(color));
                 ui.label(
-                    egui::RichText::new(format!("{}: {}", result.action.label(), result.hotkey))
-                        .color(color),
+                    egui::RichText::new(crate::i18n::fmt2(
+                        &crate::i18n::current().settings.registration_entry,
+                        result.action.label(),
+                        result.hotkey,
+                    ))
+                    .color(color),
                 );
                 if let Some(err) = &result.error {
                     ui.label(
@@ -1494,8 +1569,9 @@ impl ClipboardApp {
         self.cancel_recording_toggle_hotkey();
         if !saved {
             self.show_warning_toast(&format!(
-                "{} Shortcut cleared for this session, but the change could not be saved.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().settings.shortcut_not_saved
             ));
         }
     }
@@ -1531,7 +1607,7 @@ impl ClipboardApp {
         if let Err(err) = parsed
             .validate_binding_against(&[other_paste_next.as_ref(), other_quick_transform.as_ref()])
         {
-            let msg = err.message().to_string();
+            let msg = err.message();
             self.dialogs.hotkey_conflict_error = Some(msg.clone());
             self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
             if self.dialogs.recording_toggle_hotkey {
@@ -1548,17 +1624,20 @@ impl ClipboardApp {
         let saved = self.persist_settings();
         let registered = self.update_hotkeys_from_settings();
         if !registered {
-            let msg = format!(
-                "Could not register {} (may be in use by OS)",
-                self.settings.toggle_hotkey
+            let msg = crate::i18n::fmt1(
+                &crate::i18n::current().settings.shortcut_registration_failed,
+                &self.settings.toggle_hotkey,
             );
             self.dialogs.hotkey_conflict_error = Some(msg.clone());
             self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
         } else if saved {
             self.show_toast(&format!(
-                "{} Shortcut set to {}",
+                "{} {}",
                 icons::CHECK,
-                self.settings.toggle_hotkey
+                crate::i18n::fmt1(
+                    &crate::i18n::current().settings.shortcut_set,
+                    &self.settings.toggle_hotkey
+                )
             ));
         }
         self.cancel_recording_toggle_hotkey();
@@ -1588,8 +1667,9 @@ impl ClipboardApp {
         self.cancel_recording_paste_next_hotkey();
         if !saved {
             self.show_warning_toast(&format!(
-                "{} Shortcut cleared for this session, but the change could not be saved.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().settings.shortcut_not_saved
             ));
         }
     }
@@ -1625,7 +1705,7 @@ impl ClipboardApp {
         if let Err(err) = parsed
             .validate_binding_against(&[other_toggle.as_ref(), other_quick_transform.as_ref()])
         {
-            let msg = err.message().to_string();
+            let msg = err.message();
             self.dialogs.hotkey_conflict_error = Some(msg.clone());
             self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
             if self.dialogs.recording_paste_next_hotkey {
@@ -1646,17 +1726,20 @@ impl ClipboardApp {
         let saved = self.persist_settings();
         let registered = self.update_hotkeys_from_settings();
         if !registered {
-            let msg = format!(
-                "Could not register {} (may be in use by OS)",
-                self.settings.paste_next_hotkey
+            let msg = crate::i18n::fmt1(
+                &crate::i18n::current().settings.shortcut_registration_failed,
+                &self.settings.paste_next_hotkey,
             );
             self.dialogs.hotkey_conflict_error = Some(msg.clone());
             self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
         } else if saved {
             self.show_toast(&format!(
-                "{} Paste Next shortcut set to {}",
+                "{} {}",
                 icons::CHECK,
-                self.settings.paste_next_hotkey
+                crate::i18n::fmt1(
+                    &crate::i18n::current().settings.paste_next_shortcut_set,
+                    &self.settings.paste_next_hotkey
+                )
             ));
         }
         self.cancel_recording_paste_next_hotkey();
@@ -1686,8 +1769,9 @@ impl ClipboardApp {
         self.cancel_recording_quick_transform_hotkey();
         if !saved {
             self.show_warning_toast(&format!(
-                "{} Shortcut cleared for this session, but the change could not be saved.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().settings.shortcut_not_saved
             ));
         }
     }
@@ -1717,7 +1801,7 @@ impl ClipboardApp {
         if let Err(err) =
             parsed.validate_binding_against(&[other_toggle.as_ref(), other_paste_next.as_ref()])
         {
-            let msg = err.message().to_string();
+            let msg = err.message();
             self.dialogs.hotkey_conflict_error = Some(msg.clone());
             self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
             if self.dialogs.recording_quick_transform_hotkey {
@@ -1734,17 +1818,20 @@ impl ClipboardApp {
         let saved = self.persist_settings();
         let registered = self.update_hotkeys_from_settings();
         if !registered {
-            let msg = format!(
-                "Could not register {} (may be in use by OS)",
-                self.settings.quick_transform_hotkey
+            let msg = crate::i18n::fmt1(
+                &crate::i18n::current().settings.shortcut_registration_failed,
+                &self.settings.quick_transform_hotkey,
             );
             self.dialogs.hotkey_conflict_error = Some(msg.clone());
             self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
         } else if saved {
             self.show_toast(&format!(
-                "{} Quick Transform shortcut set to {}",
+                "{} {}",
                 icons::CHECK,
-                self.settings.quick_transform_hotkey
+                crate::i18n::fmt1(
+                    &crate::i18n::current().settings.quick_transform_shortcut_set,
+                    &self.settings.quick_transform_hotkey
+                )
             ));
         }
         self.cancel_recording_quick_transform_hotkey();
@@ -1851,9 +1938,17 @@ impl ClipboardApp {
                 Ok(()) => {
                     self.dialogs.autostart_status = Some(crate::platform::autostart_status());
                     let msg = if enabled {
-                        format!("{} CipherClipboard will start at logon", icons::CHECK)
+                        format!(
+                            "{} {}",
+                            icons::CHECK,
+                            crate::i18n::current().settings.autostart_enabled
+                        )
                     } else {
-                        format!("{} Start at logon disabled", icons::CHECK)
+                        format!(
+                            "{} {}",
+                            icons::CHECK,
+                            crate::i18n::current().settings.autostart_disabled
+                        )
                     };
                     self.show_toast(&msg);
                 }
@@ -1864,8 +1959,9 @@ impl ClipboardApp {
                         &format!("Failed to update Start at logon: {error}"),
                     );
                     self.show_warning_toast(&format!(
-                        "{} Could not update Start at logon: {error}",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(&crate::i18n::current().settings.autostart_error, &error)
                     ));
                 }
             }
@@ -1875,8 +1971,9 @@ impl ClipboardApp {
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "{} Disabled in Windows Startup settings — toggle on to re-enable.",
-                    icons::WARNING
+                    "{} {}",
+                    icons::WARNING,
+                    crate::i18n::current().settings.autostart_disabled_in_os
                 ))
                 .size(11.0)
                 .color(crate::theme::warning_color(is_dark)),
@@ -1900,8 +1997,9 @@ impl ClipboardApp {
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(format!(
-                "{} macOS note: Direct auto-paste and Paste Next require Accessibility permissions in System Settings > Privacy & Security > Accessibility.\nNote: When running via terminal, grant permission to your terminal app as well.",
-                icons::WARNING
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().settings.macos_accessibility_note
             ))
             .size(11.0)
             .color(crate::theme::warning_color(is_dark)),
@@ -1969,9 +2067,13 @@ impl ClipboardApp {
             match self.db.prune_by_size(max_bytes) {
                 Ok(deleted) if deleted > 0 => match self.db.vacuum() {
                     Ok(()) => self.show_toast(&format!(
-                        "{} Pruned {deleted} older item(s) to fit {}",
+                        "{} {}",
                         icons::CHECK,
-                        format_max_db_size_mb(limit_mb)
+                        crate::i18n::fmt2(
+                            &crate::i18n::current().settings.pruned_items,
+                            deleted,
+                            format_max_db_size_mb(limit_mb)
+                        )
                     )),
                     Err(err) => {
                         crate::logging::log_message(
@@ -1979,8 +2081,12 @@ impl ClipboardApp {
                             &format!("Failed to compact database after pruning: {err}"),
                         );
                         self.show_warning_toast(&format!(
-                            "{} Pruned {deleted} older item(s), but could not compact the database.",
-                            icons::WARNING
+                            "{} {}",
+                            icons::WARNING,
+                            crate::i18n::fmt1(
+                                &crate::i18n::current().settings.pruned_no_compact,
+                                deleted
+                            )
                         ));
                     }
                 },
@@ -1991,6 +2097,7 @@ impl ClipboardApp {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn render_security_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {
@@ -2083,9 +2190,12 @@ impl ClipboardApp {
         ui.add_space(10.0);
 
         let vault_subtitle = format!(
-            "clipboard_history.db · {} · {} entries",
-            super::format_byte_size(self.dialogs.db_size_bytes),
-            self.items.len()
+            "clipboard_history.db · {}",
+            crate::i18n::fmt2(
+                &crate::i18n::current().settings.vault_summary,
+                super::format_byte_size(self.dialogs.db_size_bytes),
+                self.items.len()
+            )
         );
         Self::settings_card(ui, is_dark, |ui| {
             Self::settings_card_header(
@@ -2110,11 +2220,9 @@ impl ClipboardApp {
                 .color(crate::theme::text_primary(is_dark)),
         );
         ui.label(
-            egui::RichText::new(
-                "Record which application each item was copied from and show it on cards as `via <app>`. The app name is stored encrypted in the vault, never leaves your device, and cannot be detected on Wayland.",
-            )
-            .size(10.5)
-            .color(crate::theme::text_secondary(is_dark)),
+            egui::RichText::new(&crate::i18n::current().settings.source_app_blurb)
+                .size(10.5)
+                .color(crate::theme::text_secondary(is_dark)),
         );
 
         let mut record = self.settings.record_source_app;
@@ -2215,11 +2323,9 @@ impl ClipboardApp {
             }
         } else {
             ui.label(
-                egui::RichText::new(
-                    "OCR is not available on this platform; only QR indexing runs here.",
-                )
-                .size(10.5)
-                .color(crate::theme::text_secondary(is_dark)),
+                egui::RichText::new(&crate::i18n::current().settings.ocr_unavailable_note)
+                    .size(10.5)
+                    .color(crate::theme::text_secondary(is_dark)),
             );
         }
 
@@ -2265,8 +2371,9 @@ impl ClipboardApp {
             |ui| {
                 if ui
                     .button(format!("{} {}", icons::DATABASE, s.export_btn))
-                    .on_hover_text(format!(
-                        "Export a consistent encrypted SQLCipher backup.\nRestore requires the original encryption key on the target machine.\n{key_hint}"
+                    .on_hover_text(crate::i18n::fmt1(
+                        &crate::i18n::current().settings.export_backup_tooltip,
+                        key_hint,
                     ))
                     .clicked()
                 {
@@ -2290,9 +2397,7 @@ impl ClipboardApp {
             |ui| {
                 if ui
                     .button(format!("{} {}", icons::ARROWS_CLOCKWISE, s.restore_btn))
-                    .on_hover_text(
-                        "Replace current history from an encrypted backup on next restart. A pre-restore backup is created automatically before applying.",
-                    )
+                    .on_hover_text(&crate::i18n::current().settings.restore_backup_tooltip)
                     .clicked()
                 {
                     do_restore = true;
@@ -2309,7 +2414,7 @@ impl ClipboardApp {
             ui,
             is_dark,
             &s.keyring_label,
-            Some("Service `cipherclipboard`, account `db_encryption_key`"),
+            Some(&crate::i18n::current().settings.keyring_service_account),
             136.0,
             |ui| {
                 if ui
@@ -2354,9 +2459,9 @@ impl ClipboardApp {
             let permissions_degraded =
                 key_storage_mode == crate::crypto::KeyStorageMode::LocalFileFallbackDegraded;
             let warning = if permissions_degraded {
-                "Keyring fallback active, but key file permissions could not be restricted (Windows ACL hardening failed or USERNAME/USERDOMAIN was unavailable). Unlock the keyring and restart to migrate the key."
+                &crate::i18n::current().settings.keyring_fallback_degraded
             } else {
-                "Keyring fallback active: the encryption key is stored in a restricted local file (.encryption_key) because the OS Keyring was unavailable."
+                &crate::i18n::current().settings.keyring_fallback_active
             };
             let color = if permissions_degraded {
                 crate::theme::error_color(is_dark)
@@ -2483,7 +2588,11 @@ impl ClipboardApp {
                 {
                     self.copy_plain_text(
                         &path_str,
-                        &format!("{} Copied log path to clipboard!", icons::CHECK),
+                        &format!(
+                            "{} {}",
+                            icons::CHECK,
+                            crate::i18n::current().settings.copied_log_path
+                        ),
                     );
                 }
             });
@@ -2526,13 +2635,17 @@ impl ClipboardApp {
             let loaded_count = self.script_registry.scripts().len();
             let err_count = self.script_registry.errors().len();
             ui.label(
-                egui::RichText::new(format!(
-                    "Loaded: {loaded_count} script(s){}",
+                egui::RichText::new(crate::i18n::fmt2(
+                    &crate::i18n::current().settings.scripts_loaded,
+                    loaded_count,
                     if err_count > 0 {
-                        format!(" · {err_count} error(s)")
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().settings.scripts_error_suffix,
+                            err_count,
+                        )
                     } else {
                         String::new()
-                    }
+                    },
                 ))
                 .size(11.0)
                 .color(crate::theme::text_secondary(is_dark)),
@@ -2541,7 +2654,9 @@ impl ClipboardApp {
             for script in self.script_registry.scripts() {
                 let badge = match script.target {
                     crate::script::ScriptTarget::Text => script.category.label(),
-                    crate::script::ScriptTarget::Image => "Image",
+                    crate::script::ScriptTarget::Image => {
+                        crate::i18n::current().settings.script_target_image.as_str()
+                    }
                 };
                 ui.label(
                     egui::RichText::new(format!(
@@ -2584,32 +2699,41 @@ impl ClipboardApp {
                 let errs = self.script_registry.errors().len();
                 if errs > 0 {
                     self.show_warning_toast(&format!(
-                        "{} Loaded {count} script(s) with {errs} error(s).",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt2(
+                            &crate::i18n::current().settings.scripts_loaded_with_errors,
+                            count,
+                            errs
+                        )
                     ));
                 } else {
                     self.show_toast(&format!(
-                        "{} Reloaded {count} custom script(s)!",
-                        icons::CHECK
+                        "{} {}",
+                        icons::CHECK,
+                        crate::i18n::fmt1(&crate::i18n::current().settings.scripts_reloaded, count)
                     ));
                 }
             }
 
             if ui
                 .button(&s.scripts_restore_demo)
-                .on_hover_text(
-                    "Write the bundled demo scripts (filter_errors.rhai, black_and_white.rhai) and reload",
-                )
+                .on_hover_text(&crate::i18n::current().settings.restore_demo_tooltip)
                 .clicked()
             {
                 match self.script_registry.restore_demo_script() {
                     Ok(_) => self.show_toast(&format!(
-                        "{} Restored bundled demo scripts!",
-                        icons::CHECK
+                        "{} {}",
+                        icons::CHECK,
+                        crate::i18n::current().settings.scripts_demo_restored
                     )),
                     Err(e) => self.show_warning_toast(&format!(
-                        "{} Failed to restore demo scripts: {e}",
-                        icons::WARNING
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().settings.scripts_demo_restore_failed,
+                            &e
+                        )
                     )),
                 }
             }
@@ -2635,8 +2759,9 @@ impl ClipboardApp {
                 self.copy_plain_text(
                     dir_str,
                     &format!(
-                        "{} Copied transforms folder path to clipboard!",
-                        icons::CHECK
+                        "{} {}",
+                        icons::CHECK,
+                        crate::i18n::current().settings.copied_transforms_path
                     ),
                 );
             }
@@ -2648,9 +2773,9 @@ impl ClipboardApp {
         let mut open_picker = false;
         Self::settings_card(ui, is_dark, |ui| {
             Self::settings_card_header(ui, is_dark, icons::TERMINAL, &s.shell_history_title, None);
-            let title = format!(
-                "Pin from {} history",
-                crate::platform::SHELL_HISTORY_DESCRIPTION
+            let title = crate::i18n::fmt1(
+                &crate::i18n::current().settings.pin_from_history_title,
+                crate::platform::shell_history_description(),
             );
             Self::settings_row(
                 ui,
@@ -2665,9 +2790,7 @@ impl ClipboardApp {
                             icons::TERMINAL,
                             s.shell_history_open_picker
                         ))
-                        .on_hover_text(
-                            "Open the shell history picker to search and pin reusable commands.",
-                        )
+                        .on_hover_text(&crate::i18n::current().settings.shell_picker_tooltip)
                         .clicked()
                     {
                         open_picker = true;
@@ -2689,10 +2812,9 @@ impl ClipboardApp {
                 is_dark,
                 icons::INFO,
                 &s.about_title,
-                Some(concat!(
-                    "Version ",
+                Some(&crate::i18n::fmt1(
+                    &crate::i18n::current().settings.about_subtitle,
                     env!("CARGO_PKG_VERSION"),
-                    " · Developer-centric encrypted clipboard & snippet vault (SQLCipher AES-256)."
                 )),
             );
             Self::settings_row(

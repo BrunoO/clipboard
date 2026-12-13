@@ -92,25 +92,15 @@ pub(crate) enum HistoryImportError {
 
 impl std::fmt::Display for HistoryImportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io => write!(f, "Could not read the selected history file."),
-            Self::FileTooLarge => write!(
-                f,
-                "The selected history file exceeds the 8 MiB import limit."
-            ),
-            Self::TooManyCommands => write!(
-                f,
-                "The selected file contains more than 20,000 commands. Choose a smaller history file."
-            ),
-            Self::CommandTooLarge => write!(
-                f,
-                "A history entry exceeds the 64 KiB command limit. No commands were imported."
-            ),
-            Self::InvalidCommand => write!(
-                f,
-                "The selected history file contains an invalid command entry. No commands were imported."
-            ),
-        }
+        let sh = &crate::i18n::current().shell_history;
+        let msg = match self {
+            Self::Io => &sh.import_error_io,
+            Self::FileTooLarge => &sh.import_error_too_large,
+            Self::TooManyCommands => &sh.import_error_too_many,
+            Self::CommandTooLarge => &sh.import_error_command_too_large,
+            Self::InvalidCommand => &sh.import_error_invalid,
+        };
+        write!(f, "{msg}")
     }
 }
 
