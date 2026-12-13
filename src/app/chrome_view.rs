@@ -154,7 +154,11 @@ impl ClipboardApp {
         let ch = &crate::i18n::current().chrome;
         ui.menu_button("⋯", |ui| {
             if ui
-                .button(format!("{} {}", icons::SLIDERS, ch.minimal_switch_full))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::SLIDERS,
+                    &ch.minimal_switch_full,
+                ))
                 .clicked()
             {
                 self.settings.ui_mode = crate::settings::UiMode::Full;
@@ -184,7 +188,11 @@ impl ClipboardApp {
             }
             ui.separator();
             if ui
-                .button(format!("{} {}", icons::LOCK, ch.minimal_new_secret))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::LOCK,
+                    &ch.minimal_new_secret,
+                ))
                 .on_hover_text(crate::platform::new_secret_shortcut_tooltip())
                 .clicked()
             {
@@ -192,14 +200,22 @@ impl ClipboardApp {
                 ui.close();
             }
             if ui
-                .button(format!("{} {}", icons::KEY, ch.minimal_password_forge))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::KEY,
+                    &ch.minimal_password_forge,
+                ))
                 .clicked()
             {
                 self.active_view = ActiveView::Generator;
                 ui.close();
             }
             if ui
-                .button(format!("{} {}", icons::GEAR, ch.minimal_preferences))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::GEAR,
+                    &ch.minimal_preferences,
+                ))
                 .clicked()
             {
                 self.active_view = ActiveView::Settings;
@@ -207,7 +223,7 @@ impl ClipboardApp {
             }
             ui.separator();
             if ui
-                .button(format!("{} {}", icons::POWER, ch.minimal_quit))
+                .button(icons::button_label_job(ui, icons::POWER, &ch.minimal_quit))
                 .on_hover_text(crate::platform::quit_shortcut_tooltip())
                 .clicked()
             {
@@ -846,12 +862,9 @@ fn render_view_toggle_button(
 ) -> bool {
     let ch = &crate::i18n::current().chrome;
     let response = if is_active {
-        ui.small_button(format!(
-            "{} {}",
-            icons::CLOCK_COUNTER_CLOCKWISE,
-            ch.history_button
-        ))
-        .on_hover_text(&ch.back_to_history_tooltip)
+        let label = icons::button_label_job(ui, icons::CLOCK_COUNTER_CLOCKWISE, &ch.history_button);
+        ui.small_button(label)
+            .on_hover_text(&ch.back_to_history_tooltip)
     } else {
         ui.small_button(icons::button_icon(inactive_icon))
             .on_hover_text(inactive_tooltip)

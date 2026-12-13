@@ -54,7 +54,11 @@ impl ClipboardApp {
                     ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(format!("{} {}", icons::ARROW_LEFT, gen_tr.back_button))
+                            .button(icons::button_label_job(
+                                ui,
+                                icons::ARROW_LEFT,
+                                &gen_tr.back_button,
+                            ))
                             .on_hover_text(&gen_tr.back_tooltip)
                             .clicked()
                         {
@@ -161,7 +165,7 @@ impl ClipboardApp {
                 }
 
                 if ui
-                    .button(format!("{} {}", icons::COPY, gen_tr.copy))
+                    .button(icons::button_label_job(ui, icons::COPY, &gen_tr.copy))
                     .clicked()
                 {
                     self.copy_generated_password(ctx, false);
@@ -169,7 +173,11 @@ impl ClipboardApp {
 
                 let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
                 if ui
-                    .button(format!("{} {}", icons::ARROWS_CLOCKWISE, gen_tr.regenerate))
+                    .button(icons::button_label_job(
+                        ui,
+                        icons::ARROWS_CLOCKWISE,
+                        &gen_tr.regenerate,
+                    ))
                     .on_hover_text(crate::i18n::fmt1(&gen_tr.regenerate_tooltip, modifier))
                     .clicked()
                 {
@@ -177,7 +185,11 @@ impl ClipboardApp {
                 }
 
                 if ui
-                    .button(format!("{} {}", icons::LOCK, gen_tr.save_secret))
+                    .button(icons::button_label_job(
+                        ui,
+                        icons::LOCK,
+                        &gen_tr.save_secret,
+                    ))
                     .on_hover_text(&gen_tr.save_secret_tooltip)
                     .clicked()
                 {
@@ -322,39 +334,75 @@ impl ClipboardApp {
         });
     }
 
-    /// Renders a full-width slider with a visible rail so it is recognizable as draggable.
-    fn render_generator_slider(
+    /// Renders a slider and editable value control without letting either exceed the row.
+    fn render_generator_slider_controls(
         ui: &mut egui::Ui,
         is_dark: bool,
         value: &mut usize,
-        range: std::ops::RangeInclusive<usize>,
+        min: usize,
+        max: usize,
         suffix: &str,
     ) -> bool {
-        let width = ui.available_width().max(160.0);
+        const VALUE_CONTROL_WIDTH: f32 = 96.0;
+        const MIN_SLIDER_WIDTH: f32 = 48.0;
+        let slider_width =
+            (ui.available_width() - VALUE_CONTROL_WIDTH - ui.spacing().item_spacing.x)
+                .max(MIN_SLIDER_WIDTH);
+
         ui.scope(|ui| {
             crate::theme::style_slider(ui, is_dark);
-            ui.spacing_mut().slider_width = width;
-            ui.add(egui::Slider::new(value, range).suffix(suffix))
-                .changed()
+            ui.spacing_mut().slider_width = slider_width;
+            let mut changed = ui
+                .add(egui::Slider::new(value, min..=max).show_value(false))
+                .changed();
+            changed |= ui
+                .add(egui::DragValue::new(value).range(min..=max).suffix(suffix))
+                .changed();
+            changed
         })
         .inner
+    }
+
+    /// Renders the setting label and slider on one row when there is room, otherwise wraps
+    /// the controls so the value remains visible in narrow windows.
+    fn render_generator_slider_row(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        label: &str,
+        value: &mut usize,
+        min: usize,
+        max: usize,
+        suffix: &str,
+    ) -> bool {
+        const INLINE_ROW_MIN_WIDTH: f32 = 460.0;
+
+        if ui.available_width() >= INLINE_ROW_MIN_WIDTH {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(label).color(crate::theme::text_primary(is_dark)));
+                Self::render_generator_slider_controls(ui, is_dark, value, min, max, suffix)
+            })
+            .inner
+        } else {
+            ui.label(egui::RichText::new(label).color(crate::theme::text_primary(is_dark)));
+            ui.horizontal(|ui| {
+                Self::render_generator_slider_controls(ui, is_dark, value, min, max, suffix)
+            })
+            .inner
+        }
     }
 
     fn render_generator_password_options(&mut self, ui: &mut egui::Ui, is_dark: bool) -> bool {
         let gen_tr = &crate::i18n::current().generator;
         let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(&gen_tr.length).color(crate::theme::text_primary(is_dark)),
-            );
-            changed |= Self::render_generator_slider(
-                ui,
-                is_dark,
-                &mut self.password_gen.config.length,
-                8..=64,
-                &gen_tr.chars_suffix,
-            );
-        });
+        changed |= Self::render_generator_slider_row(
+            ui,
+            is_dark,
+            &gen_tr.length,
+            &mut self.password_gen.config.length,
+            8,
+            64,
+            &gen_tr.chars_suffix,
+        );
         ui.add_space(6.0);
         ui.separator();
         changed |= Self::settings_toggle_row(
@@ -404,16 +452,15 @@ impl ClipboardApp {
 
         let gen_tr = &crate::i18n::current().generator;
         let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&gen_tr.words).color(crate::theme::text_primary(is_dark)));
-            changed |= Self::render_generator_slider(
-                ui,
-                is_dark,
-                &mut self.password_gen.config.word_count,
-                4..=10,
-                &gen_tr.words_suffix,
-            );
-        });
+        changed |= Self::render_generator_slider_row(
+            ui,
+            is_dark,
+            &gen_tr.words,
+            &mut self.password_gen.config.word_count,
+            4,
+            10,
+            &gen_tr.words_suffix,
+        );
         ui.add_space(6.0);
         ui.separator();
         ui.horizontal(|ui| {

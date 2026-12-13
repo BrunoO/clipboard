@@ -238,10 +238,10 @@ impl ClipboardApp {
         if let Some(cells) = crate::transform::extract_form_mode_cells(item) {
             let count = cells.len();
             if ui
-                .button(format!(
-                    "{} {}",
+                .button(icons::button_label_job(
+                    ui,
                     icons::STACK,
-                    crate::i18n::fmt1(&card.menu_form_queue, count)
+                    &crate::i18n::fmt1(&card.menu_form_queue, count),
                 ))
                 .on_hover_text(&card.menu_form_queue_tooltip)
                 .clicked()
@@ -1146,7 +1146,7 @@ impl ClipboardApp {
                 .on_hover_text(&card.copy_tooltip)
                 .clicked()
         } else {
-            ui.small_button(format!("{} {}", icons::COPY, card.copy))
+            ui.small_button(icons::button_label_job(ui, icons::COPY, &card.copy))
                 .on_hover_text(&card.copy_tooltip)
                 .clicked()
         };
@@ -1283,7 +1283,11 @@ impl ClipboardApp {
         let card = &crate::i18n::current().card;
         let mut action = if item.kind == ItemKind::Url
             && ui
-                .small_button(format!("{} {}", icons::ARROW_SQUARE_OUT, card.open))
+                .small_button(icons::button_label_job(
+                    ui,
+                    icons::ARROW_SQUARE_OUT,
+                    &card.open,
+                ))
                 .on_hover_text(&card.open_link_tooltip)
                 .clicked()
         {
@@ -1299,7 +1303,11 @@ impl ClipboardApp {
             == Some(crate::code::CodeLanguage::Json);
         if is_json
             && ui
-                .small_button(format!("{} {}", icons::BRACKETS_CURLY, card.prettify))
+                .small_button(icons::button_label_job(
+                    ui,
+                    icons::BRACKETS_CURLY,
+                    &card.prettify,
+                ))
                 .on_hover_text(&card.prettify_json_tooltip)
                 .clicked()
         {
@@ -1314,7 +1322,7 @@ impl ClipboardApp {
 
         if crate::transform::has_strippable_formatting(item)
             && ui
-                .small_button(format!("{} {}", icons::FILE_TEXT, card.raw))
+                .small_button(icons::button_label_job(ui, icons::FILE_TEXT, &card.raw))
                 .on_hover_text(&card.raw_tooltip)
                 .clicked()
         {
@@ -1329,7 +1337,11 @@ impl ClipboardApp {
         if item.kind == ItemKind::Image
             && crate::platform::supports_image_ocr()
             && ui
-                .small_button(format!("{} {}", icons::FILE_TEXT, card.extract_text))
+                .small_button(icons::button_label_job(
+                    ui,
+                    icons::FILE_TEXT,
+                    &card.extract_text,
+                ))
                 .on_hover_text(&card.extract_text_tooltip)
                 .clicked()
         {
@@ -1338,7 +1350,11 @@ impl ClipboardApp {
 
         if item.kind == ItemKind::Image
             && ui
-                .small_button(format!("{} {}", icons::MAGNIFYING_GLASS, card.scan_qr))
+                .small_button(icons::button_label_job(
+                    ui,
+                    icons::MAGNIFYING_GLASS,
+                    &card.scan_qr,
+                ))
                 .on_hover_text(&card.scan_qr_tooltip)
                 .clicked()
         {
@@ -1488,7 +1504,11 @@ impl ClipboardApp {
                         _ => card.prettify_json_tooltip.as_str(),
                     };
                     if ui
-                        .small_button(format!("{} {}", icons::BRACKETS_CURLY, card.prettify))
+                        .small_button(icons::button_label_job(
+                            ui,
+                            icons::BRACKETS_CURLY,
+                            &card.prettify,
+                        ))
                         .on_hover_text(hover)
                         .clicked()
                     {
@@ -2066,10 +2086,10 @@ impl ClipboardApp {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .small_button(format!(
-                            "{} {}",
+                        .small_button(icons::button_label_job(
+                            ui,
                             icons::ARROW_SQUARE_OUT,
-                            crate::i18n::current().card.open
+                            &crate::i18n::current().card.open,
                         ))
                         .on_hover_text(&crate::i18n::current().card.open_link_tooltip)
                         .clicked()

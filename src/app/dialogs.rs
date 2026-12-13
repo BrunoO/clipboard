@@ -276,11 +276,15 @@ impl ClipboardApp {
                         *is_open = false;
                     }
 
-                    let confirm_btn = egui::Button::new(
-                        egui::RichText::new(format!("{} {}", icons::TRASH, spec.confirm_label))
-                            .color(egui::Color32::WHITE),
-                    )
-                    .fill(egui::Color32::from_rgb(220, 53, 69));
+                    let confirm_label = icons::label_job(
+                        icons::TRASH,
+                        false,
+                        spec.confirm_label,
+                        14.0,
+                        egui::Color32::WHITE,
+                    );
+                    let confirm_btn =
+                        egui::Button::new(confirm_label).fill(egui::Color32::from_rgb(220, 53, 69));
 
                     if ui.add_sized([btn_width, btn_height], confirm_btn).clicked() {
                         confirmed = true;
@@ -359,10 +363,10 @@ impl ClipboardApp {
                     if ui
                         .add_sized(
                             [btn_width, btn_height],
-                            egui::Button::new(format!(
-                                "{} {}",
+                            egui::Button::new(icons::button_label_job(
+                                ui,
                                 icons::CHECK,
-                                crate::i18n::current().dialogs.got_it
+                                &crate::i18n::current().dialogs.got_it,
                             )),
                         )
                         .clicked()
@@ -443,7 +447,8 @@ impl ClipboardApp {
                     self.dialogs.editing_annotation_id = None;
                 }
 
-                let save_btn = egui::Button::new(format!("{} {}", icons::CHECK, dlg.save));
+                let save_label = icons::button_label_job(ui, icons::CHECK, &dlg.save);
+                let save_btn = egui::Button::new(save_label);
                 let save_clicked = ui.add_sized([btn_width, btn_height], save_btn).clicked();
                 if save_clicked || save_shortcut {
                     let label = self.dialogs.annotation_label_input.clone();
@@ -616,8 +621,12 @@ impl ClipboardApp {
             let save_clicked = ui
                 .add_enabled(
                     can_save,
-                    egui::Button::new(format!("{} {}", icons::LOCK, dlg.new_secret_save))
-                        .min_size(egui::vec2(btn_width, btn_height)),
+                    egui::Button::new(icons::button_label_job(
+                        ui,
+                        icons::LOCK,
+                        &dlg.new_secret_save,
+                    ))
+                    .min_size(egui::vec2(btn_width, btn_height)),
                 )
                 .on_hover_text(&dlg.new_secret_save_tooltip)
                 .clicked();

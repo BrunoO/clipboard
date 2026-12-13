@@ -102,6 +102,33 @@ pub(crate) fn button_icon(codepoint: &'static str) -> egui::RichText {
     outlined(codepoint).size(BUTTON_ICON_SIZE)
 }
 
+/// Builds an icon-and-label job for a button using that button's text size, with both
+/// runs vertically centered and inheriting the button's enabled/hovered text color.
+pub(crate) fn button_label_job(ui: &egui::Ui, codepoint: &str, text: &str) -> LayoutJob {
+    // `Button::small()` changes button padding, not the text style: egui still uses
+    // `TextStyle::Button` for both regular and small buttons.
+    let text_font = ui.style().text_styles[&egui::TextStyle::Button].clone();
+    let centered_format = |font_id| TextFormat {
+        font_id,
+        color: Color32::PLACEHOLDER,
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    job.append(
+        codepoint,
+        0.0,
+        centered_format(FontId::new(
+            text_font.size * LABEL_ICON_SCALE,
+            FontFamily::Name(FONT_FAMILY_OUTLINED.into()),
+        )),
+    );
+    job.append(&format!(" {text}"), 0.0, centered_format(text_font));
+    job
+}
+
 /// Builds a [`LayoutJob`] combining a Material icon (explicitly `filled` or `outlined`)
 /// followed by a space and proportional label text, vertically centered.
 pub(crate) fn label_job(

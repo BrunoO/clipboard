@@ -17,11 +17,13 @@ impl ClipboardApp {
 
         let card = &crate::i18n::current().card;
         if item.kind != ItemKind::Files {
+            let workbench_label =
+                crate::i18n::fmt1(&card.open_workbench, crate::platform::PRIMARY_MODIFIER_NAME);
             if ui
-                .button(format!(
-                    "{} {}",
+                .button(icons::button_label_job(
+                    ui,
                     icons::SLIDERS,
-                    crate::i18n::fmt1(&card.open_workbench, crate::platform::PRIMARY_MODIFIER_NAME)
+                    &workbench_label,
                 ))
                 .on_hover_text(&card.open_workbench_tooltip)
                 .clicked()
@@ -68,25 +70,37 @@ impl ClipboardApp {
         let card = &crate::i18n::current().card;
         let ocr_clicked = crate::platform::supports_image_ocr()
             && ui
-                .button(format!("{} {}", icons::FILE_TEXT, card.extract_text))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::FILE_TEXT,
+                    &card.extract_text,
+                ))
                 .on_hover_text(&card.extract_text_tooltip)
                 .clicked();
         let qr_clicked = ui
-            .button(format!("{} {}", icons::MAGNIFYING_GLASS, card.scan_qr))
+            .button(icons::button_label_job(
+                ui,
+                icons::MAGNIFYING_GLASS,
+                &card.scan_qr,
+            ))
             .on_hover_text(&card.scan_qr_tooltip)
             .clicked();
         let reindex_clicked = ui
-            .button(format!(
-                "{} {}",
+            .button(icons::button_label_job(
+                ui,
                 icons::ARROWS_CLOCKWISE,
-                card.reindex_image
+                &card.reindex_image,
             ))
             .on_hover_text(&card.reindex_image_tooltip)
             .clicked();
         let has_derived_text = item.ocr_text.is_some() || !item.qr_payloads.is_empty();
         let forget_clicked = has_derived_text
             && ui
-                .button(format!("{} {}", icons::TRASH, card.forget_image_text))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::TRASH,
+                    &card.forget_image_text,
+                ))
                 .on_hover_text(&card.forget_image_text_tooltip)
                 .clicked();
 
@@ -121,7 +135,8 @@ impl ClipboardApp {
         if !image_scripts.is_empty() {
             ui.menu_button(&card.image_scripts, |ui| {
                 for script in image_scripts {
-                    let resp = ui.button(format!("{} {}", icons::CODE, script.name));
+                    let label = icons::button_label_job(ui, icons::CODE, &script.name);
+                    let resp = ui.button(label);
                     let clicked = resp.clicked();
                     resp.on_hover_ui(|ui| {
                         ui.set_max_width(320.0);
@@ -259,7 +274,8 @@ impl ClipboardApp {
         const MAX_HOVER_PREVIEW_BYTES: usize = 32_768;
         let card = &crate::i18n::current().card;
 
-        let resp = ui.button(format!("{} {}", icons::CODE, script.name));
+        let label = icons::button_label_job(ui, icons::CODE, &script.name);
+        let resp = ui.button(label);
         let clicked = resp.clicked();
 
         resp.on_hover_ui(|ui| {
@@ -430,11 +446,17 @@ impl ClipboardApp {
             }
 
             if is_secret {
-                let reveal_label = if is_revealed {
-                    format!("{} {}", icons::EYE_SLASH, card.menu_mask_content)
+                let reveal_icon = if is_revealed {
+                    icons::EYE_SLASH
                 } else {
-                    format!("{} {}", icons::EYE, card.menu_reveal_content)
+                    icons::EYE
                 };
+                let reveal_text = if is_revealed {
+                    &card.menu_mask_content
+                } else {
+                    &card.menu_reveal_content
+                };
+                let reveal_label = icons::button_label_job(ui, reveal_icon, reveal_text);
                 if ui.button(reveal_label).clicked() {
                     ui.close();
                     action = ItemAction::ToggleRevealSecret(item.id);
@@ -442,18 +464,23 @@ impl ClipboardApp {
             }
         }
 
-        let pin_label = if item.is_pinned {
-            format!("{} {}", icons::PUSH_PIN, card.menu_unpin)
+        let pin_text = if item.is_pinned {
+            &card.menu_unpin
         } else {
-            format!("{} {}", icons::PUSH_PIN, card.menu_pin)
+            &card.menu_pin
         };
+        let pin_label = icons::button_label_job(ui, icons::PUSH_PIN, pin_text);
         if ui.button(pin_label).clicked() {
             ui.close();
             action = ItemAction::TogglePin(item.id);
         }
 
         if ui
-            .button(format!("{} {}", icons::PENCIL, card.menu_edit_annotation))
+            .button(icons::button_label_job(
+                ui,
+                icons::PENCIL,
+                &card.menu_edit_annotation,
+            ))
             .clicked()
         {
             ui.close();
@@ -467,7 +494,7 @@ impl ClipboardApp {
     fn render_transform_menu_footer_actions(ui: &mut egui::Ui, item: &ClipboardItem) -> ItemAction {
         let card = &crate::i18n::current().card;
         let copy_action = if ui
-            .button(format!("{} {}", icons::COPY, card.menu_copy))
+            .button(icons::button_label_job(ui, icons::COPY, &card.menu_copy))
             .clicked()
         {
             ui.close();
@@ -477,7 +504,7 @@ impl ClipboardApp {
         };
 
         if ui
-            .button(format!("{} {}", icons::TRASH, card.menu_delete))
+            .button(icons::button_label_job(ui, icons::TRASH, &card.menu_delete))
             .clicked()
         {
             ui.close();

@@ -221,8 +221,9 @@ impl ClipboardApp {
         active_view: &mut ActiveView,
     ) {
         let wb = &crate::i18n::current().workbench;
+        let back_label = icons::button_label_job(ui, icons::ARROW_LEFT, &wb.back);
         if ui
-            .small_button(format!("{} {}", icons::ARROW_LEFT, wb.back))
+            .small_button(back_label)
             .on_hover_text(&wb.back_tooltip)
             .clicked()
         {
@@ -249,7 +250,7 @@ impl ClipboardApp {
         ui.add_enabled_ui(can_finalize, |ui| {
             ui.menu_button("▾", |ui| {
                 if ui
-                    .button(format!("{} {}", icons::COPY, wb.copy_stay_open))
+                    .button(icons::button_label_job(ui, icons::COPY, &wb.copy_stay_open))
                     .clicked()
                 {
                     ui.close();
@@ -257,10 +258,10 @@ impl ClipboardApp {
                 }
                 let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
                 if ui
-                    .button(format!(
-                        "{} {}",
+                    .button(icons::button_label_job(
+                        ui,
                         icons::CHECK,
-                        crate::i18n::fmt1(&wb.copy_and_close, mod_name)
+                        &crate::i18n::fmt1(&wb.copy_and_close, mod_name),
                     ))
                     .clicked()
                 {
@@ -269,7 +270,11 @@ impl ClipboardApp {
                 }
                 ui.separator();
                 if ui
-                    .button(format!("{} {}", icons::DATABASE, wb.save_as_new))
+                    .button(icons::button_label_job(
+                        ui,
+                        icons::DATABASE,
+                        &wb.save_as_new,
+                    ))
                     .clicked()
                 {
                     ui.close();
@@ -278,12 +283,9 @@ impl ClipboardApp {
             });
 
             let accent = crate::theme::accent_color(is_dark);
-            let copy_btn = egui::Button::new(
-                egui::RichText::new(format!("{} {}", icons::COPY, wb.copy))
-                    .size(11.5)
-                    .color(egui::Color32::WHITE),
-            )
-            .fill(accent);
+            let copy_label =
+                icons::label_job(icons::COPY, false, &wb.copy, 11.5, egui::Color32::WHITE);
+            let copy_btn = egui::Button::new(copy_label).fill(accent);
             if ui.add(copy_btn).on_hover_text(&wb.copy_tooltip).clicked() {
                 self.finalize_workbench_copy(ctx, false);
             }
@@ -429,7 +431,8 @@ impl ClipboardApp {
             } else {
                 (icons::EYE, wb.reveal.as_str())
             };
-            if ui.small_button(format!("{icon} {label}")).clicked() {
+            let reveal_label = icons::button_label_job(ui, icon, label);
+            if ui.small_button(reveal_label).clicked() {
                 self.workbench.toggle_reveal_secret();
             }
         }
@@ -449,12 +452,10 @@ impl ClipboardApp {
 
     fn render_workbench_reload_button(&mut self, ui: &mut egui::Ui, item_id: i64) {
         let wb = &crate::i18n::current().workbench;
+        let reload_label =
+            icons::button_label_job(ui, icons::ARROWS_CLOCKWISE, &wb.reload_original);
         if !ui
-            .small_button(format!(
-                "{} {}",
-                icons::ARROWS_CLOCKWISE,
-                wb.reload_original
-            ))
+            .small_button(reload_label)
             .on_hover_text(&wb.reload_original_tooltip)
             .clicked()
         {
@@ -969,7 +970,11 @@ impl ClipboardApp {
                             .color(crate::theme::accent_color(is_dark)),
                         );
                     } else if ui
-                        .button(format!("{} {}", icons::FILE_TEXT, wb.ocr_extract_button))
+                        .button(icons::button_label_job(
+                            ui,
+                            icons::FILE_TEXT,
+                            &wb.ocr_extract_button,
+                        ))
                         .clicked()
                     {
                         self.workbench.status = WorkbenchStatus::OcrRunning;

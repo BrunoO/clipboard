@@ -216,7 +216,11 @@ impl ClipboardApp {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(format!("{} {}", icons::ARROW_LEFT, s.back_button))
+                            .button(icons::button_label_job(
+                                ui,
+                                icons::ARROW_LEFT,
+                                &s.back_button,
+                            ))
                             .on_hover_text(&s.back_tooltip)
                             .clicked()
                         {
@@ -2007,20 +2011,20 @@ impl ClipboardApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui
-                .small_button(format!(
-                    "{} {}",
+                .small_button(icons::button_label_job(
+                    ui,
                     icons::SHIELD_CHECK,
-                    crate::i18n::current().settings.permission_prompt
+                    &crate::i18n::current().settings.permission_prompt,
                 ))
                 .clicked()
             {
                 crate::platform::prompt_auto_paste_permission();
             }
             if ui
-                .small_button(format!(
-                    "{} {}",
+                .small_button(icons::button_label_job(
+                    ui,
                     icons::ARROW_SQUARE_OUT,
-                    crate::i18n::current().settings.permission_open_settings
+                    &crate::i18n::current().settings.permission_open_settings,
                 ))
                 .clicked()
             {
@@ -2262,7 +2266,11 @@ impl ClipboardApp {
 
         ui.horizontal(|ui| {
             if ui
-                .button(format!("{} {}", icons::TRASH, s.clear_source_apps_btn))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::TRASH,
+                    &s.clear_source_apps_btn,
+                ))
                 .on_hover_text(&s.clear_source_apps_tooltip)
                 .clicked()
             {
@@ -2349,7 +2357,11 @@ impl ClipboardApp {
 
         ui.horizontal(|ui| {
             if ui
-                .button(format!("{} {}", icons::TRASH, s.clear_image_index_btn))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::TRASH,
+                    &s.clear_image_index_btn,
+                ))
                 .on_hover_text(&s.clear_image_index_tooltip)
                 .clicked()
             {
@@ -2370,7 +2382,7 @@ impl ClipboardApp {
             136.0,
             |ui| {
                 if ui
-                    .button(format!("{} {}", icons::DATABASE, s.export_btn))
+                    .button(icons::button_label_job(ui, icons::DATABASE, &s.export_btn))
                     .on_hover_text(crate::i18n::fmt1(
                         &crate::i18n::current().settings.export_backup_tooltip,
                         key_hint,
@@ -2396,7 +2408,11 @@ impl ClipboardApp {
             136.0,
             |ui| {
                 if ui
-                    .button(format!("{} {}", icons::ARROWS_CLOCKWISE, s.restore_btn))
+                    .button(icons::button_label_job(
+                        ui,
+                        icons::ARROWS_CLOCKWISE,
+                        &s.restore_btn,
+                    ))
                     .on_hover_text(&crate::i18n::current().settings.restore_backup_tooltip)
                     .clicked()
                 {
@@ -2418,7 +2434,11 @@ impl ClipboardApp {
             136.0,
             |ui| {
                 if ui
-                    .button(format!("{} {}", icons::SHIELD_CHECK, s.keyring_info_btn))
+                    .button(icons::button_label_job(
+                        ui,
+                        icons::SHIELD_CHECK,
+                        &s.keyring_info_btn,
+                    ))
                     .clicked()
                 {
                     self.settings.keyring_explanation_shown = false;
@@ -2437,7 +2457,7 @@ impl ClipboardApp {
             136.0,
             |ui| {
                 if ui
-                    .button(format!("{} {}", icons::TRASH, s.clear_all_btn))
+                    .button(icons::button_label_job(ui, icons::TRASH, &s.clear_all_btn))
                     .clicked()
                 {
                     self.dialogs.show_clear_confirm_dialog = true;
@@ -2565,7 +2585,11 @@ impl ClipboardApp {
                 if ui
                     .add_enabled(
                         open_enabled,
-                        egui::Button::new(format!("{} {}", icons::ARROW_SQUARE_OUT, s.open_folder)),
+                        egui::Button::new(icons::button_label_job(
+                            ui,
+                            icons::ARROW_SQUARE_OUT,
+                            &s.open_folder,
+                        )),
                     )
                     .on_hover_text(&s.open_log_folder_tooltip)
                     .clicked()
@@ -2581,7 +2605,7 @@ impl ClipboardApp {
                 if ui
                     .add_enabled(
                         copy_enabled,
-                        egui::Button::new(format!("{} {}", icons::COPY, s.copy_path)),
+                        egui::Button::new(icons::button_label_job(ui, icons::COPY, &s.copy_path)),
                     )
                     .on_hover_text(&s.copy_log_path_tooltip)
                     .clicked()
@@ -2739,7 +2763,11 @@ impl ClipboardApp {
             }
 
             if ui
-                .button(format!("{} {}", icons::ARROW_SQUARE_OUT, s.open_folder))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::ARROW_SQUARE_OUT,
+                    &s.open_folder,
+                ))
                 .on_hover_text(&s.open_transforms_folder_tooltip)
                 .clicked()
             {
@@ -2752,7 +2780,11 @@ impl ClipboardApp {
             }
 
             if ui
-                .button(format!("{} {}", icons::COPY, s.copy_folder_path))
+                .button(icons::button_label_job(
+                    ui,
+                    icons::COPY,
+                    &s.copy_folder_path,
+                ))
                 .on_hover_text(&s.copy_transforms_folder_tooltip)
                 .clicked()
             {
@@ -2785,10 +2817,10 @@ impl ClipboardApp {
                 164.0,
                 |ui| {
                     if ui
-                        .button(format!(
-                            "{} {}",
+                        .button(icons::button_label_job(
+                            ui,
                             icons::TERMINAL,
-                            s.shell_history_open_picker
+                            &s.shell_history_open_picker,
                         ))
                         .on_hover_text(&crate::i18n::current().settings.shell_picker_tooltip)
                         .clicked()
@@ -2825,10 +2857,10 @@ impl ClipboardApp {
                 138.0,
                 |ui| {
                     if ui
-                        .button(format!(
-                            "{} {}",
+                        .button(icons::button_label_job(
+                            ui,
                             icons::ARROW_SQUARE_OUT,
-                            crate::i18n::current().settings.github_button
+                            &crate::i18n::current().settings.github_button,
                         ))
                         .clicked()
                     {

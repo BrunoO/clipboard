@@ -876,36 +876,29 @@ fn render_card_action_button(
         );
     } else if !awaiting_confirm {
         let accent = crate::theme::accent_color(is_dark);
-        let (btn_text, btn_stroke, text_color) = if potentially_sensitive {
+        let (btn_icon, btn_text, btn_stroke, text_color) = if potentially_sensitive {
             let warn = crate::theme::warning_color(is_dark);
             (
-                format!(
-                    "{} {}",
-                    icons::WARNING,
-                    crate::i18n::current().shell_history.pin_button_warning
-                ),
+                icons::WARNING,
+                crate::i18n::current()
+                    .shell_history
+                    .pin_button_warning
+                    .as_str(),
                 egui::Stroke::new(1.0, warn),
                 warn,
             )
         } else {
             (
-                format!(
-                    "{} {}",
-                    icons::PUSH_PIN,
-                    crate::i18n::current().shell_history.pin_button
-                ),
+                icons::PUSH_PIN,
+                crate::i18n::current().shell_history.pin_button.as_str(),
                 egui::Stroke::new(1.0, accent.gamma_multiply(0.65)),
                 accent,
             )
         };
-        let button = egui::Button::new(
-            egui::RichText::new(btn_text)
-                .size(11.5)
-                .strong()
-                .color(text_color),
-        )
-        .corner_radius(crate::theme::pill_rounding())
-        .stroke(btn_stroke);
+        let button_label = icons::label_job(btn_icon, false, btn_text, 11.5, text_color);
+        let button = egui::Button::new(button_label)
+            .corner_radius(crate::theme::pill_rounding())
+            .stroke(btn_stroke);
         if ui.add(button).clicked() {
             if potentially_sensitive {
                 state.pending_sensitive_confirm = Some(index);
