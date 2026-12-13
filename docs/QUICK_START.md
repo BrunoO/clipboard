@@ -72,6 +72,11 @@ Windows/Linux. By default it starts with the newest item; you can set a starting
 item with the **Next** control on a card. You can change this shortcut in
 **Settings → Global Shortcuts**.
 
+To paste a multi-line text entry line by line, open its `⋯` menu and choose
+**Form Mode: Queue N values for Paste Next**. Each line is queued in order;
+blank lines advance the sequence without pasting. The same mode also works with
+spreadsheet cells and tabular entries.
+
 ## 5. Explore when you are ready
 
 - **Minimal Mode** gives you a compact search-and-paste window.

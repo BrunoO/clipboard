@@ -7,6 +7,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Added
+- **Form Mode for multiline text:** Queue an ordinary multi-line text entry as one value per line and paste the lines sequentially with **Paste Next**.
+
 ## [0.9.0] - 2026-12-13
 
 ### Added

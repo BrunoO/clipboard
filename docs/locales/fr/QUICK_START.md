@@ -33,6 +33,8 @@ Cette carte de démarrage est elle-même épinglée. Gardez-la comme aide-mémoi
 
 Utilisez **Coller suivant** (`⌘⌥V` sur macOS ou `Ctrl+Alt+V` sur Windows/Linux) pour parcourir l'historique sans ouvrir la fenêtre. Par défaut il commence au plus récent ; vous pouvez définir le point de départ avec le contrôle **NEXT** sur une carte.
 
+Pour coller une entrée de texte multiligne ligne par ligne, ouvrez son menu `⋯` et choisissez **Mode Formulaire : mettre N valeurs en file pour Coller suivant**. Les lignes sont mises en file dans l'ordre ; les lignes vides font avancer la séquence sans rien coller. Ce mode fonctionne aussi avec les cellules d'un tableur et les entrées tabulaires.
+
 ## 5. Aller plus loin
 
 - **Mode Minimaliste :** Une vue compacte recherche + liste dense.

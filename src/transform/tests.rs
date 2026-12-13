@@ -659,7 +659,7 @@ fn test_excel_single_column_applicability_uses_is_excel_flag() {
 }
 
 #[test]
-fn test_extract_form_mode_cells_preserves_empty_cells() {
+fn test_extract_form_mode_preserves_empty_values_across_sources() {
     let make_item = |kind: ItemKind, content: &str, is_excel: bool| ClipboardItem {
         id: 41,
         kind,
@@ -701,11 +701,37 @@ fn test_extract_form_mode_cells_preserves_empty_cells() {
         Some(vec!["A".to_string(), String::new(), "C".to_string()])
     );
 
-    // Plain non-Excel text and Secrets are rejected
+    // Ordinary multiline text becomes one queued value per line, preserving blank lines.
     assert_eq!(
         extract_form_mode_cells(&make_item(ItemKind::Text, "hello\nworld", false)),
+        Some(vec!["hello".to_string(), "world".to_string()])
+    );
+    assert_eq!(
+        extract_form_mode_cells(&make_item(ItemKind::Text, "first\n\nthird\n", false)),
+        Some(vec![
+            "first".to_string(),
+            String::new(),
+            "third".to_string()
+        ])
+    );
+    assert_eq!(
+        extract_form_mode_cells(&make_item(ItemKind::Text, "single line", false)),
         None
     );
+    assert_eq!(
+        extract_form_mode_cells(&make_item(ItemKind::Code, "let x = 1\nprintln!(x)", false)),
+        None
+    );
+    let oversized_list = (0..=MAX_FORM_MODE_VALUES)
+        .map(|index| format!("value-{index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        extract_form_mode_cells(&make_item(ItemKind::Text, &oversized_list, false)),
+        None
+    );
+
+    // Secrets remain excluded from Form Mode.
     assert_eq!(
         extract_form_mode_cells(&make_item(ItemKind::Secret, "a\tb\tc", false)),
         None

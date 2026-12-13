@@ -1,4 +1,4 @@
-//! Id-based LIFO / FIFO Paste Stack state machine and sequential Form Mode cell queue.
+//! Id-based LIFO / FIFO Paste Stack state machine and sequential Form Mode value queue.
 
 use std::collections::VecDeque;
 
@@ -23,7 +23,7 @@ struct InFlightPaste {
     secret_to_clear: Option<zeroize::Zeroizing<String>>,
 }
 
-/// Transient cell-by-cell queue for sequential Form Mode pasting from a spreadsheet row/table.
+/// Transient value queue for sequential Form Mode pasting from text lines or table cells.
 #[derive(Debug, Clone)]
 pub(crate) struct FormCellQueue {
     pub(crate) source_item_id: i64,
@@ -34,7 +34,7 @@ pub(crate) struct FormCellQueue {
     submitted_index: usize,
 }
 
-/// Outcome of requesting the next cell from an active Form Mode queue.
+/// Outcome of requesting the next value from an active Form Mode queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FormCellStep {
     /// Submit this non-empty cell text with the assigned sequence number.
@@ -53,7 +53,7 @@ pub(crate) enum PastedReconciliation {
     },
 }
 
-/// Id-based LIFO / FIFO Paste Stack state machine (§7), with optional Form Mode cell queue.
+/// Id-based LIFO / FIFO Paste Stack state machine (§7), with an optional Form Mode value queue.
 #[derive(Debug, Default)]
 pub(crate) struct PasteStackState {
     pub(crate) next_marker: Option<i64>,
@@ -65,7 +65,7 @@ pub(crate) struct PasteStackState {
 }
 
 impl PasteStackState {
-    /// Arms sequential Form Mode on `source_item_id` with an ordered list of cells.
+    /// Arms sequential Form Mode on `source_item_id` with an ordered list of values.
     pub(crate) fn start_form_queue(&mut self, source_item_id: i64, cells: Vec<String>) {
         if cells.len() < 2 {
             return;
@@ -87,7 +87,7 @@ impl PasteStackState {
             .retain(|entry| !matches!(entry.target, InFlightTarget::FormCell { .. }));
     }
 
-    /// Skips the current Form Mode cell (useful when a web form omits an optional field).
+    /// Skips the current Form Mode value (useful when a web form omits an optional field).
     pub(crate) fn skip_form_cell(&mut self) {
         let Some(q) = self.form_queue.as_mut() else {
             return;
@@ -100,7 +100,7 @@ impl PasteStackState {
         }
     }
 
-    /// Resets Form Mode back to the first cell (`1/N`).
+    /// Resets Form Mode back to the first value (`1/N`).
     pub(crate) fn reset_form_queue(&mut self) {
         if let Some(q) = self.form_queue.as_mut() {
             q.next_index = 0;
@@ -110,7 +110,7 @@ impl PasteStackState {
             .retain(|entry| !matches!(entry.target, InFlightTarget::FormCell { .. }));
     }
 
-    /// Returns `(source_item_id, current_1_based, total, next_cell_preview)` when Form Mode is active.
+    /// Returns `(source_item_id, current_1_based, total, next_value_preview)` when Form Mode is active.
     #[must_use]
     pub(crate) fn form_queue_status(&self) -> Option<(i64, usize, usize, &str)> {
         let q = self.form_queue.as_ref()?;
@@ -289,7 +289,7 @@ impl PasteStackState {
     }
 
     /// Reconciles a `Failed { seq }` outcome: removes the in-flight entry and rolls back
-    /// `submitted_index` for Form Mode cells so the cell can be retried.
+    /// `submitted_index` for Form Mode values so the value can be retried.
     pub(crate) fn on_failed(&mut self, seq: u64) -> bool {
         let Some(idx) = self.in_flight.iter().position(|e| e.seq == seq) else {
             return false;

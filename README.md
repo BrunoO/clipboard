@@ -39,7 +39,7 @@ Open the `⋯` menu on any text clipboard card to copy a transformed version wit
   * **Prepare Table for AI:** Converts copied TSV (Excel/Sheets/SQL), CSV, or semicolon-separated rows into a clean Markdown pipe table.
   * **Add Line Numbers:** Prefixes each line with right-aligned 1-based line numbers (`1: ...`) so you can reference exact lines in an AI chat.
 * **Excel / Table** *(emerald **Table** `R×C` card badge for copied spreadsheets/TSV, plus native Excel clipboard detection on macOS & Windows)*:
-  * **Sequential Form Mode (Paste Next):** From any copied Excel row/column or table card (`⋯` or right-click → **Form Mode: Queue N cells for Paste Next**), step through individual cells one by one in any web form, CRM, or ERP using your **Paste Next** shortcut (`Cmd+Option+V` / `Ctrl+Alt+V`). Empty cells advance cleanly without pasting to preserve column-to-field alignment, with inline `Skip` / `Reset` / `×` controls.
+  * **Sequential Form Mode (Paste Next):** From a multi-line text entry, copied Excel row/column, or table card (`⋯` or right-click → **Form Mode: Queue N values for Paste Next**), step through lines or cells one by one in any web form, CRM, or ERP using your **Paste Next** shortcut (`Cmd+Option+V` / `Ctrl+Alt+V`). Empty lines or cells advance without pasting; inline `Skip` / `Reset` / `×` controls are available.
   * **From Excel / Tabular:** **Transpose (Rows ↔ Columns)**, **Trim & Clean Cells** (strips NBSP/zero-width chars and collapses extra whitespace per cell while preserving quoted multiline cells), and **Deduplicate Rows** — including single-row TSV and single-column Excel selections.
   * **To Excel & Power Query:** **List → Excel Column**, **List → Excel Row** (from comma-, semicolon-, or newline-separated lists), **Markdown Table → Excel** (outputs clean tab-separated cells ready to paste directly into Excel), and **Table → Power Query `#table`** (converts copied TSV/CSV tables into typed M `#table(type table [...], { ... })` literals).
 * **Power BI (DAX & Power Query):**
@@ -64,6 +64,8 @@ Prompt** card in CipherClipboard. To contribute a script, see
 ## Paste Stack ("Paste Next")
 
 Press the global **Paste Next** shortcut (`Cmd+Option+V` on macOS, `Ctrl+Alt+V` on Windows/Linux — customizable or clearable in **Settings → Global Shortcuts**) to paste history entries sequentially into your focused app without showing the CipherClipboard window:
+
+For a multi-line text item or tabular entry, choose **Form Mode: Queue N values for Paste Next** from its `⋯` menu to paste each line or cell sequentially.
 
 * **LIFO ↓ (default):** Starts on your newest entry (`↓ NEXT`) and steps downward to older entries.
 * **FIFO ↑:** Place the marker on any older entry (1-click hover arrow on a card, right-click → **Paste next from here**, or `Cmd/Ctrl+Shift+M` on the selected card) to paste upward (`↑ NEXT`) back to the newest entry, then automatically return to **LIFO ↓**.

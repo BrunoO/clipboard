@@ -2887,7 +2887,7 @@ impl ClipboardApp {
                     if text.len() > crate::monitor::MAX_TEXT_LENGTH {
                         crate::logging::log_message(
                             "WARN",
-                            "Paste Next Form Mode skipped oversized cell",
+                            "Paste Next Form Mode skipped oversized value",
                         );
                         self.paste_stack.on_failed(seq);
                         self.paste_stack.skip_form_cell();

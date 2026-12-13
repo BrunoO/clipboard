@@ -1,4 +1,4 @@
-//! Excel / Table TSV & Markdown parsing, spreadsheet transforms, and Form Mode cell extraction.
+//! Excel / Table TSV & Markdown parsing, spreadsheet transforms, and Form Mode value extraction.
 
 use super::cleanup::strip_invisible_and_normalize_newlines;
 use super::{TransformError, TransformOutput};
@@ -205,14 +205,15 @@ fn parse_excel_grid_normalized(
     None
 }
 
-/// Maximum number of cells accepted into a sequential Form Mode Paste Next queue.
-pub(crate) const MAX_FORM_MODE_CELLS: usize = 500;
+/// Maximum number of values accepted into a sequential Form Mode Paste Next queue.
+pub(crate) const MAX_FORM_MODE_VALUES: usize = 500;
 
-/// Extracts an ordered list of cells (preserving empty cells for column-to-field alignment)
-/// from a clipboard item for sequential Form Mode pasting via Paste Next.
+/// Extracts ordered values from a clipboard item for sequential Form Mode pasting via Paste Next.
 ///
 /// Supports single-row TSV, multi-row TSV/CSV/semicolon tables (flattened row-by-row),
-/// and single-column native Excel copies (`item.is_excel`).
+/// single-column native Excel copies (`item.is_excel`), and ordinary multiline text (one
+/// value per line). Empty table cells and text lines are preserved so they advance the form
+/// cursor without pasting.
 #[must_use]
 pub(crate) fn extract_form_mode_cells(item: &ClipboardItem) -> Option<Vec<String>> {
     if matches!(
@@ -243,11 +244,16 @@ pub(crate) fn extract_form_mode_cells(item: &ClipboardItem) -> Option<Vec<String
             lines.pop();
         }
         lines
+    } else if item.kind == ItemKind::Text {
+        // For ordinary text, the user explicitly opts into line-by-line pasting from the
+        // card menu. Preserve blank lines as empty values; `PasteStackState` advances past
+        // them without writing to the clipboard.
+        normalized.lines().map(ToString::to_string).collect()
     } else {
         return None;
     };
 
-    if cells.len() < 2 || cells.len() > MAX_FORM_MODE_CELLS {
+    if cells.len() < 2 || cells.len() > MAX_FORM_MODE_VALUES {
         return None;
     }
     Some(cells)
