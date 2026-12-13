@@ -322,6 +322,24 @@ impl ClipboardApp {
         });
     }
 
+    /// Renders a full-width slider with a visible rail so it is recognizable as draggable.
+    fn render_generator_slider(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        value: &mut usize,
+        range: std::ops::RangeInclusive<usize>,
+        suffix: &str,
+    ) -> bool {
+        let width = ui.available_width().max(160.0);
+        ui.scope(|ui| {
+            crate::theme::style_slider(ui, is_dark);
+            ui.spacing_mut().slider_width = width;
+            ui.add(egui::Slider::new(value, range).suffix(suffix))
+                .changed()
+        })
+        .inner
+    }
+
     fn render_generator_password_options(&mut self, ui: &mut egui::Ui, is_dark: bool) -> bool {
         let gen_tr = &crate::i18n::current().generator;
         let mut changed = false;
@@ -329,12 +347,13 @@ impl ClipboardApp {
             ui.label(
                 egui::RichText::new(&gen_tr.length).color(crate::theme::text_primary(is_dark)),
             );
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut self.password_gen.config.length, 8..=64)
-                        .suffix(gen_tr.chars_suffix.as_str()),
-                )
-                .changed();
+            changed |= Self::render_generator_slider(
+                ui,
+                is_dark,
+                &mut self.password_gen.config.length,
+                8..=64,
+                &gen_tr.chars_suffix,
+            );
         });
         ui.add_space(6.0);
         ui.separator();
@@ -387,12 +406,13 @@ impl ClipboardApp {
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&gen_tr.words).color(crate::theme::text_primary(is_dark)));
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut self.password_gen.config.word_count, 4..=10)
-                        .suffix(gen_tr.words_suffix.as_str()),
-                )
-                .changed();
+            changed |= Self::render_generator_slider(
+                ui,
+                is_dark,
+                &mut self.password_gen.config.word_count,
+                4..=10,
+                &gen_tr.words_suffix,
+            );
         });
         ui.add_space(6.0);
         ui.separator();

@@ -361,6 +361,41 @@ pub(crate) const fn selection_fill(is_dark: bool) -> Color32 {
     )
 }
 
+/// Background fill for slider rails, kept distinct from card and button fills so the
+/// draggable track stays visible in both themes.
+#[must_use]
+pub(crate) const fn slider_rail_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(72, 72, 78)
+    } else {
+        Color32::from_rgb(226, 226, 231)
+    }
+}
+
+/// Styles the current `Ui` so a slider shows a visible rail, a contrasting handle, and
+/// an accent trailing fill from the rail start to the handle.
+pub(crate) fn style_slider(ui: &mut egui::Ui, is_dark: bool) {
+    let visuals = ui.visuals_mut();
+    visuals.slider_trailing_fill = true;
+    visuals.widgets.inactive.bg_fill = slider_rail_fill(is_dark);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(
+        1.0_f32,
+        if is_dark {
+            Color32::from_rgb(174, 174, 178)
+        } else {
+            Color32::from_rgb(142, 142, 147)
+        },
+    );
+    visuals.widgets.inactive.fg_stroke = Stroke::new(
+        1.0_f32,
+        if is_dark {
+            Color32::from_rgb(206, 206, 210)
+        } else {
+            Color32::from_rgb(110, 110, 115)
+        },
+    );
+}
+
 /// Selection foreground stroke for egui visuals (also used as selected text color in `TextEdit`).
 #[must_use]
 pub(crate) const fn selection_stroke(is_dark: bool) -> Stroke {
@@ -979,6 +1014,15 @@ pub(crate) fn render_segmented_tab(
 mod tests {
     use super::*;
     use crate::db::ItemKind;
+
+    #[test]
+    fn test_slider_rail_stays_visible_on_cards_and_panels() {
+        for is_dark in [true, false] {
+            let rail = slider_rail_fill(is_dark);
+            assert_ne!(rail, card_fill(is_dark, false));
+            assert_ne!(rail, panel_background(is_dark));
+        }
+    }
 
     #[test]
     fn test_theme_palette_colors_dark_and_light() {
