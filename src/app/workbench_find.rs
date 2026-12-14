@@ -20,7 +20,7 @@ pub(crate) enum SpecialCharKind {
 
 impl SpecialCharKind {
     /// Ordered list of items shown in the `+ Special` quick-insert menu.
-    pub(crate) const PICKER_ITEMS: &'static [Self] = &[
+    pub(crate) const PICKER_ITEMS: &[Self] = &[
         Self::Newline,
         Self::Crlf,
         Self::Tab,

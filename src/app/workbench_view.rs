@@ -1196,9 +1196,7 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::same(8));
 
         frame.show(ui, |ui| {
-            // Toolbar
             self.render_workbench_output_toolbar(ui, is_dark);
-
             ui.add_space(6.0);
 
             if self.workbench.is_ocr_pending() {
@@ -1206,85 +1204,92 @@ impl ClipboardApp {
             } else if self.workbench.is_secret && !self.workbench.reveal_secret {
                 Self::render_workbench_secret_mask(ui, is_dark);
             } else {
-                if self.workbench.find.open {
-                    self.render_workbench_find_replace_bar(ui, is_dark);
-                    ui.add_space(6.0);
-                }
-
-                let wrap_output = self.workbench.wrap_output;
-                let monospace_output = self.workbench.monospace_output;
-                let highlight_ranges: Vec<Range<usize>> = if self.workbench.find.open {
-                    self.workbench
-                        .refresh_find_matches()
-                        .map(<[Range<usize>]>::to_vec)
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                let active_match = self.workbench.find.active_match;
-
-                let scroll_max_h = (ui.available_height() - 28.0).max(120.0);
-                let resp = egui::ScrollArea::both()
-                    .id_salt("workbench_output_scroll")
-                    .max_height(scroll_max_h)
-                    .show(ui, |ui| {
-                        let base = egui::TextEdit::multiline(self.workbench.editor_buffer_mut())
-                            .desired_rows(12)
-                            .desired_width(f32::INFINITY)
-                            .clip_text(!wrap_output);
-                        let edit = if monospace_output {
-                            base.code_editor()
-                        } else {
-                            base
-                        };
-                        if highlight_ranges.is_empty() {
-                            ui.add(edit)
-                        } else {
-                            let mut layouter =
-                                |ui: &egui::Ui, string: &dyn egui::TextBuffer, wrap_width: f32| {
-                                    let font_id = if monospace_output {
-                                        ui.style()
-                                            .text_styles
-                                            .get(&egui::TextStyle::Monospace)
-                                            .cloned()
-                                            .unwrap_or_else(|| egui::FontId::monospace(12.0))
-                                    } else {
-                                        ui.style()
-                                            .text_styles
-                                            .get(&egui::TextStyle::Body)
-                                            .cloned()
-                                            .unwrap_or_else(|| egui::FontId::proportional(12.0))
-                                    };
-                                    let effective_wrap = if wrap_output {
-                                        wrap_width
-                                    } else {
-                                        f32::INFINITY
-                                    };
-                                    let job = build_highlighted_editor_job(
-                                        string.as_str(),
-                                        &highlight_ranges,
-                                        active_match,
-                                        font_id,
-                                        effective_wrap,
-                                        is_dark,
-                                    );
-                                    ui.fonts_mut(|f| f.layout_job(job))
-                                };
-                            ui.add(edit.layouter(&mut layouter))
-                        }
-                    })
-                    .inner;
-                if resp.changed() {
-                    self.workbench.sync_draft_from_editor();
-                }
-                if resp.lost_focus() {
-                    self.workbench.commit_draft();
-                }
+                self.render_workbench_output_editor(ui, is_dark);
             }
 
             ui.add_space(6.0);
             self.render_workbench_status_bar(ui, is_dark);
         });
+    }
+
+    fn editor_font_id(ui: &egui::Ui, monospace_output: bool) -> egui::FontId {
+        if monospace_output {
+            ui.style()
+                .text_styles
+                .get(&egui::TextStyle::Monospace)
+                .cloned()
+                .unwrap_or_else(|| egui::FontId::monospace(12.0))
+        } else {
+            ui.style()
+                .text_styles
+                .get(&egui::TextStyle::Body)
+                .cloned()
+                .unwrap_or_else(|| egui::FontId::proportional(12.0))
+        }
+    }
+
+    fn render_workbench_output_editor(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        if self.workbench.find.open {
+            self.render_workbench_find_replace_bar(ui, is_dark);
+            ui.add_space(6.0);
+        }
+
+        let wrap_output = self.workbench.wrap_output;
+        let monospace_output = self.workbench.monospace_output;
+        let highlight_ranges: Vec<Range<usize>> = if self.workbench.find.open {
+            self.workbench
+                .refresh_find_matches()
+                .map(<[Range<usize>]>::to_vec)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let active_match = self.workbench.find.active_match;
+
+        let scroll_max_h = (ui.available_height() - 28.0).max(120.0);
+        let resp = egui::ScrollArea::both()
+            .id_salt("workbench_output_scroll")
+            .max_height(scroll_max_h)
+            .show(ui, |ui| {
+                let base = egui::TextEdit::multiline(self.workbench.editor_buffer_mut())
+                    .desired_rows(12)
+                    .desired_width(f32::INFINITY)
+                    .clip_text(!wrap_output);
+                let edit = if monospace_output {
+                    base.code_editor()
+                } else {
+                    base
+                };
+                if highlight_ranges.is_empty() {
+                    return ui.add(edit);
+                }
+                let mut layouter =
+                    |ui: &egui::Ui, string: &dyn egui::TextBuffer, wrap_width: f32| {
+                        let font_id = Self::editor_font_id(ui, monospace_output);
+                        let effective_wrap = if wrap_output {
+                            wrap_width
+                        } else {
+                            f32::INFINITY
+                        };
+                        let job = build_highlighted_editor_job(
+                            string.as_str(),
+                            &highlight_ranges,
+                            active_match,
+                            font_id,
+                            effective_wrap,
+                            is_dark,
+                        );
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
+                ui.add(edit.layouter(&mut layouter))
+            })
+            .inner;
+        if resp.changed() {
+            self.workbench.sync_draft_from_editor();
+        }
+        if resp.lost_focus() {
+            self.workbench.commit_draft();
+        }
     }
 
     fn render_workbench_secret_mask(ui: &mut egui::Ui, is_dark: bool) {
