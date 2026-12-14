@@ -963,13 +963,28 @@ pub(crate) fn show_startup_error_dialog(message: &str) {
     let _ = message;
 }
 
+#[cfg_attr(
+    not(any(all(target_os = "windows", not(debug_assertions)), test)),
+    allow(dead_code)
+)]
+fn format_panic_error_dialog_message(summary: &str, log_path: Option<&std::path::Path>) -> String {
+    let display_path = log_path.map_or_else(
+        || "%LOCALAPPDATA%\\cipherclipboard\\app.log".to_string(),
+        |path| resolve_user_visible_path(path).display().to_string(),
+    );
+    format!(
+        "CipherClipboard encountered an unexpected error and must close.\n\n\
+         {summary}\n\n\
+         Diagnostics were written to {display_path}."
+    )
+}
+
 /// Displays a native OS crash dialog inside the panic hook on release builds where supported (Windows).
 pub(crate) fn show_panic_error_dialog(summary: &str) {
     #[cfg(all(target_os = "windows", not(debug_assertions)))]
-    windows::show_error_dialog(&format!(
-        "CipherClipboard encountered an unexpected error and must close.\n\n\
-         {summary}\n\n\
-         Diagnostics were written to %LOCALAPPDATA%\\cipherclipboard\\app.log."
+    windows::show_error_dialog(&format_panic_error_dialog_message(
+        summary,
+        crate::logging::log_file_path(),
     ));
     #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
     let _ = summary;
@@ -3643,5 +3658,17 @@ mod tests {
             remap_msix_local_app_data_path(&log_path, &local_app_data, ""),
             log_path
         );
+    }
+
+    #[test]
+    fn test_format_panic_error_dialog_message_uses_resolved_log_path() {
+        let custom_log: std::path::PathBuf = ["tmp", "cipherclipboard", "app.log"].iter().collect();
+        let msg = format_panic_error_dialog_message("boom", Some(&custom_log));
+        assert!(msg.contains("boom"));
+        assert!(msg.contains(&resolve_user_visible_path(&custom_log).display().to_string()));
+        assert!(!msg.contains("%LOCALAPPDATA%"));
+
+        let fallback = format_panic_error_dialog_message("boom", None);
+        assert!(fallback.contains("%LOCALAPPDATA%\\cipherclipboard\\app.log"));
     }
 }

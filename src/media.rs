@@ -197,6 +197,67 @@ pub(crate) fn prepare_rgba_for_ocr(
     (width, height, rgba)
 }
 
+/// Downscales an RGBA image buffer proportionally so neither axis exceeds `max_side`
+/// (keeping both axes `>= 1 px`).
+///
+/// Used before uploading decoded images to GPU preview textures so ultra-wide or
+/// ultra-tall captures (e.g., `32766×100` Excel/Power BI visuals) never exceed
+/// `wgpu`'s `max_texture_dimension_2d` limit, while the lossless original PNG in
+/// `SQLCipher` remains untouched.
+#[must_use]
+pub(crate) fn downscale_rgba_for_texture(
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+    max_side: usize,
+) -> (usize, usize, Vec<u8>) {
+    let expected_len = width.checked_mul(height).and_then(|px| px.checked_mul(4));
+    if max_side == 0
+        || width == 0
+        || height == 0
+        || (width <= max_side && height <= max_side)
+        || expected_len != Some(rgba.len())
+    {
+        return (width, height, rgba);
+    }
+
+    let (new_w, new_h) = if width >= height {
+        let scaled_h =
+            ((height as u128) * (max_side as u128) + (width as u128 / 2)) / (width as u128);
+        let new_h = usize::try_from(scaled_h)
+            .unwrap_or(max_side)
+            .clamp(1, max_side);
+        (max_side, new_h)
+    } else {
+        let scaled_w =
+            ((width as u128) * (max_side as u128) + (height as u128 / 2)) / (height as u128);
+        let new_w = usize::try_from(scaled_w)
+            .unwrap_or(max_side)
+            .clamp(1, max_side);
+        (new_w, max_side)
+    };
+
+    if let (Ok(w_u32), Ok(h_u32), Ok(new_w_u32), Ok(new_h_u32)) = (
+        u32::try_from(width),
+        u32::try_from(height),
+        u32::try_from(new_w),
+        u32::try_from(new_h),
+    ) {
+        if let Some(img) = RgbaImage::from_raw(w_u32, h_u32, rgba) {
+            let resized = image::imageops::resize(
+                &img,
+                new_w_u32,
+                new_h_u32,
+                image::imageops::FilterType::Triangle,
+            );
+            return (new_w, new_h, resized.into_raw());
+        }
+        return (width, height, Vec::new());
+    }
+
+    (width, height, rgba)
+}
+
 /// Decodes PNG bytes into (width, height, raw RGBA bytes), validating header dimensions
 /// and applying decoder memory limits *before* allocating the pixel buffer.
 ///
@@ -368,5 +429,28 @@ mod tests {
         let (w, h, out) = prepare_rgba_for_ocr(1400, 100, large_rgba);
         assert_eq!((w, h), (1400, 100));
         assert_eq!(out.len(), 1400 * 100 * 4);
+    }
+
+    #[test]
+    fn test_downscale_rgba_for_texture_clamps_oversized_axes() {
+        // Ultra-wide image exceeding GPU max_texture_dimension_2d (e.g. 32766x20 -> 2048x1)
+        let wide_rgba = [120_u8, 130, 140, 255].repeat(32_766 * 20);
+        let (w, h, out) = downscale_rgba_for_texture(32_766, 20, wide_rgba, 2048);
+        assert_eq!(w, 2048);
+        assert!((1..=2048).contains(&h));
+        assert_eq!(out.len(), w * h * 4);
+
+        // Ultra-tall image (16x10000 -> clamped to height 2048, width >= 1)
+        let tall_rgba = [60_u8, 70, 80, 255].repeat(16 * 10_000);
+        let (w, h, out) = downscale_rgba_for_texture(16, 10_000, tall_rgba, 2048);
+        assert_eq!(h, 2048);
+        assert!((1..=2048).contains(&w));
+        assert_eq!(out.len(), w * h * 4);
+
+        // Already within bounds -> untouched
+        let small_rgba = [10_u8, 20, 30, 255].repeat(320 * 240);
+        let (w, h, out) = downscale_rgba_for_texture(320, 240, small_rgba, 2048);
+        assert_eq!((w, h), (320, 240));
+        assert_eq!(out.len(), 320 * 240 * 4);
     }
 }

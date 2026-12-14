@@ -117,6 +117,8 @@ impl ImageTextureCache {
             self.failed_ids.insert(id);
             return None;
         };
+        let max_texture_side = ctx.input(|i| i.max_texture_side).clamp(256, 2048);
+        let (w, h, rgba) = media::downscale_rgba_for_texture(w, h, rgba, max_texture_side);
         let color_image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
         let handle = ctx.load_texture(
             format!("clip_img_{id}"),
