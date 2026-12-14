@@ -197,8 +197,13 @@ pub(crate) fn decode_escape_tokens(input: &str) -> Result<String, String> {
             }
             Some('u') => {
                 chars.next();
-                let decoded = parse_unicode_escape(&mut chars)?;
-                out.push(decoded);
+                if let Some(decoded) = parse_unicode_escape(&mut chars)? {
+                    out.push(decoded);
+                } else {
+                    // A non-hex `\u` sequence is likely a literal path component (e.g. `\users`).
+                    out.push('\\');
+                    out.push('u');
+                }
             }
             Some(other) => {
                 // Keep unrecognized backslash sequences verbatim (e.g. Windows paths).
@@ -217,7 +222,7 @@ pub(crate) fn decode_escape_tokens(input: &str) -> Result<String, String> {
 
 fn parse_unicode_escape(
     chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-) -> Result<char, String> {
+) -> Result<Option<char>, String> {
     if chars.peek() == Some(&'{') {
         chars.next();
         let mut hex = String::new();
@@ -234,21 +239,26 @@ fn parse_unicode_escape(
         }
         let code =
             u32::from_str_radix(&hex, 16).map_err(|_| format!("Invalid hex in \\u{{{hex}}}"))?;
-        char::from_u32(code).ok_or_else(|| format!("Invalid Unicode codepoint \\u{{{hex}}}"))
+        char::from_u32(code)
+            .map(Some)
+            .ok_or_else(|| format!("Invalid Unicode codepoint \\u{{{hex}}}"))
     } else {
         let mut hex = String::with_capacity(4);
+        let mut lookahead = chars.clone().take(4);
         for _ in 0..4 {
-            if let Some(c) = chars.next() {
-                hex.push(c);
-            } else {
-                break;
+            match lookahead.next() {
+                Some(c) if c.is_ascii_hexdigit() => hex.push(c),
+                Some(_) => return Ok(None),
+                None => return Err(format!("Incomplete Unicode escape \\u{hex}")),
             }
         }
-        if hex.len() != 4 {
-            return Err(format!("Incomplete Unicode escape \\u{hex}"));
+        for _ in 0..4 {
+            chars.next();
         }
         let code = u32::from_str_radix(&hex, 16).map_err(|_| format!("Invalid hex in \\u{hex}"))?;
-        char::from_u32(code).ok_or_else(|| format!("Invalid Unicode codepoint \\u{hex}"))
+        char::from_u32(code)
+            .map(Some)
+            .ok_or_else(|| format!("Invalid Unicode codepoint \\u{hex}"))
     }
 }
 
@@ -382,6 +392,11 @@ mod tests {
             decode_escape_tokens(r"C:\Users\Alice").unwrap(),
             r"C:\Users\Alice"
         );
+        assert_eq!(
+            decode_escape_tokens(r"C:\users\alice").unwrap(),
+            r"C:\users\alice"
+        );
+        assert_eq!(decode_escape_tokens(r"C:\usr\bin").unwrap(), r"C:\usr\bin");
         // Malformed unicode escapes error cleanly
         assert!(decode_escape_tokens(r"\u{ZZZZ}").is_err());
         assert!(decode_escape_tokens(r"\u{123").is_err());
