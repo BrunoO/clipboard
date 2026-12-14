@@ -3,9 +3,14 @@
 //! Keeps all working buffers inside [`zeroize::Zeroizing`] so secret entries are
 //! scrubbed on drop, reset, or redo-tail truncation.
 
+use super::workbench_find::{
+    decode_escape_tokens, detect_special_chars, find_matches, replace_all, replace_single,
+    DetectedSpecialChar, SpecialCharKind,
+};
 use crate::db::{ClipboardItem, ItemKind};
 use crate::script::{CustomScript, ScriptRegistry, ScriptTarget};
 use crate::transform::TextTransform;
+use std::ops::Range;
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Debug, Clone, Default)]
@@ -13,6 +18,64 @@ struct ApplicabilityCache {
     rev: u64,
     builtins: Vec<TextTransform>,
     script_filenames: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct MatchCache {
+    rev: u64,
+    query: Zeroizing<String>,
+    match_case: bool,
+    interpret_escapes: bool,
+    result: Result<Vec<Range<usize>>, String>,
+}
+
+/// Inline Find & Replace state for the Workbench output buffer.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Independent UI flags for panel visibility, focus handoff, case sensitivity, and escape decoding"
+)]
+#[derive(Debug)]
+pub(crate) struct WorkbenchFindState {
+    pub(crate) open: bool,
+    pub(crate) focus_find: bool,
+    pub(crate) find_query: Zeroizing<String>,
+    pub(crate) replace_with: Zeroizing<String>,
+    pub(crate) replace_auto_suggested: bool,
+    pub(crate) match_case: bool,
+    pub(crate) interpret_escapes: bool,
+    pub(crate) active_match: usize,
+    match_cache: Option<MatchCache>,
+    detected_cache: Option<(u64, Vec<DetectedSpecialChar>)>,
+}
+
+impl Default for WorkbenchFindState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            focus_find: false,
+            find_query: Zeroizing::new(String::new()),
+            replace_with: Zeroizing::new(String::new()),
+            replace_auto_suggested: false,
+            match_case: false,
+            interpret_escapes: true,
+            active_match: 0,
+            match_cache: None,
+            detected_cache: None,
+        }
+    }
+}
+
+impl WorkbenchFindState {
+    pub(crate) fn clear(&mut self) {
+        self.open = false;
+        self.focus_find = false;
+        self.find_query = Zeroizing::new(String::new());
+        self.replace_with = Zeroizing::new(String::new());
+        self.replace_auto_suggested = false;
+        self.active_match = 0;
+        self.match_cache = None;
+        self.detected_cache = None;
+    }
 }
 
 /// Origin of the content loaded into the Transform Workbench.
@@ -76,6 +139,7 @@ pub(crate) enum StepOrigin {
     BuiltIn(TextTransform),
     CustomScript { filename: String, name: String },
     ManualEdit,
+    FindReplace,
     Ocr,
 }
 
@@ -87,6 +151,7 @@ impl StepOrigin {
             Self::BuiltIn(_) => crate::icons::SLIDERS,
             Self::CustomScript { .. } => crate::icons::CODE,
             Self::ManualEdit => crate::icons::PENCIL,
+            Self::FindReplace => crate::icons::MAGNIFYING_GLASS,
             Self::Ocr => crate::icons::FILE_TEXT,
         }
     }
@@ -134,6 +199,7 @@ pub(crate) struct WorkbenchState {
     pub(crate) monospace_output: bool,
     pub(crate) search_query: String,
     pub(crate) focus_search: bool,
+    pub(crate) find: WorkbenchFindState,
     pub(crate) steps: Vec<WorkbenchStep>,
     pub(crate) cursor: usize,
     pub(crate) draft_buffer: Option<Zeroizing<String>>,
@@ -158,6 +224,7 @@ impl Default for WorkbenchState {
             monospace_output: true,
             search_query: String::new(),
             focus_search: false,
+            find: WorkbenchFindState::default(),
             steps: vec![WorkbenchStep {
                 label: crate::i18n::current()
                     .workbench
@@ -190,6 +257,7 @@ impl WorkbenchState {
         if self.is_secret && !self.reveal_secret {
             self.editor_buffer = Zeroizing::new(String::new());
             self.editor_buffer_rev = 0;
+            self.find.clear();
         }
         self.bump_buffer_rev();
     }
@@ -205,6 +273,7 @@ impl WorkbenchState {
         self.reveal_secret = false;
         self.search_query.clear();
         self.focus_search = focus_search;
+        self.find.clear();
         self.bump_buffer_rev();
 
         if item.kind == ItemKind::Image {
@@ -255,6 +324,7 @@ impl WorkbenchState {
         self.confirm_reset = false;
         self.search_query.clear();
         self.focus_search = focus_search;
+        self.find.clear();
         self.bump_buffer_rev();
         self.steps = vec![WorkbenchStep {
             label: wb.step_source_snapshot.clone(),
@@ -744,6 +814,284 @@ impl WorkbenchState {
             ..Default::default()
         }
     }
+
+    /// Returns `true` when Find & Replace may operate on the active output buffer.
+    #[must_use]
+    pub(crate) fn can_find_replace(&self) -> bool {
+        !self.is_ocr_pending() && (!self.is_secret || self.reveal_secret)
+    }
+
+    /// Opens the inline Find & Replace bar and requests focus on the Find input.
+    pub(crate) fn open_find_replace(&mut self) {
+        if !self.can_find_replace() {
+            return;
+        }
+        self.find.open = true;
+        self.find.focus_find = true;
+    }
+
+    /// Closes the inline Find & Replace bar (preserving query/options for the session).
+    pub(crate) const fn close_find_replace(&mut self) {
+        self.find.open = false;
+        self.find.focus_find = false;
+    }
+
+    /// Returns cached special/invisible character counts for the current buffer.
+    pub(crate) fn detected_special_chars(&mut self) -> &[DetectedSpecialChar] {
+        if !self.can_find_replace() {
+            self.find.detected_cache = None;
+            return &[];
+        }
+        let needs_refresh = self
+            .find
+            .detected_cache
+            .as_ref()
+            .is_none_or(|(rev, _)| *rev != self.buffer_rev);
+        if needs_refresh {
+            let detected = detect_special_chars(self.current_text());
+            self.find.detected_cache = Some((self.buffer_rev, detected));
+        }
+        self.find
+            .detected_cache
+            .as_ref()
+            .map_or(&[], |(_, items)| items.as_slice())
+    }
+
+    /// Recomputes cached match ranges when buffer revision, query, or options change.
+    pub(crate) fn refresh_find_matches(&mut self) -> Result<&[Range<usize>], &str> {
+        if !self.can_find_replace() {
+            self.find.match_cache = None;
+            self.find.active_match = 0;
+            return Ok(&[]);
+        }
+
+        let cache_valid = self.find.match_cache.as_ref().is_some_and(|c| {
+            c.rev == self.buffer_rev
+                && c.query.as_str() == self.find.find_query.as_str()
+                && c.match_case == self.find.match_case
+                && c.interpret_escapes == self.find.interpret_escapes
+        });
+
+        if !cache_valid {
+            let result = if self.find.find_query.is_empty() {
+                Ok(Vec::new())
+            } else {
+                let decoded = if self.find.interpret_escapes {
+                    decode_escape_tokens(self.find.find_query.as_str()).map(Zeroizing::new)
+                } else {
+                    Ok(Zeroizing::new(self.find.find_query.as_str().to_string()))
+                };
+                decoded.map(|needle| {
+                    find_matches(self.current_text(), needle.as_str(), self.find.match_case)
+                })
+            };
+
+            if let Ok(ref ranges) = result {
+                if ranges.is_empty() || self.find.active_match >= ranges.len() {
+                    self.find.active_match = 0;
+                }
+            } else {
+                self.find.active_match = 0;
+            }
+
+            self.find.match_cache = Some(MatchCache {
+                rev: self.buffer_rev,
+                query: Zeroizing::new(self.find.find_query.as_str().to_string()),
+                match_case: self.find.match_case,
+                interpret_escapes: self.find.interpret_escapes,
+                result,
+            });
+        }
+
+        self.find
+            .match_cache
+            .as_ref()
+            .map_or(Ok(&[]), |cache| match &cache.result {
+                Ok(ranges) => Ok(ranges.as_slice()),
+                Err(err) => Err(err.as_str()),
+            })
+    }
+
+    /// Advances the active match cursor forward (wrapping around).
+    pub(crate) fn find_next_match(&mut self) {
+        let len = self.refresh_find_matches().map_or(0, <[Range<usize>]>::len);
+        if len > 0 {
+            self.find.active_match = (self.find.active_match + 1) % len;
+        }
+    }
+
+    /// Moves the active match cursor backward (wrapping around).
+    pub(crate) fn find_prev_match(&mut self) {
+        let len = self.refresh_find_matches().map_or(0, <[Range<usize>]>::len);
+        if len > 0 {
+            self.find.active_match = if self.find.active_match == 0 {
+                len - 1
+            } else {
+                self.find.active_match - 1
+            };
+        }
+    }
+
+    /// Swaps the Find and Replace inputs.
+    pub(crate) const fn swap_find_and_replace(&mut self) {
+        std::mem::swap(&mut self.find.find_query, &mut self.find.replace_with);
+        self.find.replace_auto_suggested = false;
+        self.find.active_match = 0;
+    }
+
+    /// Pre-fills Find with a detected special character token and suggests a clean replacement
+    /// when the Replace input is empty or still holds a previous auto-suggestion.
+    pub(crate) fn apply_detected_special_char(&mut self, kind: SpecialCharKind) {
+        self.find.interpret_escapes = true;
+        self.find.find_query = Zeroizing::new(kind.token().to_string());
+        if self.find.replace_with.is_empty() || self.find.replace_auto_suggested {
+            if let Some(suggested) = kind.suggested_replacement() {
+                self.find.replace_with = Zeroizing::new(suggested.to_string());
+                self.find.replace_auto_suggested = true;
+            }
+        }
+        self.find.active_match = 0;
+    }
+
+    /// Appends a special character token to either the Find (`is_find = true`) or Replace input.
+    pub(crate) fn insert_special_token(&mut self, is_find: bool, kind: SpecialCharKind) {
+        self.find.interpret_escapes = true;
+        if is_find {
+            self.find.find_query.push_str(kind.token());
+            self.find.active_match = 0;
+        } else {
+            self.find.replace_with.push_str(kind.token());
+            self.find.replace_auto_suggested = false;
+        }
+    }
+
+    /// Replaces the currently selected match as a single committed `FindReplace` step.
+    ///
+    /// # Errors
+    /// Returns an inline error message if escape decoding fails or Find & Replace is unavailable.
+    pub(crate) fn replace_current_match(&mut self) -> Result<bool, String> {
+        if !self.can_find_replace() {
+            return Ok(false);
+        }
+        let wb = &crate::i18n::current().workbench;
+        self.commit_draft();
+
+        let replacement = if self.find.interpret_escapes {
+            decode_escape_tokens(self.find.replace_with.as_str()).map(Zeroizing::new)
+        } else {
+            Ok(Zeroizing::new(self.find.replace_with.as_str().to_string()))
+        }
+        .inspect_err(|err| {
+            self.status = WorkbenchStatus::Error(err.clone());
+        })?;
+
+        let active_idx = self.find.active_match;
+        let match_res: Result<Option<Range<usize>>, String> = match self.refresh_find_matches() {
+            Ok(ranges) => {
+                if ranges.is_empty() {
+                    Ok(None)
+                } else {
+                    let idx = active_idx.min(ranges.len() - 1);
+                    Ok(Some(ranges[idx].clone()))
+                }
+            }
+            Err(err) => Err(err.to_string()),
+        };
+        let target_range = match match_res {
+            Ok(Some(range)) => range,
+            Ok(None) => {
+                self.status = WorkbenchStatus::Info(wb.find_no_matches.clone());
+                return Ok(false);
+            }
+            Err(msg) => {
+                self.status = WorkbenchStatus::Error(msg.clone());
+                return Err(msg);
+            }
+        };
+
+        let next_text = replace_single(self.current_text(), target_range, replacement.as_str());
+        let summary = wb.summary_find_replace_one.clone();
+        let changed = self.push_step(
+            wb.step_find_replace.clone(),
+            StepOrigin::FindReplace,
+            next_text,
+            Some(summary.clone()),
+        );
+        if changed {
+            self.status = WorkbenchStatus::Info(summary);
+            let _ = self.refresh_find_matches();
+        } else {
+            self.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                &wb.status_no_changes,
+                &wb.step_find_replace,
+            ));
+        }
+        Ok(changed)
+    }
+
+    /// Replaces all current matches in a single atomic `FindReplace` step.
+    ///
+    /// # Errors
+    /// Returns an inline error message if escape decoding fails or Find & Replace is unavailable.
+    pub(crate) fn replace_all_matches(&mut self) -> Result<usize, String> {
+        if !self.can_find_replace() {
+            return Ok(0);
+        }
+        let wb = &crate::i18n::current().workbench;
+        self.commit_draft();
+
+        let replacement = if self.find.interpret_escapes {
+            decode_escape_tokens(self.find.replace_with.as_str()).map(Zeroizing::new)
+        } else {
+            Ok(Zeroizing::new(self.find.replace_with.as_str().to_string()))
+        }
+        .inspect_err(|err| {
+            self.status = WorkbenchStatus::Error(err.clone());
+        })?;
+
+        let ranges_res: Result<Vec<Range<usize>>, String> = match self.refresh_find_matches() {
+            Ok(ranges) => Ok(ranges.to_vec()),
+            Err(err) => Err(err.to_string()),
+        };
+        let ranges = match ranges_res {
+            Ok(ranges) => ranges,
+            Err(msg) => {
+                self.status = WorkbenchStatus::Error(msg.clone());
+                return Err(msg);
+            }
+        };
+
+        if ranges.is_empty() {
+            self.status = WorkbenchStatus::Info(wb.find_no_matches.clone());
+            return Ok(0);
+        }
+
+        let count = ranges.len();
+        let next_text = replace_all(self.current_text(), &ranges, replacement.as_str());
+        let summary = if count == 1 {
+            wb.summary_find_replace_one.clone()
+        } else {
+            crate::i18n::fmt1(&wb.summary_find_replace_many, count)
+        };
+        let changed = self.push_step(
+            wb.step_find_replace.clone(),
+            StepOrigin::FindReplace,
+            next_text,
+            Some(summary.clone()),
+        );
+        if changed {
+            self.find.active_match = 0;
+            self.status = WorkbenchStatus::Info(summary);
+            let _ = self.refresh_find_matches();
+            Ok(count)
+        } else {
+            self.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                &wb.status_no_changes,
+                &wb.step_find_replace,
+            ));
+            Ok(0)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -882,5 +1230,117 @@ mod tests {
         wb.toggle_reveal_secret();
         wb.refresh_applicability(&scripts);
         assert!(wb.is_script_applicable(crate::script::DEMO_SCRIPT_FILENAME));
+    }
+
+    #[test]
+    fn test_find_replace_single_all_navigation_and_undo_redo() {
+        let mut wb = WorkbenchState::default();
+        wb.load_item(&sample_item(20, ItemKind::Text, "foo Foo FOO"), false);
+
+        wb.open_find_replace();
+        assert!(wb.find.open);
+        assert!(wb.find.focus_find);
+
+        wb.find.find_query = Zeroizing::new("foo".to_string());
+        wb.find.replace_with = Zeroizing::new("bar".to_string());
+        assert_eq!(wb.refresh_find_matches().unwrap().len(), 3);
+        assert_eq!(wb.find.active_match, 0);
+
+        wb.find_next_match();
+        assert_eq!(wb.find.active_match, 1);
+        wb.find_prev_match();
+        assert_eq!(wb.find.active_match, 0);
+        wb.find_prev_match();
+        assert_eq!(wb.find.active_match, 2);
+
+        // Replace only the 3rd match ("FOO")
+        assert!(wb.replace_current_match().unwrap());
+        assert_eq!(wb.current_text(), "foo Foo bar");
+        assert_eq!(wb.steps.last().unwrap().origin, StepOrigin::FindReplace);
+
+        // Replace remaining matches ("foo", "Foo")
+        assert_eq!(wb.replace_all_matches().unwrap(), 2);
+        assert_eq!(wb.current_text(), "bar bar bar");
+
+        // Undo / Redo round-trip
+        assert!(wb.undo());
+        assert_eq!(wb.current_text(), "foo Foo bar");
+        assert!(wb.undo());
+        assert_eq!(wb.current_text(), "foo Foo FOO");
+        assert!(wb.redo());
+        assert_eq!(wb.current_text(), "foo Foo bar");
+    }
+
+    #[test]
+    fn test_find_replace_detected_invisibles_and_escape_mode() {
+        let mut wb = WorkbenchState::default();
+        wb.load_item(
+            &sample_item(21, ItemKind::Text, "1\u{00A0}000\u{200B}€\r\n2\u{00A0}000"),
+            false,
+        );
+        wb.open_find_replace();
+
+        let detected = wb.detected_special_chars().to_vec();
+        assert!(detected
+            .iter()
+            .any(|d| d.kind == SpecialCharKind::Nbsp && d.count == 2));
+        assert!(detected
+            .iter()
+            .any(|d| d.kind == SpecialCharKind::Zwsp && d.count == 1));
+        assert!(detected
+            .iter()
+            .any(|d| d.kind == SpecialCharKind::Crlf && d.count == 1));
+
+        // Clicking NBSP chip targets \u{00A0} and suggests " " when replace is empty.
+        wb.apply_detected_special_char(SpecialCharKind::Nbsp);
+        assert_eq!(wb.find.find_query.as_str(), r"\u{00A0}");
+        assert_eq!(wb.find.replace_with.as_str(), " ");
+        assert_eq!(wb.replace_all_matches().unwrap(), 2);
+        assert_eq!(wb.current_text(), "1 000\u{200B}€\r\n2 000");
+
+        // Clicking ZWSP next updates the auto-suggested replacement to "" (strip).
+        wb.apply_detected_special_char(SpecialCharKind::Zwsp);
+        assert_eq!(wb.find.find_query.as_str(), r"\u{200B}");
+        assert_eq!(wb.find.replace_with.as_str(), "");
+        assert_eq!(wb.replace_all_matches().unwrap(), 1);
+        assert_eq!(wb.current_text(), "1 000€\r\n2 000");
+
+        // Disabling escape mode matches literal backslash sequences.
+        wb.load_item(&sample_item(22, ItemKind::Text, r"a\nb"), false);
+        wb.open_find_replace();
+        wb.find.interpret_escapes = false;
+        wb.find.find_query = Zeroizing::new(r"\n".to_string());
+        wb.find.replace_with = Zeroizing::new("-".to_string());
+        assert_eq!(wb.replace_all_matches().unwrap(), 1);
+        assert_eq!(wb.current_text(), "a-b");
+    }
+
+    #[test]
+    fn test_find_replace_secret_guard_and_zeroize_on_remask() {
+        let mut wb = WorkbenchState::default();
+        wb.load_item(&sample_item(23, ItemKind::Secret, "tok_abc_123"), false);
+
+        assert!(!wb.can_find_replace());
+        wb.open_find_replace();
+        assert!(!wb.find.open);
+
+        wb.toggle_reveal_secret();
+        assert!(wb.can_find_replace());
+        wb.open_find_replace();
+        assert!(wb.find.open);
+        wb.find.find_query = Zeroizing::new("abc".to_string());
+        wb.find.replace_with = Zeroizing::new("xyz".to_string());
+        assert_eq!(wb.replace_all_matches().unwrap(), 1);
+        assert_eq!(wb.current_text(), "tok_xyz_123");
+        // Step label/summary must never contain the secret substring.
+        let step = wb.steps.last().unwrap();
+        assert!(!step.label.contains("abc") && !step.label.contains("xyz"));
+        assert!(!step.summary.as_deref().unwrap_or("").contains("abc"));
+
+        // Re-masking clears and closes Find & Replace.
+        wb.toggle_reveal_secret();
+        assert!(!wb.find.open);
+        assert!(wb.find.find_query.is_empty());
+        assert!(wb.find.replace_with.is_empty());
     }
 }

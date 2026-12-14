@@ -1,11 +1,13 @@
 //! Transform Workbench UI panel renderer (`ActiveView::Workbench`).
 
 use super::workbench::{OcrDestination, WorkbenchSource, WorkbenchState, WorkbenchStatus};
+use super::workbench_find::SpecialCharKind;
 use super::{ActiveView, ClipboardApp};
 use crate::icons;
 use crate::script::ScriptTarget;
 use crate::transform::{TextTransform, TransformCategory};
 use eframe::egui;
+use std::ops::Range;
 
 const WORKBENCH_CATEGORIES: &[TransformCategory] = &[
     TransformCategory::AiPrompt,
@@ -62,9 +64,88 @@ fn catalog_button_job(
     job
 }
 
+fn special_char_menu_label(kind: SpecialCharKind) -> String {
+    let wb = &crate::i18n::current().workbench;
+    let name = match kind {
+        SpecialCharKind::Newline => wb.special_newline.as_str(),
+        SpecialCharKind::Crlf => wb.special_crlf.as_str(),
+        SpecialCharKind::Tab => wb.special_tab.as_str(),
+        SpecialCharKind::Nbsp => wb.special_nbsp.as_str(),
+        SpecialCharKind::NarrowNbsp => wb.special_narrow_nbsp.as_str(),
+        SpecialCharKind::Zwsp => wb.special_zwsp.as_str(),
+        SpecialCharKind::Zwnj => wb.special_zwnj.as_str(),
+        SpecialCharKind::Zwj => wb.special_zwj.as_str(),
+        SpecialCharKind::Bom => wb.special_bom.as_str(),
+        SpecialCharKind::SoftHyphen => wb.special_soft_hyphen.as_str(),
+        SpecialCharKind::CarriageReturn => wb.special_cr.as_str(),
+    };
+    format!("{} {name} ({})", kind.symbol(), kind.token())
+}
+
+fn build_highlighted_editor_job(
+    text: &str,
+    ranges: &[Range<usize>],
+    active_match: usize,
+    font_id: egui::FontId,
+    wrap_width: f32,
+    is_dark: bool,
+) -> egui::text::LayoutJob {
+    let base_format =
+        egui::TextFormat::simple(font_id.clone(), crate::theme::text_primary(is_dark));
+    let (match_text_color, match_fill_color) = crate::theme::search_highlight_colors(is_dark);
+    let match_format = egui::TextFormat {
+        font_id: font_id.clone(),
+        color: match_text_color,
+        background: match_fill_color,
+        ..Default::default()
+    };
+    let active_fill = crate::theme::accent_color(is_dark);
+    let active_text = if is_dark {
+        egui::Color32::from_rgb(12, 16, 22)
+    } else {
+        egui::Color32::WHITE
+    };
+    let active_format = egui::TextFormat {
+        font_id,
+        color: active_text,
+        background: active_fill,
+        underline: egui::Stroke::new(1.0, active_text),
+        ..Default::default()
+    };
+
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+
+    let mut cursor = 0;
+    for (idx, range) in ranges.iter().enumerate() {
+        if range.start < cursor
+            || range.end > text.len()
+            || !text.is_char_boundary(range.start)
+            || !text.is_char_boundary(range.end)
+        {
+            continue;
+        }
+        if range.start > cursor {
+            job.append(&text[cursor..range.start], 0.0, base_format.clone());
+        }
+        let fmt = if idx == active_match {
+            active_format.clone()
+        } else {
+            match_format.clone()
+        };
+        job.append(&text[range.start..range.end], 0.0, fmt);
+        cursor = range.end;
+    }
+    if cursor < text.len() {
+        job.append(&text[cursor..], 0.0, base_format);
+    }
+
+    job
+}
+
 /// Returns `true` when the Workbench output toolbar's left title/status and right-aligned
-/// controls (`Wrap`, `Mono`, and line/char metrics) fit comfortably on a single row without
-/// the right-to-left layout colliding with `"• Uncommitted edit"`.
+/// controls (`Find`, `Wrap`, `Mono`, and line/char metrics) fit comfortably on a single row
+/// without the right-to-left layout colliding with `"• Uncommitted edit"`.
 fn output_toolbar_fits_single_row(
     available_width: f32,
     has_uncommitted_edit: bool,
@@ -73,8 +154,8 @@ fn output_toolbar_fits_single_row(
     let left_width = if has_uncommitted_edit { 215.0 } else { 100.0 };
     #[allow(clippy::cast_precision_loss)]
     let metrics_width = (metrics_len as f32) * 7.0;
-    // Wrap checkbox + Mono checkbox + spacing + metrics + safety gap
-    let right_width = 148.0 + metrics_width;
+    // Find button + Wrap checkbox + Mono checkbox + spacing + metrics + safety gap
+    let right_width = 185.0 + metrics_width;
     available_width >= left_width + right_width + 16.0
 }
 
@@ -155,13 +236,28 @@ impl ClipboardApp {
     }
 
     fn handle_workbench_shortcuts(&mut self, ctx: &egui::Context) {
-        let (focus_find, finalize_close) = ctx.input_mut(|i| {
-            let find = i.consume_key(egui::Modifiers::COMMAND, egui::Key::F);
-            let finalize = !find && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter);
-            (find, finalize)
+        let (focus_catalog, open_replace, finalize_close, close_find) = ctx.input_mut(|i| {
+            let catalog = i.consume_key(egui::Modifiers::COMMAND, egui::Key::F);
+            let replace = !catalog && i.consume_key(egui::Modifiers::COMMAND, egui::Key::H);
+            let finalize =
+                !catalog && !replace && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter);
+            let esc = self.workbench.find.open
+                && !catalog
+                && !replace
+                && !finalize
+                && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            (catalog, replace, finalize, esc)
         });
-        if focus_find {
+        if focus_catalog {
             self.workbench.focus_search = true;
+            return;
+        }
+        if open_replace {
+            self.workbench.open_find_replace();
+            return;
+        }
+        if close_find {
+            self.workbench.close_find_replace();
             return;
         }
         if finalize_close {
@@ -787,8 +883,37 @@ impl ClipboardApp {
         true
     }
 
+    fn render_workbench_find_toggle_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        can_find: bool,
+    ) {
+        let wb = &crate::i18n::current().workbench;
+        let mod_name = crate::platform::PRIMARY_MODIFIER_NAME;
+        let active = self.workbench.find.open && can_find;
+        let label = icons::button_label_job(ui, icons::MAGNIFYING_GLASS, &wb.find_replace_btn);
+        let mut btn = egui::Button::new(label).small();
+        if active {
+            btn = btn
+                .fill(crate::theme::accent_color(is_dark).gamma_multiply(0.18))
+                .stroke(egui::Stroke::new(1.0, crate::theme::accent_color(is_dark)));
+        }
+        let resp = ui
+            .add_enabled(can_find, btn)
+            .on_hover_text(crate::i18n::fmt1(&wb.find_replace_tooltip, mod_name));
+        if resp.clicked() {
+            if self.workbench.find.open {
+                self.workbench.close_find_replace();
+            } else {
+                self.workbench.open_find_replace();
+            }
+        }
+    }
+
     fn render_workbench_output_toolbar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let has_uncommitted_edit = self.workbench.has_uncommitted_edit();
+        let can_find = self.workbench.can_find_replace();
         let (line_count, char_count) = self.workbench.current_text_metrics();
         let wb = &crate::i18n::current().workbench;
         let metrics_text = crate::i18n::fmt2(&wb.metrics, line_count, char_count);
@@ -809,6 +934,7 @@ impl ClipboardApp {
                     );
                     ui.checkbox(&mut self.workbench.monospace_output, &wb.mono);
                     ui.checkbox(&mut self.workbench.wrap_output, &wb.wrap);
+                    self.render_workbench_find_toggle_button(ui, is_dark, can_find);
                 });
             });
         } else {
@@ -816,6 +942,7 @@ impl ClipboardApp {
                 render_output_toolbar_title(ui, has_uncommitted_edit, is_dark);
             });
             ui.horizontal_wrapped(|ui| {
+                self.render_workbench_find_toggle_button(ui, is_dark, can_find);
                 ui.checkbox(&mut self.workbench.wrap_output, &wb.wrap);
                 ui.checkbox(&mut self.workbench.monospace_output, &wb.mono);
                 ui.label(
@@ -826,6 +953,239 @@ impl ClipboardApp {
                 );
             });
         }
+    }
+
+    fn render_special_char_menu(&mut self, ui: &mut egui::Ui, is_find: bool) {
+        let wb = &crate::i18n::current().workbench;
+        let menu_id = if is_find {
+            "workbench_find_special_menu"
+        } else {
+            "workbench_replace_special_menu"
+        };
+        ui.push_id(menu_id, |ui| {
+            ui.menu_button(&wb.find_special_btn, |ui| {
+                ui.set_min_width(210.0);
+                for &kind in SpecialCharKind::PICKER_ITEMS {
+                    if ui.button(special_char_menu_label(kind)).clicked() {
+                        self.workbench.insert_special_token(is_find, kind);
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(&wb.find_special_tooltip);
+        });
+    }
+
+    fn render_workbench_find_replace_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let match_state: Result<usize, String> = match self.workbench.refresh_find_matches() {
+            Ok(ranges) => Ok(ranges.len()),
+            Err(err) => Err(err.to_string()),
+        };
+        let match_count = match_state.as_ref().copied().unwrap_or(0);
+        let active_match = self.workbench.find.active_match;
+        let detected: Vec<_> = self.workbench.detected_special_chars().to_vec();
+
+        egui::Frame::new()
+            .fill(crate::theme::panel_background(is_dark))
+            .stroke(crate::theme::card_stroke(is_dark, false))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                self.render_find_row(ui, is_dark, &match_state, match_count, active_match);
+                ui.add_space(4.0);
+                self.render_replace_row(ui, match_count);
+                if !detected.is_empty() {
+                    ui.add_space(4.0);
+                    self.render_detected_specials_row(ui, is_dark, &detected);
+                }
+            });
+    }
+
+    fn render_find_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        match_state: &Result<usize, String>,
+        match_count: usize,
+        active_match: usize,
+    ) {
+        let wb = &crate::i18n::current().workbench;
+        ui.horizontal_wrapped(|ui| {
+            let find_width = (ui.available_width() - 290.0).clamp(120.0, 260.0);
+            let find_resp = ui.add_sized(
+                [find_width, 22.0],
+                egui::TextEdit::singleline(&mut *self.workbench.find.find_query)
+                    .hint_text(&wb.find_placeholder),
+            );
+            if self.workbench.find.focus_find {
+                find_resp.request_focus();
+                self.workbench.find.focus_find = false;
+            }
+            if (find_resp.lost_focus() || find_resp.has_focus())
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                if ui.input(|i| i.modifiers.shift) {
+                    self.workbench.find_prev_match();
+                } else {
+                    self.workbench.find_next_match();
+                }
+                find_resp.request_focus();
+            }
+
+            self.render_special_char_menu(ui, true);
+
+            let case_btn = egui::Button::new(egui::RichText::new("Aa").monospace().size(11.0))
+                .selected(self.workbench.find.match_case)
+                .small();
+            if ui
+                .add(case_btn)
+                .on_hover_text(&wb.find_match_case_tooltip)
+                .clicked()
+            {
+                self.workbench.find.match_case = !self.workbench.find.match_case;
+            }
+
+            let esc_btn = egui::Button::new(egui::RichText::new(r"\n").monospace().size(11.0))
+                .selected(self.workbench.find.interpret_escapes)
+                .small();
+            if ui
+                .add(esc_btn)
+                .on_hover_text(&wb.find_escapes_tooltip)
+                .clicked()
+            {
+                self.workbench.find.interpret_escapes = !self.workbench.find.interpret_escapes;
+            }
+
+            match match_state {
+                Ok(0) if !self.workbench.find.find_query.is_empty() => {
+                    ui.label(
+                        egui::RichText::new(&wb.find_no_matches)
+                            .size(11.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                }
+                Ok(0) => {}
+                Ok(count) => {
+                    let counter = format!("{} / {}", (active_match + 1).min(*count), count);
+                    ui.label(
+                        egui::RichText::new(counter)
+                            .monospace()
+                            .size(11.0)
+                            .color(crate::theme::accent_color(is_dark)),
+                    );
+                }
+                Err(err) => {
+                    ui.label(
+                        egui::RichText::new(format!("{} {err}", icons::WARNING))
+                            .size(11.0)
+                            .color(crate::theme::error_color(is_dark)),
+                    );
+                }
+            }
+
+            ui.add_enabled_ui(match_count > 0, |ui| {
+                if ui
+                    .small_button("▲")
+                    .on_hover_text(&wb.find_prev_tooltip)
+                    .clicked()
+                {
+                    self.workbench.find_prev_match();
+                }
+                if ui
+                    .small_button("▼")
+                    .on_hover_text(&wb.find_next_tooltip)
+                    .clicked()
+                {
+                    self.workbench.find_next_match();
+                }
+            });
+
+            if ui
+                .add(egui::Button::new(icons::button_icon(icons::X)).small())
+                .on_hover_text(&wb.find_close_tooltip)
+                .clicked()
+            {
+                self.workbench.close_find_replace();
+            }
+        });
+    }
+
+    fn render_replace_row(&mut self, ui: &mut egui::Ui, match_count: usize) {
+        let wb = &crate::i18n::current().workbench;
+        ui.horizontal_wrapped(|ui| {
+            let replace_width = (ui.available_width() - 290.0).clamp(120.0, 260.0);
+            let replace_resp = ui.add_sized(
+                [replace_width, 22.0],
+                egui::TextEdit::singleline(&mut *self.workbench.find.replace_with)
+                    .hint_text(&wb.replace_placeholder),
+            );
+            if replace_resp.changed() {
+                self.workbench.find.replace_auto_suggested = false;
+            }
+            if (replace_resp.lost_focus() || replace_resp.has_focus())
+                && match_count > 0
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
+                let _ = self.workbench.replace_current_match();
+                replace_resp.request_focus();
+            }
+
+            self.render_special_char_menu(ui, false);
+
+            if ui
+                .small_button("⇅")
+                .on_hover_text(&wb.find_swap_tooltip)
+                .clicked()
+            {
+                self.workbench.swap_find_and_replace();
+            }
+
+            ui.add_enabled_ui(match_count > 0, |ui| {
+                if ui.small_button(&wb.replace_one_btn).clicked() {
+                    let _ = self.workbench.replace_current_match();
+                }
+                if ui.small_button(&wb.replace_all_btn).clicked() {
+                    let _ = self.workbench.replace_all_matches();
+                }
+            });
+        });
+    }
+
+    fn render_detected_specials_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        detected: &[super::workbench_find::DetectedSpecialChar],
+    ) {
+        let wb = &crate::i18n::current().workbench;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(&wb.find_detected_label)
+                    .size(10.5)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+            for item in detected {
+                let chip_text = format!(
+                    "{} {} ×{}",
+                    item.kind.symbol(),
+                    item.kind.short_label(),
+                    item.count
+                );
+                let selected = self.workbench.find.interpret_escapes
+                    && self.workbench.find.find_query.as_str() == item.kind.token();
+                let btn = egui::Button::new(egui::RichText::new(chip_text).monospace().size(10.5))
+                    .selected(selected)
+                    .small();
+                let tooltip = crate::i18n::fmt1(
+                    &wb.find_detected_chip_tooltip,
+                    special_char_menu_label(item.kind),
+                );
+                if ui.add(btn).on_hover_text(tooltip).clicked() {
+                    self.workbench.apply_detected_special_char(item.kind);
+                }
+            }
+        });
     }
 
     fn render_workbench_output(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
@@ -846,8 +1206,23 @@ impl ClipboardApp {
             } else if self.workbench.is_secret && !self.workbench.reveal_secret {
                 Self::render_workbench_secret_mask(ui, is_dark);
             } else {
+                if self.workbench.find.open {
+                    self.render_workbench_find_replace_bar(ui, is_dark);
+                    ui.add_space(6.0);
+                }
+
                 let wrap_output = self.workbench.wrap_output;
                 let monospace_output = self.workbench.monospace_output;
+                let highlight_ranges: Vec<Range<usize>> = if self.workbench.find.open {
+                    self.workbench
+                        .refresh_find_matches()
+                        .map(<[Range<usize>]>::to_vec)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let active_match = self.workbench.find.active_match;
+
                 let scroll_max_h = (ui.available_height() - 28.0).max(120.0);
                 let resp = egui::ScrollArea::both()
                     .id_salt("workbench_output_scroll")
@@ -862,7 +1237,41 @@ impl ClipboardApp {
                         } else {
                             base
                         };
-                        ui.add(edit)
+                        if highlight_ranges.is_empty() {
+                            ui.add(edit)
+                        } else {
+                            let mut layouter =
+                                |ui: &egui::Ui, string: &dyn egui::TextBuffer, wrap_width: f32| {
+                                    let font_id = if monospace_output {
+                                        ui.style()
+                                            .text_styles
+                                            .get(&egui::TextStyle::Monospace)
+                                            .cloned()
+                                            .unwrap_or_else(|| egui::FontId::monospace(12.0))
+                                    } else {
+                                        ui.style()
+                                            .text_styles
+                                            .get(&egui::TextStyle::Body)
+                                            .cloned()
+                                            .unwrap_or_else(|| egui::FontId::proportional(12.0))
+                                    };
+                                    let effective_wrap = if wrap_output {
+                                        wrap_width
+                                    } else {
+                                        f32::INFINITY
+                                    };
+                                    let job = build_highlighted_editor_job(
+                                        string.as_str(),
+                                        &highlight_ranges,
+                                        active_match,
+                                        font_id,
+                                        effective_wrap,
+                                        is_dark,
+                                    );
+                                    ui.fonts_mut(|f| f.layout_job(job))
+                                };
+                            ui.add(edit.layouter(&mut layouter))
+                        }
                     })
                     .inner;
                 if resp.changed() {

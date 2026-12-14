@@ -21,6 +21,7 @@
 ## In the Transform Workbench
 
 - **Focus transform filter:** `⌘/Ctrl+F`.
+- **Find & Replace in output buffer:** `⌘/Ctrl+H` (`Esc` to close).
 - **Run top matching transform or script:** `Enter` while the filter box is focused.
 - **Copy & Close:** `⌘/Ctrl+Enter` from anywhere in the Workbench.
 

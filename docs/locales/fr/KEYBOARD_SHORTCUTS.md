@@ -21,6 +21,7 @@
 ## Dans l'Atelier de transformation
 
 - **Filtrer les transformations :** `⌘/Ctrl+F`.
+- **Rechercher et remplacer dans la zone de travail :** `⌘/Ctrl+H` (`Échap` pour fermer).
 - **Exécuter la première transformation correspondante :** `Entrée` depuis le champ de filtre.
 - **Copier et fermer :** `⌘/Ctrl+Entrée` depuis n'importe où dans l'Atelier.
 

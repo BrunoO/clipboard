@@ -13,6 +13,7 @@ mod settings_view;
 mod shell_history_import;
 mod window_state;
 mod workbench;
+mod workbench_find;
 mod workbench_view;
 
 pub(crate) use dialogs::DialogState;
@@ -1570,6 +1571,8 @@ impl ClipboardApp {
                 self.dialogs.editing_annotation_id = None;
             } else if self.dialogs.show_new_secret_dialog {
                 self.close_new_secret_dialog();
+            } else if self.active_view == ActiveView::Workbench && self.workbench.find.open {
+                self.workbench.close_find_replace();
             } else if self.active_view != ActiveView::History {
                 self.active_view = ActiveView::History;
             } else {

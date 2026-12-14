@@ -87,8 +87,9 @@ spreadsheet cells and tabular entries.
   AI assistant, replace its final placeholder, then save the generated `.rhai`
   file in `<app_data>/transforms/`. Browse or share community scripts in
   [`contrib/rhai-scripts/`](../contrib/rhai-scripts/).
-- **Workbench** lets you transform text in steps and run on-device OCR on
-  supported platforms.
+- **Workbench** lets you transform text in steps, run Find & Replace (`⌘/Ctrl+H`)
+  with one-click special and invisible character chips (NBSP, tabs, CRLF,
+  zero-width chars), and run on-device OCR on supported platforms.
 - **Settings → Vault & Security** lets you adjust the unpinned storage limit,
   choose whether images are indexed for search (QR and OCR), record or display
   the source application of copied items, clear the image index or the stored
