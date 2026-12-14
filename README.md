@@ -1,79 +1,149 @@
 # CipherClipboard 📋🔒
 
-A fast, developer-centric **encrypted clipboard & snippet vault** written in Rust. See [CHANGELOG.md](CHANGELOG.md) for release history.
+[![CI](https://github.com/BrunoO/clipboard/actions/workflows/ci.yml/badge.svg)](https://github.com/BrunoO/clipboard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux%20(preview)-informational)](#installation--downloads)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Download-0078D4?logo=microsoft)](https://apps.microsoft.com/detail/9PH5PBJFKRJZ)
+
+An instant, zero-knowledge **AES-256 encrypted clipboard & snippet vault** built in pure Rust (`egui`). CipherClipboard runs quietly in the background and eliminates copy-paste friction with live-preview text & table transforms, cell-by-cell Excel **Form Mode**, safe AI prompt sanitization, and searchable on-device OCR. See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+<!-- TODO: Add hero GIF/screenshot showing Global Shortcut -> Search (including OCR text) -> Live Hover Transform Preview -> Paste -->
+<!-- TODO: Add side-by-side screenshots comparing Full Mode (rich cards, Table R×C badges, syntax highlighting) vs. Minimal Mode (compact Ditto-like list) -->
 
 > [!NOTE]
 > **Platform testing status:** Currently, only the **macOS** and **Windows** builds have been reasonably tested in real-world use. The **Linux** build compiles and passes CI checks, but has not yet been tested on a live Linux desktop.
 
-CipherClipboard runs quietly in the background, instantly captures copied text, code, commands, colors, and images, and stores everything in an AES-256 encrypted SQLCipher vault secured by your operating system's native keyring (with a restricted local-key fallback when the keyring is unavailable). Beyond ordinary clipboard history, it is designed as a durable local workspace for developers: pin reusable commands and annotated snippets, sanitize code and logs for AI assistants, run sandboxed Rhai transforms, and curate hard-to-remember commands straight from your shell history.
+---
 
-### Key Features
-* **Full-Database Encryption at Rest:** Zero-knowledge 256-bit AES encryption powered by **SQLCipher** (`rusqlite` bundled build).
-* **Native Keyring Security (with fallback):** Automatic key generation and storage in macOS Keychain, Windows Credential Manager, or Linux Secret Service via [`keyring`](https://github.com/hwchen/keyring-rs), with a restricted local `.encryption_key` fallback if the keyring is unavailable.
+## Installation & Downloads
+
+### Windows (Recommended)
+
+* **Microsoft Store (Certified):** Install directly from <https://apps.microsoft.com/detail/9PH5PBJFKRJZ>.
+* **Installer & Portable ZIP (GitHub Releases):** Download from [GitHub Releases](https://github.com/BrunoO/clipboard/releases).
+  * The installer runs the bundled **Visual C++ redistributable (x64)** when the runtime is missing (a no-op when already installed).
+  * The portable ZIP also includes `vc_redist.x64.exe` — run it once before launching `CipherClipboard.exe` on a fresh Windows install. Because the executable is MSVC-linked (SQLCipher + OpenSSL), it cannot start without the Universal CRT.
+
+### macOS
+
+Download the Apple Silicon (`arm64`) `.dmg` or `.zip` from [GitHub Releases](https://github.com/BrunoO/clipboard/releases).
+
+macOS releases are ad-hoc signed and not notarized with an Apple Developer ID. After verifying the `.sha256` checksum and moving `CipherClipboard.app` into `/Applications`, clear the browser quarantine attribute before first launch (otherwise Gatekeeper may report the app as unverified or "damaged"):
+
+```bash
+xattr -dr com.apple.quarantine /Applications/CipherClipboard.app
+```
+
+> [!IMPORTANT]
+> **Upgrading on macOS:** Because ad-hoc signatures change with each build, macOS may prompt once for Keychain access (choose **Always Allow**) and require re-enabling `CipherClipboard` in **System Settings → Privacy & Security → Accessibility** if you use auto-paste. *(Optional: re-signing `/Applications/CipherClipboard.app` locally with your own self-signed Keychain certificate avoids re-prompting across upgrades.)*
+
+### Linux & Building from Source
+
+Pre-built Linux desktop packages are not yet published. See **[Building from Source](#prerequisites--building)** below for Linux (`apt`/`dnf`), macOS, and Windows source build instructions.
+
+---
+
+## Why CipherClipboard?
+
+### ⚡ Native Speed & Flexible UI
+* **Pure Rust Immediate-Mode GUI:** Built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows, native monospace fonts, live OS accent color & macOS/Win11 chrome sync, high WCAG contrast themes (Dark, Light, System), and an organized sidebar Preferences panel (including an embedded collapsible **Changelog** in **Settings → About** and Microsoft Store/MSIX-aware folder paths).
+* **Full Mode & Minimal Mode:** Switch between rich annotated cards and a toggleable **Minimal Mode** (compact Ditto-like search bar + dense list with `⋯` app menu).
+* **Global Shortcuts & Outbound Drag-and-Drop:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration and optional auto-paste, plus **Paste Next** (`Cmd+Option+V` / `Ctrl+Alt+V`). Drag eligible text, code, links, colors, or images directly into another app or onto the Desktop/a folder to create a file (macOS & Windows; secrets cannot be dragged; Linux has no outbound drag support yet).
+* **Byte-Based Storage Budget & Source App Tracking:** Configure an unpinned storage limit (`25 MB` to `1 GB`, or `Unlimited`) in **Settings → Vault & Security** with live encrypted DB disk-size tracking and windowed history rendering (pinned items are always exempt from pruning). Best-effort source app tracking records `via <app>` (macOS, Windows, X11; not available on Wayland) as searchable, encrypted metadata.
+
+### 🔒 Zero-Knowledge Security & Privacy
+* **Full-Database AES-256 Encryption:** Every text snippet, annotation, OCR index, and lossless PNG image (`image` crate) is encrypted at rest via **SQLCipher** (`rusqlite` bundled build).
+* **OS Keyring with Fail-Closed Startup:** Generates and stores a 256-bit key in macOS Keychain, Windows Credential Manager, or Linux Secret Service via [`keyring`](https://github.com/hwchen/keyring-rs), falling back to a restricted local `.encryption_key` file if the keyring is unavailable. If an encrypted DB exists without its key, startup fails closed so history is never silently overwritten.
 * **Smart Secret Detection & Masking:** Automatically detects and masks API tokens, private keys, JWTs, database URLs, and high-entropy passwords with toggleable visibility.
-* **Encrypted Annotations, Pinning & Direct Secret Entry:** Add labels/notes to any entry, pin reusable text, shell commands, links, images, or secrets to keep them out of pruning and bulk clear (independently from Secret masking), and save secrets directly without touching the OS clipboard. A new empty vault starts with pinned Quick Start, Rhai prompt, and Keyboard Shortcuts cards; delete them when no longer needed.
-* **Shell History Curation (macOS & Windows):** Search your local Zsh/Bash (macOS) or PowerShell `PSReadLine`/Git Bash (Windows) history (read-only, never executed, with Zsh metafication decoding, multi-term AND / `"quoted phrase"` search highlighting, shifted long-command previews, and noise filters for useful/repeated/multiline commands) and pin reusable commands directly into your encrypted vault from **Settings → Developer Tools** or the empty **Pinned** view. *(Linux support is deferred for later once the usefulness of this feature is confirmed.)*
-* **Transient & Password Manager Protection:** Automatically respects conceal flags from password managers (1Password, Bitwarden, KeePass, Apple Keychain).
-* **Cross-Platform Immediate-Mode GUI (Full & Minimal Modes):** Responsive interface built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows, native monospace fonts, live OS accent color & macOS/Win11 chrome sync, high WCAG contrast themes (Dark, Light, System), an organized sidebar Preferences panel (with an embedded collapsible **Changelog** in **Settings → About** and Microsoft Store/MSIX-aware folder paths), and a toggleable **Minimal Mode** (compact Ditto-like search bar + dense list with `⋯` app menu).
-* **Byte-Based Vault Storage Limit & Windowed List:** Configure an unpinned storage budget (`25 MB` to `1 GB`, or `Unlimited`) in **Settings → Vault & Security** with live encrypted DB disk-size tracking and windowed history rendering (pinned items are always exempt from pruning).
-* **Developer Utilities:** In-line syntax highlighting for 13 languages (including DAX & Power Query), passive **`• ✓ Identical`** badge when a fresh copy matches an existing entry byte-for-byte (while keeping history deduplicated), optional **Invisible & special characters** display reveal (`¶` toggle: `Off` / `Special & Invisibles` / `All Whitespace` for tabs, CRLF, NBSP, ZWSP, BOM, and control/bidi chars, plus a cached `• ⚠ N hidden` card alert even when off), interactive CSS/Hex/RGB/HSL color palette extraction, and built-in cryptographically secure password & passphrase generator (`Cmd/Ctrl+R` or `Space` to regenerate).
-* **Text & Image Transformations + AI Prompt Prep:** One-click card menu transformations (with live hover previews) for cleanup, case/line operations, JSON/Base64/URL tools, sandboxed Rhai scripts, and **AI & Prompt** presets that sanitize and format code, logs, or spreadsheets before pasting into Microsoft 365 Copilot or AI coding agents.
-* **Global Shortcuts & Fast Recall:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration and optional auto-paste, plus **Paste Next (Paste Stack)** (`Cmd+Option+V` / `Ctrl+Alt+V`) to paste multiple copied entries sequentially without opening the window.
-* **Paste Stack (LIFO / FIFO):** Paste copied text, secrets, or images one by one in **LIFO ↓** (newest-first, default) or **FIFO ↑** order by placing the directional `NEXT` marker on any older entry (hover button, right-click menu, or `Cmd/Ctrl+Shift+M`). Any new copy automatically resets back to LIFO.
-* **File Clipboard History (macOS & Windows):** Captures copied file and folder references from Finder (`NSPasteboard` file URLs) and Windows File Explorer (`CF_HDROP`) as encrypted canonical `file://` URL lists (up to 1,024 references / 1 MiB, zero filesystem probing, filenames-only preview, copy-only replay with no cut/move semantics). *(Linux support is deferred for a later version.)*
-* **Outbound Drag-and-Drop (macOS & Windows):** Drag eligible text, code, links, colors, or images into another app, or drop them onto the Desktop/a folder to create a file. Secrets cannot be dragged; Linux currently has no outbound drag support.
-* **Lossless PNG Image Storage:** Efficient PNG encoding for clipboard images via [`image`](https://crates.io/crates/image).
-* **QR Link Extraction:** Scan image cards on demand with the pure-Rust [`rqrr`](https://crates.io/crates/rqrr) decoder; detected links are shown with explicit Open and Copy actions.
-* **Searchable Image Text & QR Index:** Extracted text and QR payloads are indexed in the background so History search can match content inside screenshots. Extraction runs on-device and stays inside the encrypted vault; the newest 2,000 images are indexed by default. Configure or clear it in **Settings → Vault & Security**. OCR is available on macOS and Windows; Linux indexes QR payloads only.
-* **Source Application Tracking:** Best-effort records which app each item was copied from (macOS, Windows, and X11; not available on Wayland) and shows `via <app>` on history cards. Searchable, stored encrypted in the vault, and configurable in **Settings → Vault & Security**.
+* **Password Manager Protection & Direct Secret Entry:** Automatically respects conceal flags from password managers (1Password, Bitwarden, KeePass, Apple Keychain). Save secrets directly into the vault without touching the OS clipboard, and pin reusable text, shell commands, links, images, or secrets independently from Secret masking. *(A new empty vault starts with pinned Quick Start, Rhai prompt, and Keyboard Shortcuts cards; delete them when no longer needed.)*
+
+### 🛠️ Smart Transforms, Workbench, Excel & AI Prep
+* **One-Click Transforms with Live Hover Previews:** Open the `⋯` menu on any text card to copy a transformed version without modifying the stored original; hovering any action previews the output (hidden for masked secrets).
+* **Transform Workbench & Find/Replace (`Cmd/Ctrl+T`, `Cmd/Ctrl+H`):** Chain multiple built-in transforms or Rhai scripts step by step with full Undo/Redo, run on-device OCR on images, and use inline **Find & Replace** (`Cmd/Ctrl+H`) with auto-detected special/invisible character chips (`NBSP`, `Tab`, `CRLF`, `ZWSP`, `BOM`, etc.) and `+ Special` quick-insert pickers.
+* **Excel, Tabular & Power BI Powerhouse:** Emerald **Table `R×C`** badges for copied spreadsheets/TSV (with native Excel clipboard detection on macOS & Windows), cell-by-cell **Form Mode**, transpose/clean/deduplicate, Markdown/list-to-Excel converters, and offline **DAX** & **Power Query (M)** formatters and sanitizers.
+* **AI Prompt Prep & Sandboxed Rhai Scripts:** Sanitize code, logs, and tables for Microsoft 365 Copilot or AI coding agents, or drop custom `*.rhai` text and image scripts into `<app_data>/transforms/` (owner-only permissions, no filesystem/network/env access, bounded operation/memory limits).
+
+### 🔍 Total Recall (OCR, QR, Shell & Files)
+* **Searchable On-Device OCR & QR Index:** Background extraction indexes text and QR payloads from the newest 2,000 screenshots directly inside the encrypted vault so History search matches text inside images (OCR on macOS and Windows; Linux indexes QR payloads only; configurable/clearable in **Settings → Vault & Security**). Image cards also support on-demand pure-Rust [`rqrr`](https://crates.io/crates/rqrr) QR scanning with explicit Open/Copy actions.
+* **Shell History Curation (macOS & Windows):** Search local Zsh/Bash (macOS) or PowerShell `PSReadLine`/Git Bash (Windows) history (read-only, never executed, with Zsh metafication decoding, multi-term AND / `"quoted phrase"` search highlighting, shifted long-command previews, and noise filters for useful/repeated/multiline commands) and pin reusable commands from **Settings → Developer Tools** or the empty **Pinned** view. *(Linux support is deferred until usefulness is confirmed.)*
+* **File Clipboard History (macOS & Windows):** Captures copied file and folder references from Finder (`NSPasteboard` file URLs) and Windows File Explorer (`CF_HDROP`) as encrypted canonical `file://` URL lists (up to 1,024 references / 1 MiB, zero filesystem probing, filenames-only preview, copy-only replay with no cut/move semantics). *(Linux support is deferred.)*
+* **Built-In Developer Utilities:** Syntax highlighting for 13 languages (including DAX & Power Query), passive **`• ✓ Identical`** badge on duplicate copies (while keeping history deduplicated), optional **Invisible & special characters** display reveal (`¶` toggle: `Off` / `Special & Invisibles` / `All Whitespace` for tabs, CRLF, NBSP, ZWSP, BOM, and control/bidi chars, plus a cached `• ⚠ N hidden` card alert even when off), interactive CSS/Hex/RGB/HSL color palette extraction, and a cryptographically secure password & passphrase generator (`Cmd/Ctrl+R` or `Space` to regenerate).
 
 ---
 
-## Text Transformations & AI Prompt Prep
+## Signature Workflows
 
-Open the `⋯` menu on any text clipboard card to copy a transformed version without modifying the stored original. Hovering over any transformation shows a description and a live preview of the output (hidden for masked secrets).
+### 1. Excel → Web Form / CRM (Sequential Form Mode)
+Copy a multi-line list, an Excel row/column, or a table, then open its `⋯` (or right-click) menu and choose **Form Mode: Queue N values for Paste Next**. Click the first field in your web form, CRM, or ERP and press **`Cmd+Option+V`** (macOS) or **`Ctrl+Alt+V`** (Windows/Linux) repeatedly to paste one cell or line at a time — empty cells advance cleanly without pasting, with inline `Skip` / `Reset` / `×` controls.
 
-* **AI & Prompt** *(designed for Copilot 365 & AI coding agents)*:
-  * **Prepare Code for AI:** Dedents common indentation, replaces local home paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) with `<HOME>`, redacts PEM keys, tokens, URL credentials, and sensitive assignments, and wraps the snippet in an auto-tagged Markdown code fence.
-  * **Prepare Log for AI:** Strips ANSI escape codes, replaces local home paths, redacts secrets and non-loopback IPv4 addresses, collapses repeated consecutive lines (`... (repeated Nx)`), and wraps the result in `<log>...</log>`.
-  * **Prepare Table for AI:** Converts copied TSV (Excel/Sheets/SQL), CSV, or semicolon-separated rows into a clean Markdown pipe table.
-  * **Add Line Numbers:** Prefixes each line with right-aligned 1-based line numbers (`1: ...`) so you can reference exact lines in an AI chat.
-* **Excel / Table** *(emerald **Table** `R×C` card badge for copied spreadsheets/TSV, plus native Excel clipboard detection on macOS & Windows)*:
-  * **Sequential Form Mode (Paste Next):** From a multi-line text entry, copied Excel row/column, or table card (`⋯` or right-click → **Form Mode: Queue N values for Paste Next**), step through lines or cells one by one in any web form, CRM, or ERP using your **Paste Next** shortcut (`Cmd+Option+V` / `Ctrl+Alt+V`). Empty lines or cells advance without pasting; inline `Skip` / `Reset` / `×` controls are available.
-  * **From Excel / Tabular:** **Transpose (Rows ↔ Columns)**, **Trim & Clean Cells** (strips NBSP/zero-width chars and collapses extra whitespace per cell while preserving quoted multiline cells), and **Deduplicate Rows** — including single-row TSV and single-column Excel selections.
-  * **To Excel & Power Query:** **List → Excel Column**, **List → Excel Row** (from comma-, semicolon-, or newline-separated lists), **Markdown Table → Excel** (outputs clean tab-separated cells ready to paste directly into Excel), and **Table → Power Query `#table`** (converts copied TSV/CSV tables into typed M `#table(type table [...], { ... })` literals).
-* **Power BI (DAX & Power Query):**
-  * **DAX:** **Format / Prettify DAX** (offline formatter with uppercase keywords, aligned `VAR`/`RETURN` blocks, and nested indentation; also available via the one-click **Prettify** card header button), **Extract DAX Columns & Measures** (deduplicated `'Table'[Column]` and `[Measure]` dependency list), and **Wrap as DAX `DEFINE` / `EVALUATE`** (wraps measures/expressions for DAX Studio or DAX Query View).
-  * **Power Query (M):** **Format / Prettify Power Query** (indents `let ... in ...` steps cleanly; also on the card header), **Sanitize Power Query Data Sources** (redacts SQL/Snowflake/Databricks servers, databases, SharePoint URLs, local/UNC file paths, and secrets for safe sharing or AI prompts), and **Extract Power Query Step Outline** (numbered step pipeline with primary `Namespace.Function` operations and final output).
-* **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace.
-* **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `camelCase`, `snake_case`, `kebab-case`, sort, deduplicate, remove empty lines, join with commas.
-* **Developer & URL:** Prettify/minify JSON, Base64 encode/decode, OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
-* **Custom Scripts (Rhai):** Drop sandboxed `*.rhai` scripts into `<app_data>/transforms/` (owner-only permissions, no filesystem/network/env access, bounded operation/memory limits) and reload them live from **Settings → Developer Tools → Custom Transform Scripts (Rhai)**. Text scripts declare `fn transform(text)` (and optional `fn applies_to(text)` plus `// @name:`, `// @category:`, `// @tooltip:` headers) with string/array toolbox helpers (`lines`, `words`, `join`, `trimmed`, `trim_start`, `trim_end`, `strip_prefix`, `strip_suffix`, `repeat`), built-in text transforms (`strip_ansi`, `strip_formatting`, `dedent`, `strip_local_paths`, `redact_secrets`, `redact_secrets_and_ips`, `add_line_numbers`, `unwrap_lines`, `collapse_whitespace`), and JSON helpers (`parse_json`, `to_json_pretty`, `to_json_compact`). Image scripts declare `fn transform_image(img)` with color, geometry, layout, and redaction helpers (`grayscale`, `threshold`, `invert`, `brighten`, `contrast`, `hue_rotate`, `color_matrix`, `flatten`, `resize`, `resize_to_fit`, `scale`, `crop`, `pad`, `auto_crop`, `round_corners`, `blur`, `sharpen`, `pixelate`, `pixelate_rect`, `fill_rect`, `get_pixel`). Bundled demo scripts (`filter_errors.rhai`, `black_and_white.rhai`) are seeded automatically on first launch. Browse/share community scripts in [`contrib/rhai-scripts/`](contrib/rhai-scripts/).
+### 2. Safe AI Prompting (Copilot / Claude / ChatGPT)
+Copy a stack trace, source snippet, or spreadsheet range, then hover **AI & Prompt → Prepare Code / Log / Table for AI** in the card menu to verify the sanitized preview before copying: local home paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) become `<HOME>`, PEM keys/tokens/credentials/non-loopback IPv4s are redacted, repeated log lines collapse (`... (repeated Nx)`), and code/tables are wrapped in clean Markdown fences or pipe tables.
 
-### Generating Custom Rhai Scripts with an AI Assistant
-
-Copy the [Rhai script generation prompt](docs/RHAI_SCRIPT_PROMPT.md) into
-Copilot, ChatGPT, Claude, or Gemini and replace the final placeholder with your
-requirement. The prompt is also available as a pinned **Rhai Script Generation
-Prompt** card in CipherClipboard. To contribute a script, see
-[`contrib/rhai-scripts/README.md`](contrib/rhai-scripts/README.md) and the
-[script contribution issue template](.github/ISSUE_TEMPLATE/script-contribution.yml).
-
----
-
-## Paste Stack ("Paste Next")
-
-Press the global **Paste Next** shortcut (`Cmd+Option+V` on macOS, `Ctrl+Alt+V` on Windows/Linux — customizable or clearable in **Settings → Global Shortcuts**) to paste history entries sequentially into your focused app without showing the CipherClipboard window:
-
-For a multi-line text item or tabular entry, choose **Form Mode: Queue N values for Paste Next** from its `⋯` menu to paste each line or cell sequentially.
-
+### 3. Paste Stack ("Paste Next" — `LIFO ↓` & `FIFO ↑`)
+Press the global **Paste Next** shortcut (`Cmd+Option+V` on macOS, `Ctrl+Alt+V` on Windows/Linux — customizable or clearable in **Settings → Global Shortcuts**) to paste history entries sequentially into your focused app without opening the CipherClipboard window:
 * **LIFO ↓ (default):** Starts on your newest entry (`↓ NEXT`) and steps downward to older entries.
 * **FIFO ↑:** Place the marker on any older entry (1-click hover arrow on a card, right-click → **Paste next from here**, or `Cmd/Ctrl+Shift+M` on the selected card) to paste upward (`↑ NEXT`) back to the newest entry, then automatically return to **LIFO ↓**.
 * **Automatic reset:** Any new captured copy resets to **LIFO ↓** on that new entry; Paste Next's own writes and ignored concealed copies never reset the stack.
 
 ---
 
-## Architecture Overview
+## Complete Transformations & Scripting Reference
+
+Open the `⋯` menu on any text clipboard card to copy a transformed version without modifying the stored original (hover for description + live preview; hidden for masked secrets), or open the **Transform Workbench** (`Cmd/Ctrl+T`) to chain steps.
+
+<details>
+<summary><strong>AI &amp; Prompt Presets</strong> (designed for Copilot 365 &amp; AI coding agents)</summary>
+
+* **Prepare Code for AI:** Dedents common indentation, replaces local home paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) with `<HOME>`, redacts PEM keys, tokens, URL credentials, and sensitive assignments, and wraps the snippet in an auto-tagged Markdown code fence.
+* **Prepare Log for AI:** Strips ANSI escape codes, replaces local home paths, redacts secrets and non-loopback IPv4 addresses, collapses repeated consecutive lines (`... (repeated Nx)`), and wraps the result in `<log>...</log>`.
+* **Prepare Table for AI:** Converts copied TSV (Excel/Sheets/SQL), CSV, or semicolon-separated rows into a clean Markdown pipe table.
+* **Add Line Numbers:** Prefixes each line with right-aligned 1-based line numbers (`1: ...`) so you can reference exact lines in an AI chat.
+
+</details>
+
+<details>
+<summary><strong>Excel / Tabular &amp; Power BI (DAX &amp; Power Query M)</strong></summary>
+
+* **Excel / Table** *(emerald **Table** `R×C` card badge for copied spreadsheets/TSV, plus native Excel clipboard detection on macOS & Windows)*:
+  * **Sequential Form Mode (Paste Next):** From a multi-line text entry, copied Excel row/column, or table card (`⋯` or right-click → **Form Mode: Queue N values for Paste Next**), step through lines or cells one by one using your **Paste Next** shortcut (`Cmd+Option+V` / `Ctrl+Alt+V`). Empty lines or cells advance without pasting; inline `Skip` / `Reset` / `×` controls are available.
+  * **From Excel / Tabular:** **Transpose (Rows ↔ Columns)**, **Trim & Clean Cells** (strips NBSP/zero-width chars and collapses extra whitespace per cell while preserving quoted multiline cells), and **Deduplicate Rows** — including single-row TSV and single-column Excel selections.
+  * **To Excel & Power Query:** **List → Excel Column**, **List → Excel Row** (from comma-, semicolon-, or newline-separated lists), **Markdown Table → Excel** (outputs clean tab-separated cells ready to paste directly into Excel), and **Table → Power Query `#table`** (converts copied TSV/CSV tables into typed M `#table(type table [...], { ... })` literals).
+* **Power BI (DAX & Power Query):**
+  * **DAX:** **Format / Prettify DAX** (offline formatter with uppercase keywords, aligned `VAR`/`RETURN` blocks, and nested indentation; also available via the one-click **Prettify** card header button), **Extract DAX Columns & Measures** (deduplicated `'Table'[Column]` and `[Measure]` dependency list), and **Wrap as DAX `DEFINE` / `EVALUATE`** (wraps measures/expressions for DAX Studio or DAX Query View).
+  * **Power Query (M):** **Format / Prettify Power Query** (indents `let ... in ...` steps cleanly; also on the card header), **Sanitize Power Query Data Sources** (redacts SQL/Snowflake/Databricks servers, databases, SharePoint URLs, local/UNC file paths, and secrets for safe sharing or AI prompts), and **Extract Power Query Step Outline** (numbered step pipeline with primary `Namespace.Function` operations and final output).
+
+</details>
+
+<details>
+<summary><strong>Cleanup, Case/Lines &amp; Developer/URL Tools</strong></summary>
+
+* **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace.
+* **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `camelCase`, `snake_case`, `kebab-case`, sort, deduplicate, remove empty lines, join with commas.
+* **Developer & URL:** Prettify/minify JSON, Base64 encode/decode, OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
+
+</details>
+
+<details>
+<summary><strong>Custom Sandboxed Rhai Scripts &amp; AI Script Generator</strong></summary>
+
+Drop sandboxed `*.rhai` scripts into `<app_data>/transforms/` (owner-only permissions, no filesystem/network/env access, bounded operation/memory limits) and reload them live from **Settings → Developer Tools → Custom Transform Scripts (Rhai)**. Bundled demo scripts (`filter_errors.rhai`, `black_and_white.rhai`) are seeded automatically on first launch.
+
+* **Text scripts** declare `fn transform(text)` (and optional `fn applies_to(text)` plus `// @name:`, `// @category:`, `// @tooltip:` headers):
+  * **String/array toolbox helpers:** `lines`, `words`, `join`, `trimmed`, `trim_start`, `trim_end`, `strip_prefix`, `strip_suffix`, `repeat`
+  * **Built-in text transforms:** `strip_ansi`, `strip_formatting`, `dedent`, `strip_local_paths`, `redact_secrets`, `redact_secrets_and_ips`, `add_line_numbers`, `unwrap_lines`, `collapse_whitespace`
+  * **JSON helpers:** `parse_json`, `to_json_pretty`, `to_json_compact`
+* **Image scripts** declare `fn transform_image(img)`:
+  * **Color, geometry, layout & redaction helpers:** `grayscale`, `threshold`, `invert`, `brighten`, `contrast`, `hue_rotate`, `color_matrix`, `flatten`, `resize`, `resize_to_fit`, `scale`, `crop`, `pad`, `auto_crop`, `round_corners`, `blur`, `sharpen`, `pixelate`, `pixelate_rect`, `fill_rect`, `get_pixel`
+* **Generating Custom Rhai Scripts with an AI Assistant:** Copy the [Rhai script generation prompt](docs/RHAI_SCRIPT_PROMPT.md) into Copilot, ChatGPT, Claude, or Gemini and replace the final placeholder with your requirement (also available as a pinned **Rhai Script Generation Prompt** card in CipherClipboard).
+* **Community scripts:** Browse/share scripts in [`contrib/rhai-scripts/`](contrib/rhai-scripts/) — see [`contrib/rhai-scripts/README.md`](contrib/rhai-scripts/README.md) and the [script contribution issue template](.github/ISSUE_TEMPLATE/script-contribution.yml).
+
+</details>
+
+---
+
+## Architecture & Project Structure
+
+### Architecture Overview
 
 ```
                       ┌──────────────────────────────────────┐
@@ -106,9 +176,7 @@ For a multi-line text item or tabular entry, choose **Form Mode: Queue N values 
 └────────────────────────────────────────────────────────────┘
 ```
 
----
-
-## Project Structure
+### Project Structure
 
 ```
 cipherclipboard/
@@ -138,6 +206,7 @@ cipherclipboard/
 │   │   ├── search_highlight.rs
 │   │   ├── window_state.rs
 │   │   ├── workbench.rs
+│   │   ├── workbench_find.rs
 │   │   ├── workbench_view.rs
 │   │   ├── generator_view.rs
 │   │   ├── settings_view.rs
@@ -172,19 +241,20 @@ cipherclipboard/
 
 ---
 
-## Prerequisites & Building
+## Building from Source, Security Operations & Guardrails
 
-### Rust toolchain
+### Prerequisites & Building
 
+#### Rust toolchain
 The minimum supported Rust version (MSRV) is **1.95**, declared as `rust-version` in `Cargo.toml`. Build and test with a stable toolchain at or above that version; CI uses current stable and resolves dependencies from the committed `Cargo.lock` with `--locked`. Newer stable toolchains are supported, so there is no `rust-toolchain.toml` pin — use `rustup override set stable` locally if you want to match CI explicitly.
 
-### 1. macOS (Primary Environment)
+#### 1. macOS (Primary Environment)
 Ensure you have Xcode Command Line Tools installed (needed to compile the bundled SQLCipher C code):
 ```bash
 xcode-select --install
 ```
 
-### 2. Linux (Debian / Ubuntu / Fedora)
+#### 2. Linux (Debian / Ubuntu / Fedora)
 On Linux, `arboard` and `keyring` require X11/Wayland and DBus libraries, and the bundled `sqlcipher` build requires OpenSSL development headers:
 ```bash
 # Debian / Ubuntu:
@@ -194,46 +264,29 @@ sudo apt-get install libx11-dev libxcb1-dev libdbus-1-dev libssl-dev pkg-config
 sudo dnf install libX11-devel libxcb-devel dbus-devel openssl-devel pkgconf-pkg-config
 ```
 
-### 3. Windows
+#### 3. Windows
 * Install the **C++ Build Tools** via the Visual Studio Installer (needed for MSVC C compiler for SQLCipher).
 * Install **Strawberry Perl** (`winget install StrawberryPerl.StrawberryPerl`), which Windows uses to build the vendored OpenSSL (`bundled-sqlcipher-vendored-openssl`) statically into `CipherClipboard.exe` — no external OpenSSL installation or runtime `libcrypto-*.dll` is needed.
   *(If you also have Git Bash or MSYS2 Perl on `PATH`, set `$env:OPENSSL_SRC_PERL = "C:\Strawberry\perl\bin\perl.exe"` so OpenSSL Configure uses native Windows Perl.)*
 
----
-
-## Running the Application
-
-In your terminal:
-
+#### Running from source
 ```bash
 cargo run
 ```
 
-### macOS release downloads
+---
 
-macOS releases (`arm64` `.dmg` and `.zip`) are ad-hoc signed and not notarized with an Apple Developer ID. After verifying the `.sha256` checksum and moving `CipherClipboard.app` into `/Applications`, clear the browser quarantine attribute before first launch (otherwise Gatekeeper may report the app as unverified or "damaged"):
-
-```bash
-xattr -dr com.apple.quarantine /Applications/CipherClipboard.app
-```
-
-**Upgrading on macOS:** Because ad-hoc signatures change with each build, macOS may prompt once for Keychain access (choose **Always Allow**) and require re-enabling `CipherClipboard` in **System Settings → Privacy & Security → Accessibility** if you use auto-paste. (Optional: re-signing `/Applications/CipherClipboard.app` locally with your own self-signed Keychain certificate avoids re-prompting across upgrades.)
-
-### Windows release downloads
-
-A certified version for Windows is available on the Microsoft Store: <https://apps.microsoft.com/detail/9PH5PBJFKRJZ>.
-
-The installer runs the bundled **Visual C++ redistributable (x64)** when the runtime is missing (a no-op when it is already installed). The portable ZIP contains `vc_redist.x64.exe` too — run it once before launching `CipherClipboard.exe` on a fresh Windows install. The executable is MSVC-linked (SQLCipher + OpenSSL), so it cannot start without the Universal CRT.
-
-**Uninstalling on Windows:** Uninstalling removes the application binaries and shortcuts only; your encrypted database, settings, and log (`%LOCALAPPDATA%\cipherclipboard\`) as well as the encryption key in **Windows Credential Manager** (under `cipherclipboard`) are preserved so upgrades and reinstalls never wipe your history. To perform a complete removal, delete `%LOCALAPPDATA%\cipherclipboard\` and remove the `cipherclipboard` generic credential in Windows Credential Manager.
+### First Launch, Key Loss/Recovery & Backup/Restore
 
 On first launch:
-1. It automatically generates a secure 256-bit encryption key and stores it in your **OS Keyring** (under service `cipherclipboard`), falling back to a restricted local `.encryption_key` file if the keyring is unavailable.
-2. Creates an encrypted database `clipboard_history.db` in your app data directory: `~/Library/Application Support/cipherclipboard/` (macOS), `%LOCALAPPDATA%\cipherclipboard\` (Windows), or `~/.local/share/cipherclipboard/` (Linux).
+1. CipherClipboard automatically generates a secure 256-bit encryption key and stores it in your **OS Keyring** (under service `cipherclipboard`), falling back to a restricted local `.encryption_key` file if the keyring is unavailable.
+2. Creates an encrypted database `clipboard_history.db` in your app data directory:
+   * **macOS:** `~/Library/Application Support/cipherclipboard/`
+   * **Windows:** `%LOCALAPPDATA%\cipherclipboard\`
+   * **Linux:** `~/.local/share/cipherclipboard/`
 3. Opens the UI and starts monitoring copied text and images in the background.
 
 #### Key loss and recovery
-
 The key normally lives in your OS Keyring under service `cipherclipboard` (macOS Keychain, Windows Credential Manager, or Linux Secret Service). If the keyring is unavailable at first launch, CipherClipboard creates a restricted local `.encryption_key` fallback in the app data directory and shows a degraded-state notice.
 
 If an encrypted database already exists but its key cannot be found, startup **fails closed**: CipherClipboard will never generate a replacement key, because that would make your existing history undecryptable. First try unlocking the OS keyring (for example, unlock the macOS login keychain) and restarting. If you previously used the fallback, restore `.encryption_key` from a backup. There is no other way to recover the encrypted history.
@@ -241,15 +294,13 @@ If an encrypted database already exists but its key cannot be found, startup **f
 Deleting the app data directory — `~/Library/Application Support/cipherclipboard/` (macOS), `%LOCALAPPDATA%\cipherclipboard\` (Windows), or `~/.local/share/cipherclipboard/` (Linux) — removes the database and fallback key and **permanently destroys your history**. Do this only when you intentionally want to start fresh.
 
 #### Backup & Restore
-
 Use **Settings → Vault & Security → Export…** to create a consistent encrypted copy of `clipboard_history.db`. The backup stays encrypted with the same SQLCipher key, so restoring it on another machine requires the original encryption key.
 
-**Restore:** use **Settings → Vault & Security → Restore…** to select an encrypted backup. CipherClipboard validates the backup with the current key, stages it, and applies it on next restart (creating a pre-restore backup of the current DB first). Manual restore is also possible: quit CipherClipboard, replace `clipboard_history.db` in the app data directory, ensure the matching encryption key is available, then restart.
+**Restore:** Use **Settings → Vault & Security → Restore…** to select an encrypted backup. CipherClipboard validates the backup with the current key, stages it, and applies it on next restart (creating a pre-restore backup of the current DB first). Manual restore is also possible: quit CipherClipboard, replace `clipboard_history.db` in the app data directory, ensure the matching encryption key is available, then restart.
 
 **Locate/copy the encryption key (sensitive — anyone with it can decrypt your DB):**
-
-- **Service:** `cipherclipboard`
-- **Account:** `db_encryption_key`
+* **Service:** `cipherclipboard`
+* **Account:** `db_encryption_key`
 
 | Platform | Where to find it | CLI (prints secret; use carefully) |
 |---|---|---|
@@ -261,7 +312,13 @@ If CipherClipboard used the local-key fallback, back up the restricted `.encrypt
 
 ---
 
-## Development & CI Guardrails
+### Uninstalling
+
+**Windows:** Uninstalling removes the application binaries and shortcuts only; your encrypted database, settings, and log (`%LOCALAPPDATA%\cipherclipboard\`) as well as the encryption key in **Windows Credential Manager** (under `cipherclipboard`) are preserved so upgrades and reinstalls never wipe your history. To perform a complete removal, delete `%LOCALAPPDATA%\cipherclipboard\` and remove the `cipherclipboard` generic credential in Windows Credential Manager.
+
+---
+
+### Development & CI Guardrails
 
 To ensure all contributions satisfy continuous integration standards (formatting, zero Clippy warnings, license compliance via `cargo-deny`, and passing test suite):
 
