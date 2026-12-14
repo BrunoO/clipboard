@@ -9,9 +9,11 @@
 
 ## Dans l'historique
 
+*Ces raccourcis sont locaux à la fenêtre et ne fonctionnent que lorsque CipherClipboard a le focus (contrairement aux raccourcis globaux ci-dessus, ils n'écrasent jamais `Ctrl+1`–`Ctrl+9` dans vos autres applications).*
+
 - **Sélectionner un élément :** `↑` / `↓` ; `Tab` / `Maj+Tab` permet aussi de naviguer.
 - **Copier l'élément sélectionné :** `Entrée`. **Copier en texte brut :** `Maj+Entrée`.
-- **Copier rapidement l'un des 9 premiers éléments visibles :** `⌘1`–`⌘9` sur macOS ; `Ctrl+1`–`Ctrl+9` sur Windows/Linux.
+- **Copier rapidement l'un des 9 premiers éléments visibles :** `⌘1`–`⌘9` sur macOS ; `Ctrl+1`–`Ctrl+9` sur Windows/Linux (fonctionne avec ou sans `Maj` sur clavier AZERTY, ou via le pavé numérique).
 - **Marquer ou démarquer comme Secret :** `⌘/Ctrl+L`.
 - **Modifier le libellé ou les notes :** `F2` ou `⌘/Ctrl+E`.
 - **Définir le point de départ Coller suivant :** `⌘/Ctrl+Maj+M`.

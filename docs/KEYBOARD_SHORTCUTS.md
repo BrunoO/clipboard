@@ -9,9 +9,11 @@
 
 ## In the history list
 
+*These shortcuts are window-local and only work while the CipherClipboard window has focus (unlike global shortcuts above, they never override `Ctrl+1..9` in other apps).*
+
 - **Select an item:** `↑` / `↓`; `Tab` / `Shift+Tab` also moves through the list.
 - **Copy selected item:** `Enter`. **Copy as raw text:** `Shift+Enter`.
-- **Quick-copy one of the first nine visible items:** `⌘1`–`⌘9` on macOS; `Ctrl+1`–`Ctrl+9` on Windows/Linux.
+- **Quick-copy one of the first nine visible items:** `⌘1`–`⌘9` on macOS; `Ctrl+1`–`Ctrl+9` on Windows/Linux (works with or without `Shift` on AZERTY/ISO layouts, or via the numpad).
 - **Mark or unmark as Secret:** `⌘/Ctrl+L`.
 - **Edit the selected item's label or notes:** `F2` or `⌘/Ctrl+E`.
 - **Set the Paste Next starting item:** `⌘/Ctrl+Shift+M`.

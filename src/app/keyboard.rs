@@ -28,11 +28,13 @@ pub(super) struct HistoryNavInput {
     pub(super) action: Option<HistoryNavAction>,
 }
 
-fn consume_key_logical_or_physical(
-    i: &mut egui::InputState,
-    modifiers: egui::Modifiers,
-    key: egui::Key,
-) -> bool {
+/// Consumes a `Cmd/Ctrl+1..9` quick-copy shortcut by logical or physical key.
+///
+/// Allows `Shift` to be held so non-US layouts where top-row digits require `Shift`
+/// (such as French AZERTY `Shift+&`..`Shift+ç`) work naturally whether the user presses
+/// `Ctrl+&` or `Ctrl+Shift+&`, while rejecting `Alt`/`AltGr` so typing `#`, `{`, `[`, `|`
+/// in the search bar is never intercepted.
+fn consume_shortcut_slot_key(i: &mut egui::InputState, key: egui::Key) -> bool {
     let mut count = 0usize;
     i.events.retain(|event| {
         let is_match = matches!(
@@ -44,7 +46,8 @@ fn consume_key_logical_or_physical(
                 pressed: true,
                 ..
             } if (*ev_key == key || *physical_key == Some(key))
-                && ev_mods.matches_logically(modifiers)
+                && ev_mods.command
+                && !ev_mods.alt
         );
         count += usize::from(is_match);
         !is_match
@@ -98,7 +101,7 @@ pub(super) fn read_history_nav_input(ctx: &egui::Context) -> HistoryNavInput {
     ctx.input_mut(|i| {
         if let Some(idx) = NUM_KEYS
             .iter()
-            .position(|&k| consume_key_logical_or_physical(i, egui::Modifiers::COMMAND, k))
+            .position(|&k| consume_shortcut_slot_key(i, k))
         {
             nav.action = Some(HistoryNavAction::CopyShortcutSlot(idx));
             return;
@@ -352,5 +355,51 @@ mod tests {
         });
         let nav = read_history_nav_input(&ctx);
         assert_eq!(nav.action, Some(HistoryNavAction::CopyRawSelected));
+    }
+
+    #[test]
+    fn test_read_history_nav_input_azerty_digit_shortcuts_and_altgr_guard() {
+        // AZERTY shifted digit: Ctrl+Shift+1 -> CopyShortcutSlot(0)
+        let ctx = egui::Context::default();
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key: egui::Key::Num1,
+                physical_key: Some(egui::Key::Num1),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            });
+        });
+        assert_eq!(
+            read_history_nav_input(&ctx).action,
+            Some(HistoryNavAction::CopyShortcutSlot(0))
+        );
+
+        // AZERTY unshifted physical Digit6 (`-` key): Ctrl+- -> CopyShortcutSlot(5)
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key: egui::Key::Minus,
+                physical_key: Some(egui::Key::Num6),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            });
+        });
+        assert_eq!(
+            read_history_nav_input(&ctx).action,
+            Some(HistoryNavAction::CopyShortcutSlot(5))
+        );
+
+        // AZERTY AltGr+3 (`#` key, Ctrl+Alt+Digit3) must NOT be intercepted as slot 2.
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key: egui::Key::Num3,
+                physical_key: Some(egui::Key::Num3),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+            });
+        });
+        assert_eq!(read_history_nav_input(&ctx).action, None);
     }
 }

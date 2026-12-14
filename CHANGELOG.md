@@ -21,6 +21,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - **Ultra-wide/tall image preview GPU crash (`wgpu` validation panic):** Downscaled decoded RGBA preview textures to `max_texture_side` (capped at `2048 px`) before uploading to the GPU so captures wider or taller than `8192 px` (for example `32,766 px` wide) never panic `Device::create_texture`, while keeping full lossless PNGs untouched in SQLCipher.
 - **Microsoft Store (MSIX) crash dialog log path:** Resolved `app.log` through the MSIX-aware user-visible path helper in the Windows panic dialog so Microsoft Store installs report the real `LocalCache\Local\cipherclipboard\app.log` path instead of hardcoded `%LOCALAPPDATA%\cipherclipboard\app.log`.
+- **AZERTY `Ctrl+1..9` quick-copy shortcuts:** Accepted optional `Shift` on `Cmd/Ctrl+1..9` quick-copy shortcuts so French AZERTY top-row digits work both shifted (`Ctrl+Shift+&`..`Ctrl+Shift+ç`) and unshifted without intercepting `AltGr` (`Ctrl+Alt`), and clarified in the Keyboard Shortcuts reference that in-app shortcuts require window focus.
 
 ## [0.9.0] - 2026-12-13
 
