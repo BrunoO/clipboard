@@ -116,6 +116,9 @@ impl ClipboardApp {
         state: ItemRenderState<'_>,
     ) -> ItemAction {
         let code_meta = Self::cached_card_meta(item, render_ctx.code_meta_cache);
+        if state.is_minimal {
+            return Self::render_minimal_card_row(ui, item, code_meta, render_ctx, state);
+        }
 
         let mut action = Self::render_item_header_with_stack(
             ui,
@@ -127,69 +130,59 @@ impl ClipboardApp {
             state,
         );
 
-        ui.add_space(if state.is_minimal { 1.0 } else { 2.0 });
+        ui.add_space(2.0);
 
         let invisible_mode = render_ctx.invisible_chars_mode;
-        let content_action = if state.is_minimal {
-            Self::render_minimal_item_content(ui, item, code_meta, render_ctx, state)
-        } else {
-            match item.kind {
-                ItemKind::Text => {
-                    Self::render_text_content(
-                        ui,
-                        &item.content,
-                        render_ctx.search_query,
-                        state.is_dark,
-                        invisible_mode,
-                    );
-                    ItemAction::None
-                }
-                ItemKind::Url => Self::render_url_content(
+        let content_action = match item.kind {
+            ItemKind::Text => {
+                Self::render_text_content(
                     ui,
                     &item.content,
                     render_ctx.search_query,
                     state.is_dark,
                     invisible_mode,
-                ),
-                ItemKind::Code => Self::render_code_content(
+                );
+                ItemAction::None
+            }
+            ItemKind::Url => Self::render_url_content(
+                ui,
+                &item.content,
+                render_ctx.search_query,
+                state.is_dark,
+                invisible_mode,
+            ),
+            ItemKind::Code => Self::render_code_content(
+                ui,
+                item,
+                code_meta,
+                render_ctx.search_query,
+                state.is_dark,
+                invisible_mode,
+            ),
+            ItemKind::Color => {
+                Self::render_color_content(ui, item, render_ctx.search_query, state.is_dark)
+            }
+            ItemKind::Secret => {
+                Self::render_secret_content(
                     ui,
-                    item,
-                    code_meta,
-                    render_ctx.search_query,
+                    &item.content,
+                    state.is_revealed,
                     state.is_dark,
                     invisible_mode,
-                ),
-                ItemKind::Color => {
-                    Self::render_color_content(ui, item, render_ctx.search_query, state.is_dark)
-                }
-                ItemKind::Secret => {
-                    Self::render_secret_content(
-                        ui,
-                        &item.content,
-                        state.is_revealed,
-                        state.is_dark,
-                        invisible_mode,
-                    );
-                    ItemAction::None
-                }
-                ItemKind::Image => Self::render_image_content(ui, item, render_ctx, state),
-                ItemKind::Files => {
-                    Self::render_files_content(
-                        ui,
-                        item,
-                        render_ctx.search_query,
-                        state.is_dark,
-                        false,
-                    );
-                    ItemAction::None
-                }
+                );
+                ItemAction::None
+            }
+            ItemKind::Image => Self::render_image_content(ui, item, render_ctx, state),
+            ItemKind::Files => {
+                Self::render_files_content(ui, item, render_ctx.search_query, state.is_dark, false);
+                ItemAction::None
             }
         };
         if !matches!(content_action, ItemAction::None) {
             action = content_action;
         }
 
-        if !state.is_minimal && matches!(item.kind, ItemKind::Text | ItemKind::Code) {
+        if matches!(item.kind, ItemKind::Text | ItemKind::Code) {
             let embedded = item.embedded_colors();
             if !embedded.is_empty() {
                 ui.add_space(4.0);
@@ -200,20 +193,18 @@ impl ClipboardApp {
             }
         }
 
-        if !state.is_minimal {
-            if let Some(notes) = item.notes.as_deref() {
-                ui.add_space(4.0);
-                Self::render_highlighted_label(
-                    ui,
-                    notes,
-                    render_ctx.search_query,
-                    egui::FontId::proportional(11.0),
-                    crate::theme::text_secondary(state.is_dark),
-                    None,
-                    state.is_dark,
-                    egui::TextWrapMode::Wrap,
-                );
-            }
+        if let Some(notes) = item.notes.as_deref() {
+            ui.add_space(4.0);
+            Self::render_highlighted_label(
+                ui,
+                notes,
+                render_ctx.search_query,
+                egui::FontId::proportional(11.0),
+                crate::theme::text_secondary(state.is_dark),
+                None,
+                state.is_dark,
+                egui::TextWrapMode::Wrap,
+            );
         }
 
         action
@@ -328,7 +319,7 @@ impl ClipboardApp {
         let rounding = crate::theme::card_rounding();
         let shadow = crate::theme::card_shadow(state.is_dark, state.is_selected);
         let card_margin = if state.is_minimal {
-            egui::Margin::symmetric(8, 5)
+            egui::Margin::symmetric(8, 4)
         } else {
             egui::Margin::same(8)
         };
@@ -2695,13 +2686,160 @@ impl ClipboardApp {
         });
     }
 
-    fn render_minimal_item_content(
+    fn render_minimal_card_row(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
         render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState<'_>,
     ) -> ItemAction {
+        let card = &crate::i18n::current().card;
+        let mut pills_left_x = ui.max_rect().max.x;
+
+        let row_resp = ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(num) = state.shortcut_num {
+                    Self::render_shortcut_badge(ui, num, state.is_selected, state.is_dark);
+                }
+                if let Some((current, total)) = state.form_progress {
+                    Self::render_form_progress_pill(
+                        ui,
+                        current,
+                        total,
+                        render_ctx.paste_next_badge,
+                        state.is_dark,
+                    );
+                } else if state.paste_next_enabled && state.is_next_marker {
+                    Self::render_next_marker_pill(
+                        ui,
+                        state.stack_mode,
+                        render_ctx.paste_next_badge,
+                        state.is_dark,
+                    );
+                }
+                pills_left_x = ui.available_rect_before_wrap().max.x;
+
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if item.is_pinned {
+                        ui.label(
+                            egui::RichText::new(icons::PUSH_PIN)
+                                .size(11.5)
+                                .color(crate::theme::warning_color(state.is_dark)),
+                        )
+                        .on_hover_text(&card.pinned_icon_tooltip);
+                    }
+                    if item.kind == ItemKind::Secret {
+                        ui.label(
+                            egui::RichText::new(icons::LOCK)
+                                .size(11.5)
+                                .color(crate::theme::warning_color(state.is_dark)),
+                        )
+                        .on_hover_text(&card.masked_secret_tooltip);
+                    }
+                    if let Some(label) = item.label.as_deref() {
+                        Self::render_highlighted_label(
+                            ui,
+                            label,
+                            render_ctx.search_query,
+                            egui::FontId::proportional(11.5),
+                            crate::theme::text_primary(state.is_dark),
+                            None,
+                            state.is_dark,
+                            egui::TextWrapMode::Truncate,
+                        );
+                        ui.label(
+                            egui::RichText::new("·")
+                                .size(11.5)
+                                .color(crate::theme::text_secondary(state.is_dark)),
+                        );
+                    }
+                    Self::render_minimal_item_content(ui, item, code_meta, render_ctx, state);
+                });
+            });
+        });
+
+        let row_rect = row_resp.response.rect;
+        let menu_open_id = ui.make_persistent_id(("minimal_menu_open", item.id));
+        let was_menu_open = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(menu_open_id))
+            .unwrap_or(false);
+        let show_overlay = state.is_selected || was_menu_open || ui.rect_contains_pointer(row_rect);
+
+        if show_overlay {
+            let overlay_max_x = pills_left_x.clamp(row_rect.min.x, row_rect.max.x);
+            let overlay_rect =
+                egui::Rect::from_min_max(row_rect.min, egui::pos2(overlay_max_x, row_rect.max.y));
+            let (action, is_menu_open) = Self::render_minimal_floating_actions(
+                ui,
+                overlay_rect,
+                item,
+                render_ctx.scripts,
+                state,
+            );
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(menu_open_id, is_menu_open));
+            action
+        } else {
+            ItemAction::None
+        }
+    }
+
+    fn render_minimal_floating_actions(
+        ui: &mut egui::Ui,
+        overlay_rect: egui::Rect,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState<'_>,
+    ) -> (ItemAction, bool) {
+        let mut action = ItemAction::None;
+        let mut is_menu_open = false;
+        let pill_fill = crate::theme::card_fill(state.is_dark, state.is_selected);
+        let pill_stroke = crate::theme::card_stroke(state.is_dark, state.is_selected);
+
+        let mut overlay_ui = ui.new_child(egui::UiBuilder::new().max_rect(overlay_rect));
+        overlay_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            egui::Frame::new()
+                .fill(pill_fill)
+                .stroke(pill_stroke)
+                .corner_radius(4)
+                .inner_margin(egui::Margin::symmetric(3, 0))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let mut overflow_action = ItemAction::None;
+                    let menu_resp = ui.menu_button("⋯", |ui| {
+                        let paste_act = Self::render_paste_next_menu_items(ui, item, state);
+                        if !matches!(paste_act, ItemAction::None) {
+                            overflow_action = paste_act;
+                        }
+                        let menu_action =
+                            Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
+                        if !matches!(menu_action, ItemAction::None) {
+                            overflow_action = menu_action;
+                        }
+                    });
+                    is_menu_open = menu_resp.inner.is_some();
+                    if !matches!(overflow_action, ItemAction::None) {
+                        action = overflow_action;
+                    }
+
+                    let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
+                    if !matches!(eye_action, ItemAction::None) {
+                        action = eye_action;
+                    }
+                });
+        });
+
+        (action, is_menu_open)
+    }
+
+    fn render_minimal_item_content(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        code_meta: Option<super::CodeCardMeta>,
+        render_ctx: &mut CardRenderCtx<'_>,
+        state: ItemRenderState<'_>,
+    ) {
         let invisible_mode = render_ctx.invisible_chars_mode;
         match item.kind {
             ItemKind::Text => Self::render_minimal_text(
@@ -2741,7 +2879,6 @@ impl ClipboardApp {
                 Self::render_files_content(ui, item, render_ctx.search_query, state.is_dark, true);
             }
         }
-        ItemAction::None
     }
 
     fn render_minimal_text(
@@ -3318,5 +3455,88 @@ mod tests {
                 item.kind
             );
         }
+    }
+
+    #[test]
+    fn test_minimal_floating_overlay_adds_zero_vertical_height() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let db = crate::db::Database::open(&db_path, "test_key_0123456789abcdef").unwrap();
+        let item = ClipboardItem {
+            id: 42,
+            kind: ItemKind::Url,
+            content: "https://example.com/some/path?x=1".to_string(),
+            is_pinned: true,
+            label: Some("Docs".to_string()),
+            ..Default::default()
+        };
+
+        let measure_card = |is_selected: bool| -> f32 {
+            let ctx = egui::Context::default();
+            let mut texture_cache = ImageTextureCache::new();
+            let mut code_meta_cache = std::collections::HashMap::new();
+            let qr_scan_results = std::collections::HashMap::new();
+            let mut image_decode_budget = 4usize;
+            let now = jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0);
+            let mut height = 0.0_f32;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 200.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let start_y = ui.cursor().min.y;
+                    let mut render_ctx = CardRenderCtx {
+                        db: &db,
+                        ctx: &ctx,
+                        texture_cache: &mut texture_cache,
+                        code_meta_cache: &mut code_meta_cache,
+                        qr_scan_results: &qr_scan_results,
+                        image_decode_budget: &mut image_decode_budget,
+                        search_query: "",
+                        paste_next_badge: "Ctrl+Alt+V",
+                        scripts: None,
+                        invisible_chars_mode: crate::settings::InvisibleCharsMode::Off,
+                    };
+                    let state = ItemRenderState {
+                        is_selected,
+                        is_revealed: false,
+                        is_dark: true,
+                        is_minimal: true,
+                        shortcut_num: Some(1),
+                        should_scroll: false,
+                        pulse_remaining: None,
+                        now,
+                        is_next_marker: false,
+                        is_newest_item: true,
+                        stack_mode: crate::app::StackMode::Lifo,
+                        paste_next_enabled: true,
+                        form_progress: None,
+                        allow_drag: false,
+                        show_source_app: false,
+                        own_source_id: None,
+                        duplicate_match: None,
+                    };
+                    let _ = ClipboardApp::render_item_card_inner(ui, &item, &mut render_ctx, state);
+                    height = ui.cursor().min.y - start_y;
+                });
+            });
+            output.textures_delta.clear();
+            height
+        };
+
+        let unselected_h = measure_card(false);
+        let selected_h = measure_card(true);
+        assert!(
+            (selected_h - unselected_h).abs() < 0.5,
+            "Floating overlay should not grow row height on selection (unselected={unselected_h}, selected={selected_h})"
+        );
+        assert!(
+            selected_h <= 28.0,
+            "1-row Minimal card inner height should stay compact (got {selected_h})"
+        );
     }
 }
