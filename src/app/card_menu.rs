@@ -16,6 +16,21 @@ impl ClipboardApp {
         let mut action = ItemAction::None;
 
         let card = &crate::i18n::current().card;
+        if item.kind == ItemKind::Url {
+            if ui
+                .button(icons::button_label_job(
+                    ui,
+                    icons::ARROW_SQUARE_OUT,
+                    &card.open,
+                ))
+                .on_hover_text(&card.open_link_tooltip)
+                .clicked()
+            {
+                ui.close();
+                action = ItemAction::OpenBrowser(item.content.trim().to_string());
+            }
+            ui.separator();
+        }
         if item.kind != ItemKind::Files {
             let workbench_label =
                 crate::i18n::fmt1(&card.open_workbench, crate::platform::PRIMARY_MODIFIER_NAME);
