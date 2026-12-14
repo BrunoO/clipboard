@@ -7,8 +7,20 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-14
+
 ### Added
+- **Transform Workbench Find & Replace (`Cmd/Ctrl+H`):** Added an inline Find & Replace bar to the Workbench output buffer with match-case (`Aa`) and special-token (`\n`, `\r`, `\t`, `\\`, `\u{XXXX}`) modes, `+ Special` quick-insert pickers on both fields, clickable auto-detected special/invisible character chips (`NBSP`, `NNBSP`, `Tab`, `CRLF`, `CR`, `ZWSP`, `ZWNJ`, `ZWJ`, `BOM`, `SHY`) with clean replacement suggestions, in-editor match highlighting, `Prev`/`Next` navigation, `Swap`, atomic **Replace** / **Replace All** steps in Undo/Redo history, and `Zeroizing` + masked-secret guards.
 - **Form Mode for multiline text:** Queue an ordinary multi-line text entry as one value per line and paste the lines sequentially with **Paste Next**.
+- **Open link in card overflow/context menu:** Added **Open** to the `⋯` and right-click menus on URL items so links remain one click away in Minimal Mode.
+
+### Changed
+- **1-row Minimal Mode cards with floating hover actions:** Compacted Minimal Mode across all item kinds (Links, Code, Colors, Secrets, Images, Files, and Text — omitting embedded color palettes, notes, extra action rows, and helper hints) into a single-row layout with floating `[👁]` / `[⋯]` pills that appear on hover or selection without adding vertical height.
+- **French localization & documentation:** Clarified French Workbench terminology, restructured `README.md` with user-first installation, 4 thematic feature pillars, signature workflows, and collapsible transform reference, and documented the Windows `Windows.Media.Ocr` underscore recognition limitation.
+
+### Fixed
+- **Ultra-wide/tall image preview GPU crash (`wgpu` validation panic):** Downscaled decoded RGBA preview textures to `max_texture_side` (capped at `2048 px`) before uploading to the GPU so captures wider or taller than `8192 px` (for example `32,766 px` wide) never panic `Device::create_texture`, while keeping full lossless PNGs untouched in SQLCipher.
+- **Microsoft Store (MSIX) crash dialog log path:** Resolved `app.log` through the MSIX-aware user-visible path helper in the Windows panic dialog so Microsoft Store installs report the real `LocalCache\Local\cipherclipboard\app.log` path instead of hardcoded `%LOCALAPPDATA%\cipherclipboard\app.log`.
 
 ## [0.9.0] - 2026-12-13
 
@@ -143,7 +155,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/BrunoO/clipboard/compare/v0.9.0...v0.9.5
 [0.9.0]: https://github.com/BrunoO/clipboard/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/BrunoO/clipboard/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/BrunoO/clipboard/compare/v0.7.0...v0.8.0
