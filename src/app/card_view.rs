@@ -54,21 +54,6 @@ pub(super) struct ImageIndexBadge {
     pub(super) is_ocr_snippet: bool,
 }
 
-/// Tracks which header metadata/status badges overflowed Row 1 and must be
-/// rendered on a compact wrapped Row 2 so they never overlap right-aligned buttons.
-#[derive(Default, Clone, Copy)]
-struct HeaderOverflowMeta {
-    timestamp: bool,
-    hidden_count: usize,
-    duplicate_match: Option<u32>,
-}
-
-impl HeaderOverflowMeta {
-    const fn is_empty(self) -> bool {
-        !self.timestamp && self.hidden_count == 0 && self.duplicate_match.is_none()
-    }
-}
-
 /// Card header width threshold below which the `Copy` action button slims to
 /// icon-only (`📋`) to preserve horizontal space for card metadata.
 const COMPACT_COPY_BUTTON_MAX_WIDTH: f32 = 680.0;
@@ -114,13 +99,17 @@ impl ClipboardApp {
         item: &ClipboardItem,
         render_ctx: &mut CardRenderCtx<'_>,
         state: ItemRenderState<'_>,
-    ) -> ItemAction {
+        show_action_bar: bool,
+    ) -> (ItemAction, bool) {
         let code_meta = Self::cached_card_meta(item, render_ctx.code_meta_cache);
         if state.is_minimal {
-            return Self::render_minimal_card_row(ui, item, code_meta, render_ctx, state);
+            return (
+                Self::render_minimal_card_row(ui, item, code_meta, render_ctx, state),
+                false,
+            );
         }
 
-        let mut action = Self::render_item_header_with_stack(
+        let (mut action, kind_meta, is_menu_open) = Self::render_item_header_with_stack(
             ui,
             item,
             render_ctx.paste_next_badge,
@@ -128,9 +117,10 @@ impl ClipboardApp {
             code_meta,
             render_ctx.search_query,
             state,
+            show_action_bar,
         );
 
-        ui.add_space(2.0);
+        ui.add_space(4.0);
 
         let invisible_mode = render_ctx.invisible_chars_mode;
         let content_action = match item.kind {
@@ -207,7 +197,17 @@ impl ClipboardApp {
             );
         }
 
-        action
+        ui.add_space(4.0);
+        Self::render_item_footer_meta(
+            ui,
+            item,
+            code_meta,
+            kind_meta.as_deref(),
+            render_ctx.search_query,
+            state,
+        );
+
+        (action, is_menu_open)
     }
 
     fn render_paste_next_menu_items(
@@ -306,6 +306,29 @@ impl ClipboardApp {
         }
     }
 
+    fn card_frame_colors(
+        is_dark: bool,
+        is_selected: bool,
+        is_hovered: bool,
+    ) -> (egui::Color32, egui::Stroke) {
+        if is_selected {
+            (
+                crate::theme::card_fill(is_dark, true),
+                crate::theme::card_stroke(is_dark, true),
+            )
+        } else if is_hovered {
+            (
+                crate::theme::card_hover_fill(is_dark),
+                crate::theme::card_hover_stroke(is_dark),
+            )
+        } else {
+            (
+                crate::theme::card_fill(is_dark, false),
+                crate::theme::card_stroke(is_dark, false),
+            )
+        }
+    }
+
     pub(super) fn render_clipboard_item(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -314,14 +337,27 @@ impl ClipboardApp {
     ) -> (ItemAction, bool) {
         const DRAG_THRESHOLD_PX: f32 = 6.0;
 
-        let stroke = crate::theme::card_stroke(state.is_dark, state.is_selected);
-        let fill = crate::theme::card_fill(state.is_dark, state.is_selected);
+        let card_rect_id = ui.make_persistent_id(("history_card_rect", item.id));
+        let card_menu_id = ui.make_persistent_id(("history_card_menu_open", item.id));
+        let last_card_rect = ui.ctx().data(|d| d.get_temp::<egui::Rect>(card_rect_id));
+        let was_menu_open = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(card_menu_id))
+            .unwrap_or(false);
+        let is_hovered =
+            !state.is_minimal && last_card_rect.is_some_and(|r| ui.rect_contains_pointer(r));
+        let show_action_bar = state.is_selected || is_hovered || was_menu_open;
+        let (fill, stroke) = Self::card_frame_colors(
+            state.is_dark,
+            state.is_selected,
+            is_hovered || was_menu_open,
+        );
         let rounding = crate::theme::card_rounding();
         let shadow = crate::theme::card_shadow(state.is_dark, state.is_selected);
         let card_margin = if state.is_minimal {
             egui::Margin::symmetric(8, 4)
         } else {
-            egui::Margin::same(8)
+            egui::Margin::symmetric(10, 8)
         };
         let can_drag = crate::platform::native_drag_supported()
             && crate::platform::is_item_draggable(item.kind);
@@ -345,14 +381,20 @@ impl ClipboardApp {
                     .inner_margin(card_margin)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        Self::render_item_card_inner(ui, item, render_ctx, state)
+                        Self::render_item_card_inner(ui, item, render_ctx, state, show_action_bar)
                     })
                     .inner
             },
         );
 
-        let mut action = scope_resp.inner;
+        let (mut action, is_menu_open) = scope_resp.inner;
         let card_resp = scope_resp.response;
+        if !state.is_minimal {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(card_rect_id, card_resp.rect);
+                d.insert_temp(card_menu_id, is_menu_open);
+            });
+        }
 
         if state.should_scroll {
             card_resp.scroll_to_me(Some(egui::Align::Center));
@@ -498,54 +540,9 @@ impl ClipboardApp {
         .on_hover_text(&card.identical_tooltip);
     }
 
-    fn measure_badge_text_width(ui: &egui::Ui, text: String) -> f32 {
-        egui::WidgetText::from(egui::RichText::new(text).size(10.0_f32).strong())
-            .into_galley(
-                ui,
-                Some(egui::TextWrapMode::Extend),
-                f32::INFINITY,
-                egui::TextStyle::Body,
-            )
-            .size()
-            .x
-    }
-
-    fn render_badge_meta(
-        ui: &mut egui::Ui,
-        meta: Option<&str>,
-        item: &ClipboardItem,
-        source: Option<&str>,
-        search_query: &str,
-        is_dark: bool,
-        now: jiff::civil::DateTime,
-    ) -> bool {
-        if let Some(meta_text) = meta.filter(|s| !s.is_empty()) {
-            if ui.available_width() > 0.0 {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(meta_text)
-                            .size(10.0_f32)
-                            .color(crate::theme::text_secondary(is_dark)),
-                    )
-                    .truncate(),
-                );
-            }
-        }
-
-        let galley =
-            Self::build_timestamp_galley(ui, item, source, search_query, is_dark, now, true);
-        if galley.size().x <= ui.available_width() {
-            Self::render_timestamp_label(ui, item, galley);
-            false
-        } else {
-            true
-        }
-    }
-
     /// Computes the `via …` segment for the card metadata line, applying the decluttering
     /// rules from `docs/FEATURE_SOURCE_APP.md`: hidden in Minimal mode and when the
-    /// display toggle is off, hidden for self-copies, truncated, and shown only on the
-    /// first card of a consecutive run sharing the same source.
+    /// display toggle is off, hidden for self-copies, and truncated.
     fn source_segment(item: &ClipboardItem, state: &ItemRenderState<'_>) -> Option<String> {
         if !state.show_source_app || state.is_minimal {
             return None;
@@ -566,28 +563,17 @@ impl ClipboardApp {
         Some(format!("via {short}"))
     }
 
-    fn render_item_badge(
+    /// Renders the quiet metadata footer below the card's primary content:
+    /// kind-specific summary, relative timestamp + source app, hidden-char alert, and identical badge.
+    fn render_item_footer_meta(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         code_meta: Option<super::CodeCardMeta>,
+        kind_meta: Option<&str>,
         search_query: &str,
         state: ItemRenderState<'_>,
-    ) -> HeaderOverflowMeta {
+    ) {
         let source = Self::source_segment(item, &state);
-        let meta = Self::render_kind_pill_and_meta(ui, item, code_meta, state.is_dark);
-        let mut overflow = HeaderOverflowMeta {
-            timestamp: Self::render_badge_meta(
-                ui,
-                meta.as_deref(),
-                item,
-                source.as_deref(),
-                search_query,
-                state.is_dark,
-                state.now,
-            ),
-            ..HeaderOverflowMeta::default()
-        };
-
         let hidden_count = match item.kind {
             ItemKind::Text | ItemKind::Code | ItemKind::Url => {
                 code_meta.map_or(0, |m| m.hidden_char_count)
@@ -597,84 +583,40 @@ impl ClipboardApp {
             }
             _ => 0,
         };
-        let card = &crate::i18n::current().card;
-        if hidden_count > 0 {
-            let width = Self::measure_badge_text_width(
-                ui,
-                format!(
-                    "• {} {}",
-                    icons::WARNING,
-                    crate::i18n::fmt1(&card.hidden_chars, hidden_count)
-                ),
-            );
-            if !overflow.timestamp && width <= ui.available_width() {
-                Self::render_hidden_chars_badge(ui, item, hidden_count, state.is_dark, true);
-            } else {
-                overflow.hidden_count = hidden_count;
-            }
-        }
 
-        if let Some(repeat_count) = state.duplicate_match {
-            let sample = if repeat_count > 1 {
-                format!(
-                    "• {} {}",
-                    icons::CHECK,
-                    crate::i18n::fmt1(&card.identical_count, repeat_count)
-                )
-            } else {
-                format!("• {} {}", icons::CHECK, card.identical)
-            };
-            let width = Self::measure_badge_text_width(ui, sample);
-            if overflow.is_empty() && width <= ui.available_width() {
-                Self::render_identical_badge(ui, repeat_count, state.is_dark, true);
-            } else {
-                overflow.duplicate_match = Some(repeat_count);
-            }
-        }
-
-        overflow
-    }
-
-    fn render_overflow_meta_row(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        search_query: &str,
-        state: ItemRenderState<'_>,
-        overflow: HeaderOverflowMeta,
-    ) {
-        if overflow.is_empty() {
-            return;
-        }
-        let source = Self::source_segment(item, &state);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            let mut has_prev = if overflow.timestamp {
-                let galley = Self::build_timestamp_galley(
-                    ui,
-                    item,
-                    source.as_deref(),
-                    search_query,
-                    state.is_dark,
-                    state.now,
-                    false,
-                );
-                Self::render_timestamp_label(ui, item, galley);
-                true
-            } else {
-                false
-            };
-            if overflow.hidden_count > 0 {
-                Self::render_hidden_chars_badge(
-                    ui,
-                    item,
-                    overflow.hidden_count,
-                    state.is_dark,
-                    has_prev,
-                );
-                has_prev = true;
+            let has_kind_meta = kind_meta
+                .map(|s| s.trim_start_matches('•').trim())
+                .filter(|s| !s.is_empty())
+                .is_some_and(|meta_text| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(meta_text)
+                                .size(10.0_f32)
+                                .color(crate::theme::text_secondary(state.is_dark)),
+                        )
+                        .truncate(),
+                    );
+                    true
+                });
+
+            let galley = Self::build_timestamp_galley(
+                ui,
+                item,
+                source.as_deref(),
+                search_query,
+                state.is_dark,
+                state.now,
+                has_kind_meta,
+            );
+            Self::render_timestamp_label(ui, item, galley);
+
+            if hidden_count > 0 {
+                Self::render_hidden_chars_badge(ui, item, hidden_count, state.is_dark, true);
             }
-            if let Some(repeat_count) = overflow.duplicate_match {
-                Self::render_identical_badge(ui, repeat_count, state.is_dark, has_prev);
+            if let Some(repeat_count) = state.duplicate_match {
+                Self::render_identical_badge(ui, repeat_count, state.is_dark, true);
             }
         });
     }
@@ -832,33 +774,29 @@ impl ClipboardApp {
         is_dark: bool,
         now: jiff::civil::DateTime,
     ) -> ItemAction {
-        Self::render_item_header_with_stack(
-            ui,
-            item,
-            "",
-            None,
-            None,
-            "",
-            ItemRenderState {
-                is_selected,
-                shortcut_num,
-                should_scroll: false,
-                is_revealed,
-                is_dark,
-                pulse_remaining: None,
-                paste_next_enabled: false,
-                is_next_marker: false,
-                form_progress: None,
-                is_newest_item: false,
-                is_minimal: false,
-                allow_drag: false,
-                stack_mode: super::StackMode::Lifo,
-                now,
-                show_source_app: false,
-                own_source_id: None,
-                duplicate_match: None,
-            },
-        )
+        let state = ItemRenderState {
+            is_selected,
+            shortcut_num,
+            should_scroll: false,
+            is_revealed,
+            is_dark,
+            pulse_remaining: None,
+            paste_next_enabled: false,
+            is_next_marker: false,
+            form_progress: None,
+            is_newest_item: false,
+            is_minimal: false,
+            allow_drag: false,
+            stack_mode: super::StackMode::Lifo,
+            now,
+            show_source_app: false,
+            own_source_id: None,
+            duplicate_match: None,
+        };
+        let (action, kind_meta, _) =
+            Self::render_item_header_with_stack(ui, item, "", None, None, "", state, is_selected);
+        Self::render_item_footer_meta(ui, item, None, kind_meta.as_deref(), "", state);
+        action
     }
 
     fn render_form_progress_pill(
@@ -931,7 +869,7 @@ impl ClipboardApp {
         code_meta: Option<super::CodeCardMeta>,
         search_query: &str,
         state: ItemRenderState<'_>,
-    ) -> HeaderOverflowMeta {
+    ) -> Option<String> {
         let card = &crate::i18n::current().card;
         if item.is_pinned {
             ui.label(
@@ -942,21 +880,12 @@ impl ClipboardApp {
             .on_hover_text(&card.pinned_icon_tooltip);
         }
 
-        if state.is_minimal && !state.is_selected && item.kind == ItemKind::Secret {
-            ui.label(
-                egui::RichText::new(icons::LOCK)
-                    .size(11.5)
-                    .color(crate::theme::warning_color(state.is_dark)),
-            )
-            .on_hover_text(&card.masked_secret_tooltip);
-        }
-
         if let Some(label) = item.label.as_deref() {
             Self::render_highlighted_label(
                 ui,
                 label,
                 search_query,
-                egui::FontId::proportional(if state.is_minimal { 12.0 } else { 13.5 }),
+                egui::FontId::proportional(13.0),
                 crate::theme::text_primary(state.is_dark),
                 None,
                 state.is_dark,
@@ -965,13 +894,13 @@ impl ClipboardApp {
             ui.add_space(4.0);
         }
 
-        if !state.is_minimal || state.is_selected {
-            Self::render_item_badge(ui, item, code_meta, search_query, state)
-        } else {
-            HeaderOverflowMeta::default()
-        }
+        Self::render_kind_pill_and_meta(ui, item, code_meta, state.is_dark)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "card header coordinates item, stack state, and hover action bar"
+    )]
     fn render_item_header_with_stack(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -980,15 +909,16 @@ impl ClipboardApp {
         code_meta: Option<super::CodeCardMeta>,
         search_query: &str,
         state: ItemRenderState<'_>,
-    ) -> ItemAction {
+        show_action_bar: bool,
+    ) -> (ItemAction, Option<String>, bool) {
         let mut action = ItemAction::None;
-        let mut overflow = HeaderOverflowMeta::default();
+        let mut kind_meta = None;
+        let mut is_menu_open = false;
         let compact_copy = ui.available_width() < COMPACT_COPY_BUTTON_MAX_WIDTH;
 
         ui.horizontal(|ui| {
-            // Lay out right-aligned actions first so the left-aligned badge/metadata
-            // receives the exact remaining width and overflows cleanly to Row 2
-            // instead of overlapping dynamic action buttons.
+            // Lay out right-aligned shortcut/status pills and the hover/selected action bar first
+            // so the left-aligned label and kind pill receive the exact remaining width.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(num) = state.shortcut_num {
                     Self::render_shortcut_badge(ui, num, state.is_selected, state.is_dark);
@@ -1011,17 +941,21 @@ impl ClipboardApp {
                     );
                 }
 
-                action = Self::render_item_header_actions(
-                    ui,
-                    item,
-                    scripts,
-                    code_meta,
-                    state,
-                    compact_copy,
-                );
+                if show_action_bar {
+                    let (act, menu_open) = Self::render_item_header_actions(
+                        ui,
+                        item,
+                        scripts,
+                        code_meta,
+                        state,
+                        compact_copy,
+                    );
+                    action = act;
+                    is_menu_open = menu_open;
+                }
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    overflow = Self::render_item_header_left_meta(
+                    kind_meta = Self::render_item_header_left_meta(
                         ui,
                         item,
                         code_meta,
@@ -1032,9 +966,7 @@ impl ClipboardApp {
             });
         });
 
-        Self::render_overflow_meta_row(ui, item, search_query, state, overflow);
-
-        action
+        (action, kind_meta, is_menu_open)
     }
 
     fn render_shortcut_badge(ui: &mut egui::Ui, num: usize, is_selected: bool, is_dark: bool) {
@@ -1064,99 +996,108 @@ impl ClipboardApp {
         code_meta: Option<super::CodeCardMeta>,
         state: ItemRenderState<'_>,
         compact_copy: bool,
-    ) -> ItemAction {
+    ) -> (ItemAction, bool) {
         let mut action = ItemAction::None;
+        let mut is_menu_open = false;
 
-        let mut overflow_action = ItemAction::None;
-        ui.menu_button("⋯", |ui| {
-            let paste_act = Self::render_paste_next_menu_items(ui, item, state);
-            if !matches!(paste_act, ItemAction::None) {
-                overflow_action = paste_act;
-            }
-            let menu_action =
-                Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
-            if !matches!(menu_action, ItemAction::None) {
-                overflow_action = menu_action;
-            }
-        });
-        if !matches!(overflow_action, ItemAction::None) {
-            action = overflow_action;
-        }
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(crate::theme::card_action_bar_fill(
+                state.is_dark,
+                state.is_selected,
+            ))
+            .stroke(crate::theme::card_action_bar_stroke(
+                state.is_dark,
+                state.is_selected,
+            ))
+            .inner_margin(egui::Margin::symmetric(4, 1))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
 
-        let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
-        if !matches!(eye_action, ItemAction::None) {
-            action = eye_action;
-        }
+                let mut overflow_action = ItemAction::None;
+                let menu_resp = ui.menu_button("⋯", |ui| {
+                    let paste_act = Self::render_paste_next_menu_items(ui, item, state);
+                    if !matches!(paste_act, ItemAction::None) {
+                        overflow_action = paste_act;
+                    }
+                    let menu_action =
+                        Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
+                    if !matches!(menu_action, ItemAction::None) {
+                        overflow_action = menu_action;
+                    }
+                });
+                is_menu_open = menu_resp.inner.is_some();
+                if !matches!(overflow_action, ItemAction::None) {
+                    action = overflow_action;
+                }
 
-        if state.is_minimal {
-            return action;
-        }
+                let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
+                if !matches!(eye_action, ItemAction::None) {
+                    action = eye_action;
+                }
 
-        let marker_action = Self::render_paste_next_hover_button(ui, item, state);
-        if !matches!(marker_action, ItemAction::None) {
-            action = marker_action;
-        }
+                let marker_action = Self::render_paste_next_hover_button(ui, item, state);
+                if !matches!(marker_action, ItemAction::None) {
+                    action = marker_action;
+                }
 
-        if !state.is_selected {
-            return action;
-        }
+                let card = &crate::i18n::current().card;
+                if ui
+                    .small_button(icons::button_icon(icons::TRASH))
+                    .on_hover_text(&card.delete_tooltip)
+                    .clicked()
+                {
+                    action = ItemAction::Delete(item.id);
+                }
 
-        let card = &crate::i18n::current().card;
-        if ui
-            .small_button(icons::button_icon(icons::TRASH))
-            .on_hover_text(&card.delete_tooltip)
-            .clicked()
-        {
-            action = ItemAction::Delete(item.id);
-        }
+                let lock_action = Self::render_secret_toggle_button(ui, item);
+                if !matches!(lock_action, ItemAction::None) {
+                    action = lock_action;
+                }
 
-        let lock_action = Self::render_secret_toggle_button(ui, item);
-        if !matches!(lock_action, ItemAction::None) {
-            action = lock_action;
-        }
+                if ui
+                    .small_button(icons::button_icon(icons::PENCIL))
+                    .on_hover_text(&card.edit_annotation_tooltip)
+                    .clicked()
+                {
+                    action = ItemAction::EditAnnotation(item.id);
+                }
 
-        if ui
-            .small_button(icons::button_icon(icons::PENCIL))
-            .on_hover_text(&card.edit_annotation_tooltip)
-            .clicked()
-        {
-            action = ItemAction::EditAnnotation(item.id);
-        }
+                let pin_tip = if item.is_pinned {
+                    &card.unpin_tooltip
+                } else {
+                    &card.pin_tooltip
+                };
+                let pin_text = if item.is_pinned {
+                    icons::button_icon(icons::PUSH_PIN)
+                        .color(crate::theme::warning_color(ui.visuals().dark_mode))
+                } else {
+                    icons::button_icon(icons::PUSH_PIN)
+                };
+                if ui.small_button(pin_text).on_hover_text(pin_tip).clicked() {
+                    action = ItemAction::TogglePin(item.id);
+                }
 
-        let pin_tip = if item.is_pinned {
-            &card.unpin_tooltip
-        } else {
-            &card.pin_tooltip
-        };
-        let pin_text = if item.is_pinned {
-            icons::button_icon(icons::PUSH_PIN)
-                .color(crate::theme::warning_color(ui.visuals().dark_mode))
-        } else {
-            icons::button_icon(icons::PUSH_PIN)
-        };
-        if ui.small_button(pin_text).on_hover_text(pin_tip).clicked() {
-            action = ItemAction::TogglePin(item.id);
-        }
+                let copy_clicked = if compact_copy {
+                    ui.small_button(icons::button_icon(icons::COPY))
+                        .on_hover_text(&card.copy_tooltip)
+                        .clicked()
+                } else {
+                    ui.small_button(icons::button_label_job(ui, icons::COPY, &card.copy))
+                        .on_hover_text(&card.copy_tooltip)
+                        .clicked()
+                };
+                if copy_clicked {
+                    action = Self::item_copy_action(item);
+                }
 
-        let copy_clicked = if compact_copy {
-            ui.small_button(icons::button_icon(icons::COPY))
-                .on_hover_text(&card.copy_tooltip)
-                .clicked()
-        } else {
-            ui.small_button(icons::button_label_job(ui, icons::COPY, &card.copy))
-                .on_hover_text(&card.copy_tooltip)
-                .clicked()
-        };
-        if copy_clicked {
-            action = Self::item_copy_action(item);
-        }
+                let extra_action = Self::render_kind_extra_buttons(ui, item, code_meta);
+                if !matches!(extra_action, ItemAction::None) {
+                    action = extra_action;
+                }
+            });
 
-        let extra_action = Self::render_kind_extra_buttons(ui, item, code_meta);
-        if !matches!(extra_action, ItemAction::None) {
-            action = extra_action;
-        }
-
-        action
+        (action, is_menu_open)
     }
 
     fn render_paste_next_hover_button(
@@ -1164,10 +1105,7 @@ impl ClipboardApp {
         item: &ClipboardItem,
         state: ItemRenderState<'_>,
     ) -> ItemAction {
-        let show_quick_actions = state.is_selected || ui.rect_contains_pointer(ui.max_rect());
-        if item.kind == ItemKind::Files
-            || !(state.paste_next_enabled && !state.is_next_marker && show_quick_actions)
-        {
+        if item.kind == ItemKind::Files || !state.paste_next_enabled || state.is_next_marker {
             return ItemAction::None;
         }
         let is_fifo_target = !state.is_newest_item;
@@ -3520,7 +3458,13 @@ mod tests {
                         own_source_id: None,
                         duplicate_match: None,
                     };
-                    let _ = ClipboardApp::render_item_card_inner(ui, &item, &mut render_ctx, state);
+                    let _ = ClipboardApp::render_item_card_inner(
+                        ui,
+                        &item,
+                        &mut render_ctx,
+                        state,
+                        state.is_selected,
+                    );
                     height = ui.cursor().min.y - start_y;
                 });
             });

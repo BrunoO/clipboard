@@ -162,6 +162,9 @@ pub(crate) struct ChromeStrings {
     pub(crate) new_secret_button: String,
     pub(crate) history_button: String,
     pub(crate) back_to_history_tooltip: String,
+    pub(crate) nav_workbench: String,
+    pub(crate) nav_generator: String,
+    pub(crate) nav_settings: String,
     pub(crate) minimal_switch_full: String,
     pub(crate) minimal_invisibles: String,
     pub(crate) minimal_invisibles_tooltip: String,
@@ -217,6 +220,11 @@ pub(crate) struct HistoryStrings {
     pub(crate) time_months_ago: String,
     pub(crate) time_year_one: String,
     pub(crate) time_years_ago: String,
+    pub(crate) section_today: String,
+    pub(crate) section_yesterday: String,
+    pub(crate) section_this_week: String,
+    pub(crate) section_this_month: String,
+    pub(crate) section_older: String,
     pub(crate) minimal_empty_title: String,
     pub(crate) minimal_no_matches_title: String,
     pub(crate) minimal_empty_hint: String,
@@ -396,8 +404,6 @@ pub(crate) struct DialogStrings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SettingsStrings {
     pub(crate) preferences_title: String,
-    pub(crate) back_button: String,
-    pub(crate) back_tooltip: String,
     pub(crate) section_general: String,
     pub(crate) section_shortcuts: String,
     pub(crate) section_security: String,
@@ -579,8 +585,6 @@ pub(crate) struct SettingsStrings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct GeneratorStrings {
     pub(crate) title: String,
-    pub(crate) back_button: String,
-    pub(crate) back_tooltip: String,
     pub(crate) copy_and_paste: String,
     pub(crate) copy_and_dismiss: String,
     pub(crate) copy: String,
@@ -718,8 +722,6 @@ pub(crate) struct ShellHistoryStrings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkbenchStrings {
     pub(crate) title: String,
-    pub(crate) back: String,
-    pub(crate) back_tooltip: String,
     pub(crate) copy: String,
     pub(crate) copy_tooltip: String,
     pub(crate) copy_stay_open: String,

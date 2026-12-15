@@ -1,4 +1,4 @@
-use super::{ActiveView, ClipboardApp};
+use super::ClipboardApp;
 use crate::icons;
 use eframe::egui;
 
@@ -214,19 +214,6 @@ impl ClipboardApp {
                         .size(12.5)
                         .color(crate::theme::text_secondary(is_dark)),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(icons::button_label_job(
-                                ui,
-                                icons::ARROW_LEFT,
-                                &s.back_button,
-                            ))
-                            .on_hover_text(&s.back_tooltip)
-                            .clicked()
-                        {
-                            self.active_view = ActiveView::History;
-                        }
-                    });
                 });
             });
 

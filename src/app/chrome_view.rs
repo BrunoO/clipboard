@@ -317,10 +317,16 @@ impl ClipboardApp {
     }
 
     fn render_header_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+        let total_width = ui.available_width();
+        let show_nav_labels = total_width >= 560.0;
+        let show_paste_chip = self.active_view == ActiveView::History
+            && self.settings.active_paste_next_hotkey().is_some()
+            && total_width >= 440.0;
+
         ui.horizontal(|ui| {
             ui.add_space(crate::theme::header_left_padding());
 
-            let title_resp = if crate::theme::use_compact_header_icon() {
+            let title_resp = if crate::theme::use_compact_header_icon() || total_width < 600.0 {
                 ui.label(
                     egui::RichText::new(icons::LOCK_KEY.to_string())
                         .color(crate::theme::text_secondary(is_dark))
@@ -339,18 +345,10 @@ impl ClipboardApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
 
-            if self.active_view == ActiveView::History && ui.available_width() > 220.0 {
-                let badge = self.settings.toggle_hotkey_badge();
-                ui.label(
-                    egui::RichText::new(format!("({badge})"))
-                        .color(crate::theme::text_secondary(is_dark))
-                        .size(11.0_f32),
-                );
-            }
+            ui.add_space(4.0_f32);
+            self.render_nav_tabs(ui, is_dark, show_nav_labels);
 
-            if self.active_view == ActiveView::History
-                && self.settings.active_paste_next_hotkey().is_some()
-            {
+            if show_paste_chip {
                 self.render_paste_stack_mode_chip(ui, is_dark);
             }
 
@@ -358,6 +356,66 @@ impl ClipboardApp {
                 self.render_header_actions(ui, ctx, is_dark);
             });
         });
+    }
+
+    fn render_nav_tabs(&mut self, ui: &mut egui::Ui, is_dark: bool, show_labels: bool) {
+        let ch = &crate::i18n::current().chrome;
+        let wb_tip = crate::i18n::fmt1(
+            &ch.workbench_tooltip,
+            crate::platform::PRIMARY_MODIFIER_NAME,
+        );
+        let tabs: [(ActiveView, &str, &str, &str); 4] = [
+            (
+                ActiveView::History,
+                icons::CLOCK_COUNTER_CLOCKWISE,
+                &ch.history_button,
+                &ch.back_to_history_tooltip,
+            ),
+            (
+                ActiveView::Workbench,
+                icons::SLIDERS,
+                &ch.nav_workbench,
+                &wb_tip,
+            ),
+            (
+                ActiveView::Generator,
+                icons::KEY,
+                &ch.nav_generator,
+                &ch.generator_tooltip,
+            ),
+            (
+                ActiveView::Settings,
+                icons::GEAR,
+                &ch.nav_settings,
+                &ch.settings_tooltip,
+            ),
+        ];
+
+        egui::Frame::new()
+            .corner_radius(crate::theme::pill_rounding())
+            .fill(crate::theme::nav_bar_track_fill(is_dark))
+            .stroke(crate::theme::nav_bar_track_stroke(is_dark))
+            .inner_margin(egui::Margin::same(2))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (view, icon, label, tooltip) in tabs {
+                        let is_active = self.active_view == view;
+                        let opt_label = show_labels.then_some(label);
+                        if crate::theme::render_nav_tab(
+                            ui, is_dark, is_active, icon, opt_label, tooltip,
+                        )
+                        .clicked()
+                            && !is_active
+                        {
+                            self.active_view = view;
+                            if view == ActiveView::History {
+                                self.focus_search_input = true;
+                            }
+                        }
+                    }
+                });
+            });
     }
 
     fn render_paste_stack_mode_chip(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -454,48 +512,6 @@ impl ClipboardApp {
             .inner;
         if quit_clicked {
             self.quit(ctx);
-        }
-
-        if render_view_toggle_button(
-            ui,
-            self.active_view == ActiveView::Settings,
-            icons::GEAR,
-            &ch.settings_tooltip,
-        ) {
-            self.active_view = if self.active_view == ActiveView::Settings {
-                ActiveView::History
-            } else {
-                ActiveView::Settings
-            };
-        }
-
-        if render_view_toggle_button(
-            ui,
-            self.active_view == ActiveView::Generator,
-            icons::KEY,
-            &ch.generator_tooltip,
-        ) {
-            self.active_view = if self.active_view == ActiveView::Generator {
-                ActiveView::History
-            } else {
-                ActiveView::Generator
-            };
-        }
-
-        if render_view_toggle_button(
-            ui,
-            self.active_view == ActiveView::Workbench,
-            icons::SLIDERS,
-            &crate::i18n::fmt1(
-                &ch.workbench_tooltip,
-                crate::platform::PRIMARY_MODIFIER_NAME,
-            ),
-        ) {
-            if self.active_view == ActiveView::Workbench {
-                self.active_view = ActiveView::History;
-            } else {
-                self.active_view = ActiveView::Workbench;
-            }
         }
 
         if self.active_view == ActiveView::History {
@@ -852,22 +868,4 @@ impl ClipboardApp {
             );
         });
     }
-}
-
-fn render_view_toggle_button(
-    ui: &mut egui::Ui,
-    is_active: bool,
-    inactive_icon: &'static str,
-    inactive_tooltip: &str,
-) -> bool {
-    let ch = &crate::i18n::current().chrome;
-    let response = if is_active {
-        let label = icons::button_label_job(ui, icons::CLOCK_COUNTER_CLOCKWISE, &ch.history_button);
-        ui.small_button(label)
-            .on_hover_text(&ch.back_to_history_tooltip)
-    } else {
-        ui.small_button(icons::button_icon(inactive_icon))
-            .on_hover_text(inactive_tooltip)
-    };
-    response.clicked()
 }

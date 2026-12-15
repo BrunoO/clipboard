@@ -489,10 +489,8 @@ impl ClipboardApp {
         ctx: &egui::Context,
         is_dark: bool,
     ) {
-        let should_scroll_selected = self.scroll_to_selected;
-        self.scroll_to_selected = false;
-        let should_scroll_marker = self.paste_stack.scroll_to_marker;
-        self.paste_stack.scroll_to_marker = false;
+        let should_scroll_selected = std::mem::take(&mut self.scroll_to_selected);
+        let should_scroll_marker = std::mem::take(&mut self.paste_stack.scroll_to_marker);
         let paste_next_enabled = self.settings.active_paste_next_hotkey().is_some();
         let paste_next_badge = self.settings.paste_next_hotkey_badge().to_string();
         let next_marker_id = self.paste_stack.next_marker;
@@ -509,6 +507,7 @@ impl ClipboardApp {
         let is_minimal = self.is_minimal_ui();
         let own_source_id = crate::platform::own_source_app_id();
         let duplicate_copy = self.db.last_duplicate_copy();
+        let allow_drag = self.can_start_native_drag();
         let visible_limit = self.resolve_visible_history_limit(
             filtered_indices,
             next_marker_id,
@@ -522,26 +521,28 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 let mut action = ItemAction::None;
                 let mut clicked_slot: Option<usize> = None;
-                // Source-app run deduplication: only the first card of a consecutive run
-                // sharing the same source shows the `via …` segment.
+                let mut current_section: Option<DateSection> = None;
 
                 for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
                     let Some(item) = self.items.get(idx) else {
                         continue;
                     };
-                    let is_selected = slot == self.selected_index;
-                    let is_next_marker = next_marker_id == Some(item.id);
+                    Self::maybe_render_date_section_divider(
+                        ui,
+                        is_minimal,
+                        &item.created_at,
+                        now,
+                        &mut current_section,
+                        is_dark,
+                    );
                     let form_progress = form_queue_active.and_then(|(id, current, total)| {
                         (id == item.id).then_some((current, total))
                     });
-                    let allow_drag = crate::platform::native_drag_supported()
-                        && !self.window_state.drag_dispatched_for_press
-                        && !crate::platform::is_native_drag_active();
                     let state = self.build_item_render_state(
                         item,
                         slot,
-                        is_selected,
-                        is_next_marker,
+                        slot == self.selected_index,
+                        next_marker_id == Some(item.id),
                         should_scroll_selected,
                         should_scroll_marker,
                         form_progress,
@@ -555,7 +556,6 @@ impl ClipboardApp {
                         own_source_id.as_deref(),
                         duplicate_copy,
                     );
-
                     let mut render_ctx = CardRenderCtx {
                         db: &self.db,
                         texture_cache: &mut self.texture_cache,
@@ -570,7 +570,6 @@ impl ClipboardApp {
                     };
                     let (item_action, clicked) =
                         Self::render_clipboard_item(ui, item, &mut render_ctx, state);
-
                     if clicked {
                         clicked_slot = Some(slot);
                     }
@@ -590,13 +589,78 @@ impl ClipboardApp {
                     filtered_indices.len(),
                     visible_limit,
                 );
-
                 if let Some(slot) = clicked_slot {
                     self.selected_index = slot;
                 }
-
                 self.dispatch_item_action(action, ctx);
             });
+    }
+
+    fn can_start_native_drag(&self) -> bool {
+        crate::platform::native_drag_supported()
+            && !self.window_state.drag_dispatched_for_press
+            && !crate::platform::is_native_drag_active()
+    }
+
+    fn maybe_render_date_section_divider(
+        ui: &mut egui::Ui,
+        is_minimal: bool,
+        created_at: &str,
+        now: jiff::civil::DateTime,
+        current_section: &mut Option<DateSection>,
+        is_dark: bool,
+    ) {
+        if is_minimal {
+            return;
+        }
+        if let Some(section) = date_section_for(created_at, now) {
+            if *current_section != Some(section) {
+                Self::render_date_section_divider(ui, section, current_section.is_some(), is_dark);
+                *current_section = Some(section);
+            }
+        }
+    }
+
+    fn render_date_section_divider(
+        ui: &mut egui::Ui,
+        section: DateSection,
+        has_prev_section: bool,
+        is_dark: bool,
+    ) {
+        if has_prev_section {
+            ui.add_space(6.0);
+        } else {
+            ui.add_space(1.0);
+        }
+        let hist = &crate::i18n::current().history;
+        let label = match section {
+            DateSection::Today => &hist.section_today,
+            DateSection::Yesterday => &hist.section_yesterday,
+            DateSection::ThisWeek => &hist.section_this_week,
+            DateSection::ThisMonth => &hist.section_this_month,
+            DateSection::Older => &hist.section_older,
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                egui::RichText::new(label)
+                    .size(10.5_f32)
+                    .strong()
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+            let avail = ui.available_width();
+            if avail > 12.0 {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(avail, 12.0), egui::Sense::hover());
+                let y = rect.center().y;
+                let line_color = crate::theme::bottom_panel_stroke(is_dark).gamma_multiply(0.8);
+                ui.painter().line_segment(
+                    [egui::pos2(rect.min.x, y), egui::pos2(rect.max.x, y)],
+                    egui::Stroke::new(1.0, line_color),
+                );
+            }
+        });
+        ui.add_space(3.0);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -840,9 +904,46 @@ pub(super) fn format_relative_time_from(created_at: &str, now: jiff::civil::Date
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DateSection {
+    Today,
+    Yesterday,
+    ThisWeek,
+    ThisMonth,
+    Older,
+}
+
+/// Classifies a `YYYY-MM-DD HH:MM:SS` timestamp into a temporal section relative to `now`.
+pub(super) fn date_section_for(
+    created_at: &str,
+    now: jiff::civil::DateTime,
+) -> Option<DateSection> {
+    let item_dt = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", created_at).ok()?;
+    let today = now.date();
+    let item_date = item_dt.date();
+    if item_date >= today {
+        return Some(DateSection::Today);
+    }
+    let days_ago = item_date.until(today).ok()?.get_days();
+    if days_ago <= 0 {
+        Some(DateSection::Today)
+    } else if days_ago == 1 {
+        Some(DateSection::Yesterday)
+    } else if days_ago <= 7 {
+        Some(DateSection::ThisWeek)
+    } else if item_date.year() == today.year() && item_date.month() == today.month() {
+        Some(DateSection::ThisMonth)
+    } else {
+        Some(DateSection::Older)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{format_relative_time, format_relative_time_from, sanitize_browser_url};
+    use super::{
+        date_section_for, format_relative_time, format_relative_time_from, sanitize_browser_url,
+        DateSection,
+    };
 
     #[test]
     fn test_sanitize_browser_url_allows_http_and_https() {
@@ -911,7 +1012,7 @@ mod tests {
     }
 
     #[test]
-    fn test_item_header_hides_timestamp_when_buttons_would_overlap() {
+    fn test_item_header_and_footer_never_overlap_action_bar() {
         use eframe::egui;
 
         let item = crate::db::ClipboardItem {
@@ -958,8 +1059,8 @@ mod tests {
 
         let expected_ts = format_relative_time(&item.created_at);
 
-        // Narrow row with selected dynamic action buttons: Copy slims to icon-only and
-        // timestamp wraps cleanly onto Row 2 below the buttons (never hidden, never overlapping).
+        // Narrow row with selected action bar: Copy slims to icon-only and
+        // timestamp renders cleanly in the quiet footer below the action buttons.
         let narrow_selected = render_at_width(340.0, true);
         assert!(
             !narrow_selected
@@ -971,7 +1072,7 @@ mod tests {
             .iter()
             .find(|(text, _)| text.contains(&expected_ts))
             .map(|(_, rect)| *rect)
-            .expect("Expected timestamp to remain visible on Row 2 of narrow selected header");
+            .expect("Expected timestamp in quiet footer on narrow selected card");
         let narrow_open_rect = narrow_selected
             .iter()
             .find(|(text, _)| text.contains("Open"))
@@ -980,19 +1081,25 @@ mod tests {
         assert!(
             !narrow_ts_rect.intersects(narrow_open_rect)
                 && narrow_ts_rect.min.y >= narrow_open_rect.max.y,
-            "Overflow timestamp {narrow_ts_rect:?} must render cleanly below action button {narrow_open_rect:?}"
+            "Footer timestamp {narrow_ts_rect:?} must render cleanly below action button {narrow_open_rect:?}"
         );
 
-        // Same narrow width when unselected (fewer buttons): timestamp fits inline on Row 1
+        // Resting unselected card: calm header hides action bar buttons while keeping timestamp visible
         let narrow_unselected = render_at_width(340.0, false);
         assert!(
             narrow_unselected
                 .iter()
                 .any(|(text, _)| text.contains(&expected_ts)),
-            "Expected timestamp to be visible on unselected header"
+            "Expected timestamp to remain visible on unselected card footer"
+        );
+        assert!(
+            !narrow_unselected
+                .iter()
+                .any(|(text, _)| text.contains("Open")),
+            "Resting unselected card should keep action bar hidden until hovered/selected"
         );
 
-        // Spacious row with selected dynamic action buttons: Copy shows text and timestamp stays on Row 1 without overlap
+        // Wide selected card: Copy shows text and footer timestamp never overlaps header buttons
         let wide_selected = render_at_width(720.0, true);
         assert!(
             wide_selected.iter().any(|(text, _)| text.contains("Copy")),
@@ -1002,16 +1109,44 @@ mod tests {
             .iter()
             .find(|(text, _)| text.contains(&expected_ts))
             .map(|(_, rect)| *rect)
-            .expect("Expected timestamp to be visible on wide selected header");
+            .expect("Expected timestamp in quiet footer on wide selected card");
         let open_btn_rect = wide_selected
             .iter()
             .find(|(text, _)| text.contains("Open"))
             .map(|(_, rect)| *rect)
             .expect("Expected Open button on selected URL header");
         assert!(
-            ts_rect.max.x <= open_btn_rect.min.x,
-            "Timestamp {ts_rect:?} must not overlap dynamic action button {open_btn_rect:?}"
+            !ts_rect.intersects(open_btn_rect) && ts_rect.min.y >= open_btn_rect.max.y,
+            "Footer timestamp {ts_rect:?} must not overlap header action button {open_btn_rect:?}"
         );
+    }
+
+    #[test]
+    fn test_date_section_buckets() {
+        let now = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", "2026-11-27 12:00:00")
+            .expect("valid reference timestamp");
+
+        assert_eq!(
+            date_section_for("2026-11-27 00:01:00", now),
+            Some(DateSection::Today)
+        );
+        assert_eq!(
+            date_section_for("2026-11-26 23:59:59", now),
+            Some(DateSection::Yesterday)
+        );
+        assert_eq!(
+            date_section_for("2026-11-22 10:00:00", now),
+            Some(DateSection::ThisWeek)
+        );
+        assert_eq!(
+            date_section_for("2026-11-05 10:00:00", now),
+            Some(DateSection::ThisMonth)
+        );
+        assert_eq!(
+            date_section_for("2026-10-31 10:00:00", now),
+            Some(DateSection::Older)
+        );
+        assert_eq!(date_section_for("not-a-timestamp", now), None);
     }
 
     #[test]

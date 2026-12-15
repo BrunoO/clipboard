@@ -290,7 +290,7 @@ impl ClipboardApp {
 
     fn render_workbench_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
         ui.horizontal_wrapped(|ui| {
-            Self::render_workbench_back_and_title(ui, is_dark, &mut self.active_view);
+            Self::render_workbench_title(ui, is_dark);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.render_workbench_header_right_column(ui, ctx, is_dark);
             });
@@ -311,28 +311,15 @@ impl ClipboardApp {
         self.render_workbench_undo_redo_controls(ui);
     }
 
-    fn render_workbench_back_and_title(
-        ui: &mut egui::Ui,
-        is_dark: bool,
-        active_view: &mut ActiveView,
-    ) {
+    fn render_workbench_title(ui: &mut egui::Ui, is_dark: bool) {
         let wb = &crate::i18n::current().workbench;
-        let back_label = icons::button_label_job(ui, icons::ARROW_LEFT, &wb.back);
-        if ui
-            .small_button(back_label)
-            .on_hover_text(&wb.back_tooltip)
-            .clicked()
-        {
-            *active_view = ActiveView::History;
-        }
-
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(&wb.title)
-                .strong()
-                .size(14.0)
-                .color(crate::theme::text_primary(is_dark)),
-        );
+        ui.label(icons::label_job(
+            icons::SLIDERS,
+            false,
+            &wb.title,
+            14.5,
+            crate::theme::text_primary(is_dark),
+        ));
     }
 
     fn render_workbench_finalize_controls(

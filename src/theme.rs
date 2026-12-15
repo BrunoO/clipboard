@@ -1027,6 +1027,162 @@ pub(crate) fn render_segmented_tab(
     .inner
 }
 
+/// Subtle elevated fill for an unselected card when hovered by the pointer.
+#[must_use]
+pub(crate) const fn card_hover_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        platform_select(
+            Color32::from_rgb(47, 47, 52),
+            Color32::from_rgb(50, 50, 52),
+            Color32::from_rgb(53, 53, 57),
+        )
+    } else {
+        Color32::from_rgb(249, 250, 253)
+    }
+}
+
+/// Subtle highlighted border stroke for an unselected card when hovered.
+#[must_use]
+pub(crate) fn card_hover_stroke(is_dark: bool) -> Stroke {
+    Stroke::new(
+        1.0_f32,
+        themed_platform_color(
+            is_dark,
+            (
+                Color32::from_rgb(92, 92, 102),
+                Color32::from_rgb(86, 86, 94),
+                Color32::from_rgb(92, 92, 102),
+            ),
+            (
+                Color32::from_rgb(184, 190, 204),
+                Color32::from_rgb(190, 194, 202),
+                Color32::from_rgb(184, 190, 204),
+            ),
+        ),
+    )
+}
+
+/// Surface fill for the floating hover/selected card action bar.
+#[must_use]
+pub(crate) const fn card_action_bar_fill(is_dark: bool, is_selected: bool) -> Color32 {
+    if is_selected {
+        if is_dark {
+            Color32::from_rgb(24, 46, 76)
+        } else {
+            Color32::from_rgb(218, 234, 255)
+        }
+    } else if is_dark {
+        Color32::from_rgb(36, 36, 40)
+    } else {
+        Color32::from_rgb(241, 243, 248)
+    }
+}
+
+/// Border stroke for the floating hover/selected card action bar.
+#[must_use]
+pub(crate) fn card_action_bar_stroke(is_dark: bool, is_selected: bool) -> Stroke {
+    if is_selected {
+        Stroke::new(1.0_f32, accent_color(is_dark).gamma_multiply(0.45))
+    } else {
+        card_stroke(is_dark, false)
+    }
+}
+
+/// Background fill for the top segmented navigation track.
+#[must_use]
+pub(crate) const fn nav_bar_track_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(24, 24, 27)
+    } else {
+        Color32::from_rgb(230, 231, 238)
+    }
+}
+
+/// Border stroke for the top segmented navigation track.
+#[must_use]
+pub(crate) fn nav_bar_track_stroke(is_dark: bool) -> Stroke {
+    Stroke::new(
+        1.0_f32,
+        if is_dark {
+            Color32::from_rgb(56, 56, 62)
+        } else {
+            Color32::from_rgb(208, 210, 218)
+        },
+    )
+}
+
+/// Renders one stable top-level view tab inside the header navigation bar.
+///
+/// When `label` is `Some(text)`, renders icon + text; when `None` (narrow window),
+/// compacts to an icon-only tab while keeping the tooltip for discoverability.
+pub(crate) fn render_nav_tab(
+    ui: &mut egui::Ui,
+    is_dark: bool,
+    selected: bool,
+    icon: &str,
+    label: Option<&str>,
+    tooltip: &str,
+) -> egui::Response {
+    let accent = accent_color(is_dark);
+    let (fill, stroke, text_color) = if selected {
+        (
+            if is_dark {
+                accent.gamma_multiply(0.24)
+            } else {
+                Color32::WHITE
+            },
+            Stroke::new(
+                1.0_f32,
+                if is_dark {
+                    accent.gamma_multiply(0.65)
+                } else {
+                    accent.gamma_multiply(0.50)
+                },
+            ),
+            if is_dark { Color32::WHITE } else { accent },
+        )
+    } else {
+        (Color32::TRANSPARENT, Stroke::NONE, text_secondary(is_dark))
+    };
+
+    let button = label
+        .map_or_else(
+            || {
+                egui::Button::new(
+                    egui::RichText::new(icon)
+                        .size(13.0_f32)
+                        .color(text_color)
+                        .family(if selected {
+                            FontFamily::Name("material-icons".into())
+                        } else {
+                            FontFamily::Name("material-icons-outlined".into())
+                        }),
+                )
+            },
+            |text| {
+                egui::Button::new(crate::icons::label_job(
+                    icon, selected, text, 11.0_f32, text_color,
+                ))
+            },
+        )
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(pill_rounding())
+        .wrap_mode(egui::TextWrapMode::Extend);
+
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = if label.is_some() {
+            egui::vec2(7.0, 2.5)
+        } else {
+            egui::vec2(5.5, 2.5)
+        };
+        ui.add(button)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tooltip)
+    })
+    .inner
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

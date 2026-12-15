@@ -21,7 +21,6 @@ const FONT_FAMILY_OUTLINED: &str = "material-icons-outlined";
 
 // Material Symbols Rounded Unicode codepoints (matched to `assets/fonts/`).
 pub(crate) const ARROWS_CLOCKWISE: &str = "\u{e5d5}"; // refresh
-pub(crate) const ARROW_LEFT: &str = "\u{e5c4}"; // arrow_back
 pub(crate) const ARROW_SQUARE_OUT: &str = "\u{e89e}"; // open_in_new
 pub(crate) const BRACKETS_CURLY: &str = "\u{ead3}"; // data_object
 pub(crate) const CHECK: &str = "\u{e668}"; // check
@@ -171,7 +170,6 @@ mod tests {
 
     const ALL_ICONS: &[(&str, &str)] = &[
         ("ARROWS_CLOCKWISE", ARROWS_CLOCKWISE),
-        ("ARROW_LEFT", ARROW_LEFT),
         ("ARROW_SQUARE_OUT", ARROW_SQUARE_OUT),
         ("BRACKETS_CURLY", BRACKETS_CURLY),
         ("CHECK", CHECK),
