@@ -7,12 +7,10 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
-### Added
-- **Font family selector & bundled Inter Medium:** Added a live **Font family** picker in **Settings → Appearance** (`System`, bundled `Inter Medium` 107 KB subset with tabular numerals and automatic system fallback for non-Latin scripts, and `Tahoma` on Windows for crisp 96-DPI rendering).
-
 ## [1.0.0] - 2026-12-15
 
 ### Added
+- **Font family selector & bundled Inter Medium:** Added a live **Font family** picker in **Settings → Appearance** (`System`, bundled `Inter Medium` 107 KB subset with tabular numerals and automatic system fallback for non-Latin scripts, and `Tahoma` on Windows for crisp 96-DPI rendering) with atomic icon-font reloading.
 - **Font weight & Interface zoom (`90%–150%`, `Cmd/Ctrl + +/-/0`) with sharper Windows text rendering:** Added **Font weight** (`Auto`, `Regular`, `Semibold` — `Auto` automatically selects `Segoe UI Semibold` on standard-DPI Windows displays `≤ 125%` scaling such as 32" 1440p monitors) and **Interface zoom** (`90%–150%`, also adjustable via `Cmd/Ctrl++`, `Cmd/Ctrl+-`, `Cmd/Ctrl+0`) in **Settings → Appearance**, enabled Light-mode glyph stem-darkening gamma (`0.68`) + pixel-snapped stems on Windows, and deepened Light-mode secondary text contrast.
 - **Automatic numerical statistics (`Sum`, `Avg`, `Min`, `Max`, `Median`, `Count`):** Cards containing numeric lists or spreadsheet tables now automatically compute cached statistics (supporting EN/FR decimal and thousands separators, NBSP/NNBSP, consistent currency symbols, percentages, and accounting negatives while rejecting dates, IPs, phones, leading-zero IDs, mixed currencies, and secrets). Full-mode History cards show compact clickable `Sum`, `Avg`, and `Count` pills (with `Min`/`Max`/`Median` in the hover tooltip); Split Preview / Quick Look shows the full 6-metric bar for numeric lists and per-column `Sum` / `Avg` summary footer rows in rendered tables. Clicking any pill copies the clean raw number (matching the input's decimal separator) to the clipboard.
 - **Responsive Split Preview & `Space` Quick Look inspector:** Added a right-hand detail inspector on wider windows (`≥ 720 px`) and an on-demand Quick Look modal via `Space` (or `Cmd/Ctrl+Space` when typing in search) featuring full syntax-highlighted code with auto-prettified JSON (**Pretty / Raw** toggle) and a **Wrap** toggle, rendered TSV/CSV/Excel tables, zoomable screenshots with selectable OCR text, copyable secret reveal (`Reveal Secret` / `Hide Secret`), and quick action buttons.
