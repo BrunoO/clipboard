@@ -550,4 +550,106 @@ mod tests {
         assert_eq!((w, h), (320, 240));
         assert_eq!(out.len(), 320 * 240 * 4);
     }
+
+    fn build_uncompressed_dib(
+        width: i32,
+        height: i32,
+        bit_count: u16,
+        compression: u32,
+    ) -> Vec<u8> {
+        let mut dib = Vec::new();
+        dib.extend_from_slice(&40_u32.to_le_bytes()); // biSize
+        dib.extend_from_slice(&width.to_le_bytes());
+        dib.extend_from_slice(&height.to_le_bytes());
+        dib.extend_from_slice(&1_u16.to_le_bytes()); // biPlanes
+        dib.extend_from_slice(&bit_count.to_le_bytes());
+        dib.extend_from_slice(&compression.to_le_bytes());
+        dib.extend_from_slice(&0_u32.to_le_bytes()); // biSizeImage
+        dib.extend_from_slice(&0_i32.to_le_bytes()); // biXPelsPerMeter
+        dib.extend_from_slice(&0_i32.to_le_bytes()); // biYPelsPerMeter
+        dib.extend_from_slice(&0_u32.to_le_bytes()); // biClrUsed
+        dib.extend_from_slice(&0_u32.to_le_bytes()); // biClrImportant
+        if compression == 3 {
+            // BI_BITFIELDS masks: R, G, B
+            dib.extend_from_slice(&0x00FF_0000_u32.to_le_bytes());
+            dib.extend_from_slice(&0x0000_FF00_u32.to_le_bytes());
+            dib.extend_from_slice(&0x0000_00FF_u32.to_le_bytes());
+        }
+        let w = width.unsigned_abs() as usize;
+        let h = height.unsigned_abs() as usize;
+        let bpp = usize::from(bit_count) / 8;
+        let row_stride = (w * bpp).div_ceil(4) * 4;
+        dib.resize(dib.len() + row_stride * h, 0x7F);
+        dib
+    }
+
+    #[test]
+    fn test_dib_to_png_valid_variants() {
+        // 24-bit bottom-up 2x2
+        let dib24 = build_uncompressed_dib(2, 2, 24, 0);
+        let (w, h, png24) = dib_to_png(&dib24).expect("24-bit dib");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(png_dimensions_within_bounds(&png24), Some((2, 2)));
+
+        // 32-bit top-down (negative height) 2x2
+        let dib32_td = build_uncompressed_dib(2, -2, 32, 0);
+        let (w, h, png32) = dib_to_png(&dib32_td).expect("32-bit top-down dib");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(png_dimensions_within_bounds(&png32), Some((2, 2)));
+
+        // 32-bit BI_BITFIELDS (compression 3)
+        let dib_bf = build_uncompressed_dib(2, 2, 32, 3);
+        let (w, h, _) = dib_to_png(&dib_bf).expect("bitfields dib");
+        assert_eq!((w, h), (2, 2));
+    }
+
+    #[test]
+    fn test_dib_to_png_rejects_invalid_and_oversized() {
+        assert!(matches!(
+            dib_to_png(&[0_u8; 8]),
+            Err(MediaError::InvalidBufferLength)
+        ));
+        // header_size = 40 but buffer truncated to 20 bytes
+        let mut trunc = vec![0_u8; 20];
+        trunc[0..4].copy_from_slice(&40_u32.to_le_bytes());
+        assert!(matches!(
+            dib_to_png(&trunc),
+            Err(MediaError::InvalidBufferLength)
+        ));
+
+        // Zero width
+        let zero_w = build_uncompressed_dib(0, 2, 24, 0);
+        assert!(matches!(
+            dib_to_png(&zero_w),
+            Err(MediaError::InvalidBufferLength)
+        ));
+
+        // Dimension bomb: 20_000 x 20_000 = 400_000_000 > MAX_IMAGE_PIXELS
+        let mut bomb = vec![0_u8; 40];
+        bomb[0..4].copy_from_slice(&40_u32.to_le_bytes());
+        bomb[4..8].copy_from_slice(&20_000_i32.to_le_bytes());
+        bomb[8..12].copy_from_slice(&20_000_i32.to_le_bytes());
+        bomb[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        bomb[14..16].copy_from_slice(&32_u16.to_le_bytes());
+        assert!(matches!(
+            dib_to_png(&bomb),
+            Err(MediaError::ExcessiveDimensions {
+                width: 20_000,
+                height: 20_000
+            })
+        ));
+    }
+
+    #[test]
+    fn test_png_dimensions_within_bounds() {
+        assert_eq!(png_dimensions_within_bounds(b"invalid"), None);
+        let png = rgba_to_png(3, 4, &[255_u8; 3 * 4 * 4]).expect("encode");
+        assert_eq!(png_dimensions_within_bounds(&png), Some((3, 4)));
+
+        // Mutate IHDR width to 100_000 (100_000 * 4 <= MAX_IMAGE_PIXELS, so test 100_000 x 1_000)
+        let mut oversized = png;
+        oversized[16..20].copy_from_slice(&100_000_u32.to_be_bytes());
+        oversized[20..24].copy_from_slice(&1_000_u32.to_be_bytes());
+        assert_eq!(png_dimensions_within_bounds(&oversized), None);
+    }
 }

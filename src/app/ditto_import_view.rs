@@ -9,6 +9,8 @@ use crate::icons;
 use crossbeam_channel::{Receiver, TryRecvError};
 use eframe::egui;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -48,6 +50,7 @@ pub(crate) struct DittoImportState {
     error: Option<String>,
     worker_rx: Option<Receiver<DittoWorkerEvent>>,
     worker_handle: Option<JoinHandle<()>>,
+    cancel_flag: Option<Arc<AtomicBool>>,
 }
 
 impl std::fmt::Debug for DittoImportState {
@@ -78,6 +81,9 @@ impl DittoImportState {
     }
 
     pub(crate) fn join_worker(&mut self) {
+        if let Some(cancel) = self.cancel_flag.take() {
+            cancel.store(true, Ordering::Release);
+        }
         self.worker_rx = None;
         if let Some(handle) = self.worker_handle.take() {
             let _ = handle.join();
@@ -208,11 +214,13 @@ impl ClipboardApp {
         let (tx, rx) = crossbeam_channel::unbounded();
         let db = self.db.clone();
         let repaint_ctx = ctx.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
 
         match std::thread::Builder::new()
             .name("clipboard-ditto-import".to_string())
             .spawn(move || {
-                let outcome = import_ditto_db(&path, &db, options, |progress| {
+                let outcome = import_ditto_db(&path, &db, options, &worker_cancel, |progress| {
                     let _ = tx.send(DittoWorkerEvent::ImportProgress(progress));
                     repaint_ctx.request_repaint();
                 });
@@ -222,6 +230,7 @@ impl ClipboardApp {
             Ok(handle) => {
                 self.dialogs.ditto_import.worker_rx = Some(rx);
                 self.dialogs.ditto_import.worker_handle = Some(handle);
+                self.dialogs.ditto_import.cancel_flag = Some(cancel);
             }
             Err(err) => {
                 self.dialogs.ditto_import.phase = DittoImportPhase::Idle;
@@ -596,4 +605,90 @@ fn render_done_body(
     });
 
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_busy_close_and_reset_transitions() {
+        let mut state = DittoImportState::default();
+        assert!(!state.is_busy());
+        assert!(format!("{state:?}").contains("Idle"));
+
+        state.open = true;
+        state.phase = DittoImportPhase::Scanning {
+            file_name: "Ditto.db".to_owned(),
+        };
+        assert!(state.is_busy());
+        assert!(format!("{state:?}").contains("Scanning"));
+
+        // close() must refuse while busy
+        state.close();
+        assert!(state.open);
+        assert!(state.is_busy());
+
+        state.phase = DittoImportPhase::Importing {
+            file_name: "Ditto.db".to_owned(),
+            progress: DittoImportProgress::default(),
+        };
+        assert!(state.is_busy());
+        assert!(format!("{state:?}").contains("Importing"));
+
+        // Done is not busy, so close() resets to Idle and closes modal
+        state.phase = DittoImportPhase::Done {
+            summary: DittoImportSummary::default(),
+        };
+        assert!(!state.is_busy());
+        state.close();
+        assert!(!state.open);
+        assert!(matches!(state.phase, DittoImportPhase::Idle));
+
+        // reset_for_open opens and clears error/options
+        state.error = Some("boom".to_owned());
+        state.options.include_text = false;
+        state.reset_for_open();
+        assert!(state.open);
+        assert!(state.error.is_none());
+        assert!(state.options.include_text);
+    }
+
+    #[test]
+    fn join_worker_sets_cancel_flag_and_clears_handle() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let worker_flag = Arc::clone(&flag);
+        let handle = std::thread::Builder::new()
+            .name("test-ditto-cancel".to_owned())
+            .spawn(move || {
+                while !worker_flag.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            })
+            .expect("spawn");
+
+        let mut state = DittoImportState {
+            cancel_flag: Some(Arc::clone(&flag)),
+            worker_handle: Some(handle),
+            ..DittoImportState::default()
+        };
+        state.join_worker();
+
+        assert!(flag.load(Ordering::Acquire));
+        assert!(state.cancel_flag.is_none());
+        assert!(state.worker_handle.is_none());
+        assert!(state.worker_rx.is_none());
+    }
+
+    #[test]
+    fn display_file_name_and_scope_labels() {
+        assert_eq!(
+            display_file_name(Path::new("/tmp/MyDitto.db")),
+            "MyDitto.db"
+        );
+        assert_eq!(display_file_name(Path::new("")), "Ditto.db");
+        for scope in DittoImportScope::ALL_VARIANTS {
+            assert_ne!(scope_label(scope), "");
+        }
+    }
 }

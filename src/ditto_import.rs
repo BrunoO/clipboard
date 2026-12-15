@@ -13,6 +13,7 @@ use jiff::Timestamp;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Value stored in `clipboard_history.source_app` for entries imported from Ditto.
@@ -341,6 +342,14 @@ impl DittoFormat {
             Self::Dib => 4,
         }
     }
+
+    const fn max_blob_bytes(self) -> usize {
+        match self {
+            Self::UnicodeText => MAX_TEXT_BYTES.saturating_mul(4),
+            Self::AnsiText => MAX_TEXT_BYTES,
+            Self::Png | Self::DibV5 | Self::Dib => media::MAX_IMAGE_PIXELS * 4 + 65_536,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -449,8 +458,12 @@ pub(crate) fn scan_ditto_db(path: &Path) -> Result<DittoScanSummary, DittoImport
         group_count,
         ..DittoScanSummary::default()
     };
+    let mut raw_rank = 0_usize;
 
     while let Some(row) = rows.next().map_err(map_sqlite_error)? {
+        let rank = raw_rank;
+        raw_rank += 1;
+
         let clip_id: i64 = row.get(0).map_err(map_sqlite_error)?;
         let dont_auto_delete: i64 = row.get(1).map_err(map_sqlite_error)?;
         let sticky_order: f64 = row.get(2).map_err(map_sqlite_error)?;
@@ -469,7 +482,6 @@ pub(crate) fn scan_ditto_db(path: &Path) -> Result<DittoScanSummary, DittoImport
             continue;
         };
 
-        let rank = summary.total_clips;
         summary.total_clips += 1;
         if is_text {
             summary.text_clips += 1;
@@ -746,12 +758,15 @@ fn load_candidate_clips(
 
 /// Imports clips from `Ditto.db` into `CipherClipboard`'s encrypted vault in chunked transactions.
 ///
+/// Checks `cancel` between clips so app shutdown can interrupt a large import promptly.
+///
 /// # Errors
 /// Returns [`DittoImportError`] if opening/reading `Ditto.db` or writing to the vault fails.
 pub(crate) fn import_ditto_db<F>(
     path: &Path,
     db: &Database,
     options: DittoImportOptions,
+    cancel: &AtomicBool,
     mut on_progress: F,
 ) -> Result<DittoImportSummary, DittoImportError>
 where
@@ -762,15 +777,25 @@ where
     let candidates = load_candidate_clips(&conn, options.scope)?;
     let total = candidates.len();
 
-    let mut data_stmt = conn
-        .prepare("SELECT COALESCE(strClipBoardFormat, ''), ooData FROM Data WHERE lParentID = ?1")
+    let mut data_meta_stmt = conn
+        .prepare(
+            "SELECT rowid, COALESCE(strClipBoardFormat, ''), COALESCE(LENGTH(ooData), 0)
+             FROM Data
+             WHERE lParentID = ?1",
+        )
+        .map_err(map_sqlite_error)?;
+    let mut data_blob_stmt = conn
+        .prepare("SELECT ooData FROM Data WHERE rowid = ?1")
         .map_err(map_sqlite_error)?;
 
     let mut summary = DittoImportSummary::default();
     let mut chunk: Vec<DittoPreparedItem> = Vec::with_capacity(IMPORT_CHUNK_SIZE);
 
     for (idx, clip) in candidates.iter().enumerate() {
-        match decode_clip_payload(&mut data_stmt, clip, options)? {
+        if cancel.load(Ordering::Acquire) {
+            break;
+        }
+        match decode_clip_payload(&mut data_meta_stmt, &mut data_blob_stmt, clip, options)? {
             ClipDecodeOutcome::Payload(payload) => {
                 let label = if options.preserve_metadata {
                     let trimmed = clip.quick_paste_text.trim();
@@ -839,18 +864,20 @@ enum ClipDecodeOutcome {
 }
 
 fn decode_clip_payload(
-    data_stmt: &mut rusqlite::Statement<'_>,
+    data_meta_stmt: &mut rusqlite::Statement<'_>,
+    data_blob_stmt: &mut rusqlite::Statement<'_>,
     clip: &ClipHeaderRow,
     options: DittoImportOptions,
 ) -> Result<ClipDecodeOutcome, DittoImportError> {
-    let mut formats: Vec<(DittoFormat, Vec<u8>)> = Vec::new();
+    let mut format_rows: Vec<(DittoFormat, i64, usize)> = Vec::new();
     let mut had_any_data_row = false;
 
     {
-        let mut rows = data_stmt.query([clip.id]).map_err(map_sqlite_error)?;
+        let mut rows = data_meta_stmt.query([clip.id]).map_err(map_sqlite_error)?;
         while let Some(row) = rows.next().map_err(map_sqlite_error)? {
             had_any_data_row = true;
-            let fmt_str: String = row.get(0).map_err(map_sqlite_error)?;
+            let rowid: i64 = row.get(0).map_err(map_sqlite_error)?;
+            let fmt_str: String = row.get(1).map_err(map_sqlite_error)?;
             let Some(fmt) = DittoFormat::parse(&fmt_str) else {
                 continue;
             };
@@ -859,17 +886,28 @@ fn decode_clip_payload(
             {
                 continue;
             }
-            let blob: Vec<u8> = row.get(1).unwrap_or_default();
-            if !blob.is_empty() {
-                formats.push((fmt, blob));
+            let byte_len_i64: i64 = row.get(2).map_err(map_sqlite_error)?;
+            let byte_len = usize::try_from(byte_len_i64.max(0)).unwrap_or(usize::MAX);
+            if byte_len > 0 {
+                format_rows.push((fmt, rowid, byte_len));
             }
         }
     }
 
-    formats.sort_by_key(|(fmt, _)| fmt.priority());
+    format_rows.sort_by_key(|(fmt, _, _)| fmt.priority());
 
     let mut saw_corrupt_or_oversized = false;
-    for (fmt, blob) in formats {
+    for (fmt, rowid, byte_len) in format_rows {
+        if byte_len > fmt.max_blob_bytes() {
+            saw_corrupt_or_oversized = true;
+            continue;
+        }
+        let blob: Vec<u8> = data_blob_stmt
+            .query_row([rowid], |row| row.get(0))
+            .unwrap_or_default();
+        if blob.is_empty() {
+            continue;
+        }
         match decode_format_blob(fmt, &blob) {
             Some(payload) => return Ok(ClipDecodeOutcome::Payload(payload)),
             None => saw_corrupt_or_oversized = true,
@@ -1197,9 +1235,16 @@ mod tests {
         vault.insert("Existing clip").expect("seed existing");
 
         let mut progress_calls = 0;
-        let summary = import_ditto_db(&ditto_path, &vault, DittoImportOptions::default(), |_| {
-            progress_calls += 1;
-        })
+        let cancel = AtomicBool::new(false);
+        let summary = import_ditto_db(
+            &ditto_path,
+            &vault,
+            DittoImportOptions::default(),
+            &cancel,
+            |_| {
+                progress_calls += 1;
+            },
+        )
         .expect("import");
 
         assert!(progress_calls > 0);
@@ -1227,8 +1272,14 @@ mod tests {
         assert_eq!(recent[5].content, "Existing clip");
 
         // 3. Re-importing same DB skips all 5 as duplicates
-        let second =
-            import_ditto_db(&ditto_path, &vault, DittoImportOptions::default(), |_| {}).unwrap();
+        let second = import_ditto_db(
+            &ditto_path,
+            &vault,
+            DittoImportOptions::default(),
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
         assert_eq!(second.total_imported(), 0);
         assert_eq!(second.duplicates_skipped, 5);
     }
@@ -1250,5 +1301,210 @@ mod tests {
         .unwrap();
         let paths = load_group_paths(&conn).expect("load_group_paths");
         assert_eq!(paths.get(&1).map(String::as_str), Some("B / A"));
+    }
+
+    #[test]
+    fn format_parsing_and_text_decoders() {
+        assert_eq!(
+            DittoFormat::parse("CF_UNICODETEXT"),
+            Some(DittoFormat::UnicodeText)
+        );
+        assert_eq!(DittoFormat::parse(" 13 "), Some(DittoFormat::UnicodeText));
+        assert_eq!(DittoFormat::parse("cf_text"), Some(DittoFormat::AnsiText));
+        assert_eq!(DittoFormat::parse("1"), Some(DittoFormat::AnsiText));
+        assert_eq!(DittoFormat::parse("PNG"), Some(DittoFormat::Png));
+        assert_eq!(DittoFormat::parse("image/png"), Some(DittoFormat::Png));
+        assert_eq!(DittoFormat::parse("8"), Some(DittoFormat::Dib));
+        assert_eq!(DittoFormat::parse("17"), Some(DittoFormat::DibV5));
+        assert_eq!(DittoFormat::parse("CF_HDROP"), None);
+
+        assert_eq!(DittoFormat::AnsiText.max_blob_bytes(), MAX_TEXT_BYTES);
+        assert_eq!(
+            DittoFormat::UnicodeText.max_blob_bytes(),
+            MAX_TEXT_BYTES * 4
+        );
+
+        // UTF-8 fast path + NUL trim
+        assert_eq!(
+            decode_cf_text(b"hello \xF0\x9F\x94\x90\0ignored"),
+            "hello 🔐"
+        );
+        // UTF-16LE with NUL terminator and odd trailing byte
+        let mut utf16 = utf16le_nul("Hi!");
+        utf16.push(0xAA);
+        assert_eq!(
+            decode_utf16le_nul_terminated(&utf16).as_deref(),
+            Some("Hi!")
+        );
+    }
+
+    #[test]
+    fn scan_estimate_bytes_and_counts() {
+        let est = DittoScopeEstimate {
+            text_clips: 4,
+            image_clips: 2,
+            sticky_text_bytes: 100,
+            unpinned_text_bytes: 200,
+            sticky_image_bytes: 300,
+            unpinned_image_bytes: 400,
+        };
+        let mut opts = DittoImportOptions::default();
+        assert_eq!(est.selected_clip_count(opts), 6);
+        assert_eq!(est.estimated_unpinned_bytes(opts), 600);
+
+        opts.pin_sticky = false;
+        assert_eq!(est.estimated_unpinned_bytes(opts), 1_000);
+
+        opts.include_images = false;
+        assert_eq!(est.selected_clip_count(opts), 4);
+        assert_eq!(est.estimated_unpinned_bytes(opts), 300);
+    }
+
+    #[test]
+    fn skips_oversized_corrupt_and_unsupported_clips() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ditto_path = dir.path().join("EdgeDitto.db");
+        let conn = create_modern_ditto_db(&ditto_path);
+
+        // Clip 1: oversized CF_TEXT (> MAX_TEXT_BYTES)
+        let huge_text = vec![b'a'; MAX_TEXT_BYTES + 16];
+        conn.execute(
+            "INSERT INTO Main (lID, lDate, mText, bIsGroup, lParentID) VALUES (1, 100, 'huge', 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (1, 'CF_TEXT', ?1)",
+            [huge_text],
+        )
+        .unwrap();
+
+        // Clip 2: corrupt PNG
+        conn.execute(
+            "INSERT INTO Main (lID, lDate, mText, bIsGroup, lParentID) VALUES (2, 200, 'badpng', 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (2, 'PNG', ?1)",
+            [b"not-a-png".as_slice()],
+        )
+        .unwrap();
+
+        // Clip 3: unsupported-only format (CF_HDROP) with empty mText
+        conn.execute(
+            "INSERT INTO Main (lID, lDate, mText, bIsGroup, lParentID) VALUES (3, 300, '', 0, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (3, 'CF_HDROP', ?1)",
+            [b"C:\\test.txt".as_slice()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let scan = scan_ditto_db(&ditto_path).expect("scan");
+        assert_eq!(scan.total_clips, 2);
+
+        let vault = open_test_vault(dir.path());
+        let cancel = AtomicBool::new(false);
+        let summary = import_ditto_db(
+            &ditto_path,
+            &vault,
+            DittoImportOptions::default(),
+            &cancel,
+            |_| {},
+        )
+        .expect("import");
+        assert_eq!(summary.total_imported(), 0);
+        assert_eq!(summary.skipped_oversized_or_corrupt, 2);
+        assert_eq!(summary.skipped_unsupported_format, 1);
+    }
+
+    #[test]
+    fn options_filtering_and_cancellation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ditto_path = dir.path().join("OptsDitto.db");
+        seed_sample_ditto_db(&ditto_path);
+        let vault = open_test_vault(dir.path());
+
+        // Pre-set cancel flag -> imports nothing.
+        let cancelled = AtomicBool::new(true);
+        let cancelled_summary = import_ditto_db(
+            &ditto_path,
+            &vault,
+            DittoImportOptions::default(),
+            &cancelled,
+            |_| {},
+        )
+        .expect("cancelled import");
+        assert_eq!(cancelled_summary.total_imported(), 0);
+
+        // StickyAndGrouped + images only + pin_sticky=false + preserve_metadata=false
+        let active = AtomicBool::new(false);
+        let opts = DittoImportOptions {
+            scope: DittoImportScope::StickyAndGrouped,
+            include_text: true,
+            include_images: false,
+            pin_sticky: false,
+            preserve_metadata: false,
+        };
+        let summary = import_ditto_db(&ditto_path, &vault, opts, &active, |_| {}).expect("import");
+        assert_eq!(summary.imported_text, 1);
+        assert_eq!(summary.imported_images, 0);
+
+        let recent = vault.get_recent(10, None).expect("recent");
+        assert_eq!(recent.len(), 1);
+        assert!(!recent[0].is_pinned);
+        assert_eq!(recent[0].label, None);
+        assert_eq!(recent[0].notes, None);
+    }
+
+    #[test]
+    fn last500_scan_and_import_count_parity_with_unsupported_rows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ditto_path = dir.path().join("ParityDitto.db");
+        let conn = create_modern_ditto_db(&ditto_path);
+
+        // Seed 502 clips: newest 500 include 10 unsupported CF_HDROP rows with empty mText.
+        // Scan and import must agree on how many supported clips fall within the newest 500 raw rows.
+        for i in 1_i64..=502 {
+            let is_hdrop = i > 492;
+            let mtext = if is_hdrop { "" } else { "ok" };
+            conn.execute(
+                "INSERT INTO Main (lID, lDate, mText, bIsGroup, lParentID) VALUES (?1, ?2, ?3, 0, 0)",
+                rusqlite::params![i, 1_700_000_000 + i, mtext],
+            )
+            .unwrap();
+            let fmt = if is_hdrop { "CF_HDROP" } else { "CF_TEXT" };
+            let payload = format!("clip-{i}");
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (?1, ?2, ?3)",
+                rusqlite::params![i, fmt, payload.as_bytes()],
+            )
+            .unwrap();
+        }
+        drop(conn);
+
+        let scan = scan_ditto_db(&ditto_path).expect("scan");
+        let est = scan.estimate_for(DittoImportScope::Last500);
+        assert_eq!(est.text_clips, 490);
+
+        let vault = open_test_vault(dir.path());
+        let cancel = AtomicBool::new(false);
+        let summary = import_ditto_db(
+            &ditto_path,
+            &vault,
+            DittoImportOptions {
+                scope: DittoImportScope::Last500,
+                ..DittoImportOptions::default()
+            },
+            &cancel,
+            |_| {},
+        )
+        .expect("import");
+        assert_eq!(summary.imported_text, est.text_clips);
+        assert_eq!(summary.skipped_unsupported_format, 10);
     }
 }
