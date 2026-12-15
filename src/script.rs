@@ -948,33 +948,46 @@ fn register_image_filter_api(engine: &mut Engine) {
             img
         },
     );
-    engine.register_fn(
+    engine.register_raw_fn(
         "fill_rect",
-        |mut img: ScriptImage,
-         x: i64,
-         y: i64,
-         width: i64,
-         height: i64,
-         r: i64,
-         g: i64,
-         b: i64,
-         a: i64| {
+        [
+            std::any::TypeId::of::<ScriptImage>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+            std::any::TypeId::of::<i64>(),
+        ],
+        |_ctx, args| {
+            let x = args[1].as_int()?;
+            let y = args[2].as_int()?;
+            let width = args[3].as_int()?;
+            let height = args[4].as_int()?;
+            let color = image::Rgba([
+                clamp_i64_u8(args[5].as_int()?),
+                clamp_i64_u8(args[6].as_int()?),
+                clamp_i64_u8(args[7].as_int()?),
+                clamp_i64_u8(args[8].as_int()?),
+            ]);
+            let mut img = args[0].read_lock::<ScriptImage>().map_or_else(
+                || ScriptImage {
+                    inner: image::RgbaImage::new(1, 1),
+                },
+                |guard| guard.clone(),
+            );
             if let Some((x0, y0, x1, y1)) =
                 clamp_image_rect(img.inner.width(), img.inner.height(), x, y, width, height)
             {
-                let color = image::Rgba([
-                    clamp_i64_u8(r),
-                    clamp_i64_u8(g),
-                    clamp_i64_u8(b),
-                    clamp_i64_u8(a),
-                ]);
                 for py in y0..y1 {
                     for px in x0..x1 {
                         img.inner.put_pixel(px, py, color);
                     }
                 }
             }
-            img
+            Ok(rhai::Dynamic::from(img))
         },
     );
 }

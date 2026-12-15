@@ -582,67 +582,76 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
         .stroke(crate::theme::search_stroke(is_dark, is_focused))
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    icons::outlined(icons::MAGNIFYING_GLASS)
-                        .size(14.0)
-                        .color(crate::theme::text_secondary(is_dark)),
-                );
-                let sh = &crate::i18n::current().shell_history;
-                let chrome = &crate::i18n::current().chrome;
-                let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
-                let has_query = !state.search.trim().is_empty();
-                let match_label = if has_query {
-                    let count = state.cached_matches.len();
-                    if count == 1 {
-                        chrome.match_singular.clone()
-                    } else {
-                        crate::i18n::fmt1(&chrome.match_plural, count)
-                    }
-                } else {
-                    String::new()
-                };
-                let count_reserve = if has_query { 72.0 } else { 0.0 };
-                let clear_reserve = if state.search.is_empty() { 0.0 } else { 26.0 };
-                let desired_width =
-                    (ui.available_width() - clear_reserve - count_reserve).max(120.0);
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut state.search)
-                        .id(search_id)
-                        .frame(egui::Frame::NONE)
-                        .desired_width(desired_width)
-                        .hint_text(crate::i18n::fmt1(&sh.search_hint, modifier)),
-                );
-                if focus_requested {
-                    response.request_focus();
-                }
-                if response.changed() {
-                    state.filter_dirty = true;
-                    state.visible_limit = VISIBLE_BATCH_STEP;
-                }
-                if has_query {
-                    ui.label(
-                        egui::RichText::new(&match_label)
-                            .size(10.5)
-                            .color(crate::theme::text_secondary(is_dark)),
-                    );
-                }
-                if !state.search.is_empty()
-                    && ui
-                        .add(
-                            egui::Button::new(icons::button_icon(icons::X))
-                                .frame(false)
-                                .min_size(egui::vec2(20.0, 20.0)),
-                        )
-                        .on_hover_text(&sh.clear_search)
-                        .clicked()
-                {
-                    state.search.clear();
-                    state.filter_dirty = true;
-                    state.visible_limit = VISIBLE_BATCH_STEP;
-                }
-            });
+            render_search_bar_contents(ui, state, is_dark, search_id, focus_requested);
         });
+}
+
+fn render_search_bar_contents(
+    ui: &mut egui::Ui,
+    state: &mut ShellHistoryImportState,
+    is_dark: bool,
+    search_id: egui::Id,
+    focus_requested: bool,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            icons::outlined(icons::MAGNIFYING_GLASS)
+                .size(14.0)
+                .color(crate::theme::text_secondary(is_dark)),
+        );
+        let sh = &crate::i18n::current().shell_history;
+        let chrome = &crate::i18n::current().chrome;
+        let modifier = crate::platform::PRIMARY_MODIFIER_NAME;
+        let has_query = !state.search.trim().is_empty();
+        let match_label = if has_query {
+            let count = state.cached_matches.len();
+            if count == 1 {
+                chrome.match_singular.clone()
+            } else {
+                crate::i18n::fmt1(&chrome.match_plural, count)
+            }
+        } else {
+            String::new()
+        };
+        let count_reserve = if has_query { 72.0 } else { 0.0 };
+        let clear_reserve = if state.search.is_empty() { 0.0 } else { 26.0 };
+        let desired_width = (ui.available_width() - clear_reserve - count_reserve).max(120.0);
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut state.search)
+                .id(search_id)
+                .frame(egui::Frame::NONE)
+                .desired_width(desired_width)
+                .hint_text(crate::i18n::fmt1(&sh.search_hint, modifier)),
+        );
+        if focus_requested {
+            response.request_focus();
+        }
+        if response.changed() {
+            state.filter_dirty = true;
+            state.visible_limit = VISIBLE_BATCH_STEP;
+        }
+        if has_query {
+            ui.label(
+                egui::RichText::new(&match_label)
+                    .size(10.5)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+        if !state.search.is_empty()
+            && ui
+                .add(
+                    egui::Button::new(icons::button_icon(icons::X))
+                        .frame(false)
+                        .min_size(egui::vec2(20.0, 20.0)),
+                )
+                .on_hover_text(&sh.clear_search)
+                .clicked()
+        {
+            state.search.clear();
+            state.filter_dirty = true;
+            state.visible_limit = VISIBLE_BATCH_STEP;
+        }
+    });
 }
 
 fn render_command_list_panel(

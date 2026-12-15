@@ -1433,6 +1433,7 @@ impl ClipboardApp {
 
         let mut jump_target: Option<usize> = None;
         let wb = &crate::i18n::current().workbench;
+        let cursor = self.workbench.cursor;
 
         frame.show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1444,9 +1445,9 @@ impl ClipboardApp {
                 );
                 let step_count = self.workbench.steps.len();
                 let steps_text = if step_count == 1 {
-                    crate::i18n::fmt1(&wb.steps_summary_one, self.workbench.cursor)
+                    crate::i18n::fmt1(&wb.steps_summary_one, cursor)
                 } else {
-                    crate::i18n::fmt2(&wb.steps_summary_other, step_count, self.workbench.cursor)
+                    crate::i18n::fmt2(&wb.steps_summary_other, step_count, cursor)
                 };
                 ui.label(
                     egui::RichText::new(steps_text)
@@ -1462,56 +1463,7 @@ impl ClipboardApp {
                 .max_height(110.0)
                 .show(ui, |ui| {
                     for (idx, step) in self.workbench.steps.iter().enumerate() {
-                        let is_current = idx == self.workbench.cursor;
-                        let is_redo_tail = idx > self.workbench.cursor;
-                        ui.horizontal(|ui| {
-                            let bullet = if is_current { "●" } else { "○" };
-                            let text_color = if is_current {
-                                crate::theme::accent_color(is_dark)
-                            } else if is_redo_tail {
-                                crate::theme::text_secondary(is_dark).gamma_multiply(0.6)
-                            } else {
-                                crate::theme::text_primary(is_dark)
-                            };
-                            ui.label(
-                                egui::RichText::new(format!("{bullet} {idx}"))
-                                    .monospace()
-                                    .size(11.0)
-                                    .color(text_color),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} {}",
-                                    step.origin.icon(),
-                                    step.label
-                                ))
-                                .strong()
-                                .size(11.5)
-                                .color(text_color),
-                            );
-                            if let Some(summary) = &step.summary {
-                                ui.label(
-                                    egui::RichText::new(format!("— {summary}"))
-                                        .size(11.0)
-                                        .color(crate::theme::text_secondary(is_dark)),
-                                );
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let wb = &crate::i18n::current().workbench;
-                                    if is_current {
-                                        ui.label(
-                                            egui::RichText::new(&wb.step_current)
-                                                .size(10.5)
-                                                .color(crate::theme::accent_color(is_dark)),
-                                        );
-                                    } else if ui.small_button(&wb.step_go).clicked() {
-                                        jump_target = Some(idx);
-                                    }
-                                },
-                            );
-                        });
+                        render_workbench_step_row(ui, idx, step, cursor, is_dark, &mut jump_target);
                     }
                 });
         });
@@ -1580,6 +1532,59 @@ impl ClipboardApp {
             }
         }
     }
+}
+
+fn render_workbench_step_row(
+    ui: &mut egui::Ui,
+    idx: usize,
+    step: &super::workbench::WorkbenchStep,
+    cursor: usize,
+    is_dark: bool,
+    jump_target: &mut Option<usize>,
+) {
+    let is_current = idx == cursor;
+    let is_redo_tail = idx > cursor;
+    ui.horizontal(|ui| {
+        let bullet = if is_current { "●" } else { "○" };
+        let text_color = if is_current {
+            crate::theme::accent_color(is_dark)
+        } else if is_redo_tail {
+            crate::theme::text_secondary(is_dark).gamma_multiply(0.6)
+        } else {
+            crate::theme::text_primary(is_dark)
+        };
+        ui.label(
+            egui::RichText::new(format!("{bullet} {idx}"))
+                .monospace()
+                .size(11.0)
+                .color(text_color),
+        );
+        ui.label(
+            egui::RichText::new(format!("{} {}", step.origin.icon(), step.label))
+                .strong()
+                .size(11.5)
+                .color(text_color),
+        );
+        if let Some(summary) = &step.summary {
+            ui.label(
+                egui::RichText::new(format!("— {summary}"))
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let wb = &crate::i18n::current().workbench;
+            if is_current {
+                ui.label(
+                    egui::RichText::new(&wb.step_current)
+                        .size(10.5)
+                        .color(crate::theme::accent_color(is_dark)),
+                );
+            } else if ui.small_button(&wb.step_go).clicked() {
+                *jump_target = Some(idx);
+            }
+        });
+    });
 }
 
 #[cfg(test)]

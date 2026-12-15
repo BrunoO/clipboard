@@ -1279,6 +1279,34 @@ mod tests {
         assert_eq!(parse_locale_tag(""), ResolvedLocale::En);
     }
 
+    fn assert_locale_matches_en(code: &str, raw: &str, en_keys: &BTreeMap<String, String>) {
+        // Strict deserialization guarantees no unknown keys and no missing keys.
+        let _: Translations = serde_json::from_str(raw)
+            .unwrap_or_else(|e| panic!("locales/{code}.json failed strict schema check: {e}"));
+
+        let val: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let mut keys = BTreeMap::new();
+        flatten_json_strings(&val, "", &mut keys);
+        assert_eq!(
+            keys.keys().collect::<Vec<_>>(),
+            en_keys.keys().collect::<Vec<_>>(),
+            "locales/{code}.json key set differs from locales/en.json"
+        );
+
+        for (key, en_text) in en_keys {
+            let loc_text = &keys[key];
+            assert!(
+                !loc_text.trim().is_empty(),
+                "locales/{code}.json has empty translation for {key}"
+            );
+            assert_eq!(
+                extract_placeholders(loc_text),
+                extract_placeholders(en_text),
+                "locales/{code}.json placeholder mismatch for {key}"
+            );
+        }
+    }
+
     #[test]
     fn test_all_locales_parse_and_have_exact_key_and_placeholder_parity() {
         let en_val: serde_json::Value = serde_json::from_str(EN_JSON).unwrap();
@@ -1289,33 +1317,7 @@ mod tests {
         // Strict deserialization of EN itself (catches unknown/missing fields).
         let _: Translations = serde_json::from_str(EN_JSON).unwrap();
 
-        for (code, raw) in [("fr", FR_JSON)] {
-            // Strict deserialization guarantees no unknown keys and no missing keys.
-            let _: Translations = serde_json::from_str(raw)
-                .unwrap_or_else(|e| panic!("locales/{code}.json failed strict schema check: {e}"));
-
-            let val: serde_json::Value = serde_json::from_str(raw).unwrap();
-            let mut keys = BTreeMap::new();
-            flatten_json_strings(&val, "", &mut keys);
-            assert_eq!(
-                keys.keys().collect::<Vec<_>>(),
-                en_keys.keys().collect::<Vec<_>>(),
-                "locales/{code}.json key set differs from locales/en.json"
-            );
-
-            for (key, en_text) in &en_keys {
-                let loc_text = &keys[key];
-                assert!(
-                    !loc_text.trim().is_empty(),
-                    "locales/{code}.json has empty translation for {key}"
-                );
-                assert_eq!(
-                    extract_placeholders(loc_text),
-                    extract_placeholders(en_text),
-                    "locales/{code}.json placeholder mismatch for {key}"
-                );
-            }
-        }
+        assert_locale_matches_en("fr", FR_JSON, &en_keys);
 
         // Verify cached runtime lookup works for every locale.
         for locale in ResolvedLocale::ALL {

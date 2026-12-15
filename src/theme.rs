@@ -87,69 +87,9 @@ pub(crate) struct LoadedFontsSummary {
 /// while keeping Material Symbols icon glyphs intact.
 pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
     let scale = crate::platform::system_font_scale();
-    let mut primary = None;
-    let mut monospace = None;
-    let mut proportional_insert_idx = 0;
-
-    for path in crate::platform::system_font_candidates() {
-        if path.exists() {
-            if let Ok(bytes) = std::fs::read(&path) {
-                let font_name = "system_ui".to_owned();
-                let mut font_data = FontData::from_owned(bytes);
-                font_data.tweak.scale = scale;
-                fonts.font_data.insert(font_name.clone(), font_data.into());
-                if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-                    family.insert(0, font_name.clone());
-                    proportional_insert_idx = 1;
-                }
-                if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-                    mono.push(font_name);
-                }
-                primary = Some(path);
-                break;
-            }
-        }
-    }
-
-    for path in crate::platform::system_mono_font_candidates() {
-        if path.exists() {
-            if let Ok(bytes) = std::fs::read(&path) {
-                let font_name = "system_mono".to_owned();
-                let mut font_data = FontData::from_owned(bytes);
-                font_data.tweak.scale = scale;
-                fonts.font_data.insert(font_name.clone(), font_data.into());
-                if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-                    mono.insert(0, font_name);
-                }
-                monospace = Some(path);
-                break;
-            }
-        }
-    }
-
-    let mut fallbacks = Vec::new();
-    for (idx, path) in crate::platform::system_symbol_font_candidates()
-        .into_iter()
-        .enumerate()
-    {
-        if path.exists() {
-            if let Ok(bytes) = std::fs::read(&path) {
-                let font_name = format!("system_symbol_{idx}");
-                let mut font_data = FontData::from_owned(bytes);
-                font_data.tweak.scale = scale;
-                fonts.font_data.insert(font_name.clone(), font_data.into());
-                if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-                    let pos = proportional_insert_idx.min(family.len());
-                    family.insert(pos, font_name.clone());
-                    proportional_insert_idx += 1;
-                }
-                if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-                    mono.push(font_name);
-                }
-                fallbacks.push(path);
-            }
-        }
-    }
+    let (primary, proportional_insert_idx) = register_primary_font(fonts, scale);
+    let monospace = register_mono_font(fonts, scale);
+    let fallbacks = register_symbol_fallback_fonts(fonts, scale, proportional_insert_idx);
 
     LoadedFontsSummary {
         primary,
@@ -157,6 +97,83 @@ pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
         scale,
         fallbacks,
     }
+}
+
+fn read_first_existing_font(
+    candidates: impl IntoIterator<Item = std::path::PathBuf>,
+) -> Option<(std::path::PathBuf, Vec<u8>)> {
+    candidates
+        .into_iter()
+        .filter(|path| path.exists())
+        .find_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
+}
+
+fn register_primary_font(
+    fonts: &mut FontDefinitions,
+    scale: f32,
+) -> (Option<std::path::PathBuf>, usize) {
+    let Some((path, bytes)) = read_first_existing_font(crate::platform::system_font_candidates())
+    else {
+        return (None, 0);
+    };
+    let font_name = "system_ui".to_owned();
+    let mut font_data = FontData::from_owned(bytes);
+    font_data.tweak.scale = scale;
+    fonts.font_data.insert(font_name.clone(), font_data.into());
+    let proportional_insert_idx =
+        fonts
+            .families
+            .get_mut(&FontFamily::Proportional)
+            .map_or(0, |family| {
+                family.insert(0, font_name.clone());
+                1
+            });
+    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+        mono.push(font_name);
+    }
+    (Some(path), proportional_insert_idx)
+}
+
+fn register_mono_font(fonts: &mut FontDefinitions, scale: f32) -> Option<std::path::PathBuf> {
+    let (path, bytes) = read_first_existing_font(crate::platform::system_mono_font_candidates())?;
+    let font_name = "system_mono".to_owned();
+    let mut font_data = FontData::from_owned(bytes);
+    font_data.tweak.scale = scale;
+    fonts.font_data.insert(font_name.clone(), font_data.into());
+    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+        mono.insert(0, font_name);
+    }
+    Some(path)
+}
+
+fn register_symbol_fallback_fonts(
+    fonts: &mut FontDefinitions,
+    scale: f32,
+    mut proportional_insert_idx: usize,
+) -> Vec<std::path::PathBuf> {
+    let mut fallbacks = Vec::new();
+    for (idx, path) in crate::platform::system_symbol_font_candidates()
+        .into_iter()
+        .enumerate()
+    {
+        let Some(bytes) = path.exists().then(|| std::fs::read(&path).ok()).flatten() else {
+            continue;
+        };
+        let font_name = format!("system_symbol_{idx}");
+        let mut font_data = FontData::from_owned(bytes);
+        font_data.tweak.scale = scale;
+        fonts.font_data.insert(font_name.clone(), font_data.into());
+        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+            let pos = proportional_insert_idx.min(family.len());
+            family.insert(pos, font_name.clone());
+            proportional_insert_idx += 1;
+        }
+        if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+            mono.push(font_name);
+        }
+        fallbacks.push(path);
+    }
+    fallbacks
 }
 
 // ---------------------------------------------------------------------------
