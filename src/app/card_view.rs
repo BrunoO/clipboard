@@ -38,6 +38,8 @@ pub(super) struct CardRenderCtx<'a> {
     pub(super) db: &'a Database,
     pub(super) texture_cache: &'a mut ImageTextureCache,
     pub(super) code_meta_cache: &'a mut std::collections::HashMap<i64, super::CodeCardMeta>,
+    pub(super) numeric_stats_cache:
+        &'a mut std::collections::HashMap<i64, Option<crate::num_stats::NumericSummary>>,
     pub(super) qr_scan_results: &'a std::collections::HashMap<i64, super::QrScanStatus>,
     pub(super) image_decode_budget: &'a mut usize,
     pub(super) ctx: &'a egui::Context,
@@ -94,6 +96,228 @@ impl ClipboardApp {
         })
     }
 
+    pub(super) fn cached_numeric_stats<'a>(
+        item: &ClipboardItem,
+        cache: &'a mut std::collections::HashMap<i64, Option<crate::num_stats::NumericSummary>>,
+    ) -> Option<&'a crate::num_stats::NumericSummary> {
+        if item.kind != ItemKind::Text {
+            return None;
+        }
+        cache
+            .entry(item.id)
+            .or_insert_with(|| {
+                crate::num_stats::analyze_numeric_data(&item.content, item.kind, item.is_excel)
+            })
+            .as_ref()
+    }
+
+    pub(super) fn render_stat_copy_pill(
+        ui: &mut egui::Ui,
+        label: &str,
+        display_value: &str,
+        raw_value: &str,
+        extra_tooltip: Option<&str>,
+        is_dark: bool,
+    ) -> ItemAction {
+        let card = &crate::i18n::current().card;
+        let pill_fill = if is_dark {
+            egui::Color32::from_rgba_unmultiplied(16, 185, 129, 24)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(5, 150, 105, 18)
+        };
+        let pill_stroke = if is_dark {
+            egui::Color32::from_rgba_unmultiplied(52, 211, 153, 60)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(5, 150, 105, 55)
+        };
+        let label_color = crate::theme::text_secondary(is_dark);
+        let value_color = if is_dark {
+            egui::Color32::from_rgb(110, 231, 183)
+        } else {
+            egui::Color32::from_rgb(4, 120, 87)
+        };
+
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            label,
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(10.0),
+                color: label_color,
+                ..Default::default()
+            },
+        );
+        job.append(
+            " ",
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(10.0),
+                color: label_color,
+                ..Default::default()
+            },
+        );
+        job.append(
+            display_value,
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::monospace(10.5),
+                color: value_color,
+                ..Default::default()
+            },
+        );
+
+        let tip = extra_tooltip.map_or_else(
+            || crate::i18n::fmt1(&card.stat_copy_tooltip, raw_value),
+            |extra| {
+                format!(
+                    "{}\n{extra}",
+                    crate::i18n::fmt1(&card.stat_copy_tooltip, raw_value)
+                )
+            },
+        );
+
+        let btn = egui::Button::new(job)
+            .fill(pill_fill)
+            .stroke(egui::Stroke::new(1.0, pill_stroke))
+            .corner_radius(crate::theme::pill_rounding())
+            .small();
+        if ui.add(btn).on_hover_text(tip).clicked() {
+            ItemAction::CopyTransformed {
+                content: raw_value.to_string(),
+                toast: format!(
+                    "{} {}",
+                    icons::CHECK,
+                    crate::i18n::fmt1(&card.stat_copied_toast, raw_value)
+                ),
+                is_secret: false,
+            }
+        } else {
+            ItemAction::None
+        }
+    }
+
+    fn format_series_detail_tooltip(stats: &crate::num_stats::NumericSeriesStats) -> String {
+        let card = &crate::i18n::current().card;
+        format!(
+            "{}: {}  ·  {}: {}  ·  {}: {}",
+            card.stat_min,
+            stats.format_display(stats.min, false),
+            card.stat_max,
+            stats.format_display(stats.max, false),
+            card.stat_median,
+            stats.format_display(stats.median, true),
+        )
+    }
+
+    fn render_card_numeric_stats_strip(
+        ui: &mut egui::Ui,
+        summary: &crate::num_stats::NumericSummary,
+        is_dark: bool,
+    ) -> ItemAction {
+        let card = &crate::i18n::current().card;
+        let mut action = ItemAction::None;
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.y = 2.0;
+
+            if let Some(stats) = summary.primary() {
+                if let Some(col_name) = stats.label.as_deref() {
+                    ui.label(
+                        egui::RichText::new(format!("{col_name}:"))
+                            .size(10.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                }
+                let detail = Self::format_series_detail_tooltip(stats);
+                let sum_disp = stats.format_display(stats.sum, false);
+                let sum_raw = stats.format_raw(stats.sum, false);
+                let act = Self::render_stat_copy_pill(
+                    ui,
+                    &card.stat_sum,
+                    &sum_disp,
+                    &sum_raw,
+                    Some(&detail),
+                    is_dark,
+                );
+                if !matches!(act, ItemAction::None) {
+                    action = act;
+                }
+
+                let avg_disp = stats.format_display(stats.average, true);
+                let avg_raw = stats.format_raw(stats.average, true);
+                let act = Self::render_stat_copy_pill(
+                    ui,
+                    &card.stat_avg,
+                    &avg_disp,
+                    &avg_raw,
+                    Some(&detail),
+                    is_dark,
+                );
+                if !matches!(act, ItemAction::None) {
+                    action = act;
+                }
+
+                let count_str = stats.count.to_string();
+                let act = Self::render_stat_copy_pill(
+                    ui,
+                    &card.stat_count,
+                    &count_str,
+                    &count_str,
+                    Some(&detail),
+                    is_dark,
+                );
+                if !matches!(act, ItemAction::None) {
+                    action = act;
+                }
+            } else {
+                let mut tip_lines = Vec::with_capacity(summary.series.len());
+                for (i, stats) in summary.series.iter().enumerate() {
+                    let name = stats
+                        .label
+                        .as_deref()
+                        .map_or_else(|| format!("#{}", i + 1), str::to_string);
+                    tip_lines.push(format!(
+                        "{name}: {} {} · {} {} ({} {})",
+                        card.stat_sum,
+                        stats.format_display(stats.sum, false),
+                        card.stat_avg,
+                        stats.format_display(stats.average, true),
+                        card.stat_count,
+                        stats.count,
+                    ));
+                }
+                let label = crate::i18n::fmt1(&card.stat_numeric_cols, summary.series.len());
+                ui.label(
+                    egui::RichText::new(format!("Σ {label}"))
+                        .size(10.5)
+                        .color(crate::theme::text_secondary(is_dark)),
+                )
+                .on_hover_text(tip_lines.join("\n"));
+            }
+        });
+        action
+    }
+
+    fn render_text_card_body(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        render_ctx: &mut CardRenderCtx<'_>,
+        state: ItemRenderState<'_>,
+    ) -> ItemAction {
+        Self::render_text_content(
+            ui,
+            &item.content,
+            render_ctx.search_query,
+            state.is_dark,
+            render_ctx.invisible_chars_mode,
+        );
+        Self::cached_numeric_stats(item, render_ctx.numeric_stats_cache)
+            .map_or(ItemAction::None, |summary| {
+                Self::render_card_numeric_stats_strip(ui, summary, state.is_dark)
+            })
+    }
+
     fn render_item_card_inner(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -124,16 +348,7 @@ impl ClipboardApp {
 
         let invisible_mode = render_ctx.invisible_chars_mode;
         let content_action = match item.kind {
-            ItemKind::Text => {
-                Self::render_text_content(
-                    ui,
-                    &item.content,
-                    render_ctx.search_query,
-                    state.is_dark,
-                    invisible_mode,
-                );
-                ItemAction::None
-            }
+            ItemKind::Text => Self::render_text_card_body(ui, item, render_ctx, state),
             ItemKind::Url => Self::render_url_content(
                 ui,
                 &item.content,
@@ -3435,6 +3650,7 @@ mod tests {
             let ctx = egui::Context::default();
             let mut texture_cache = ImageTextureCache::new();
             let mut code_meta_cache = std::collections::HashMap::new();
+            let mut numeric_stats_cache = std::collections::HashMap::new();
             let qr_scan_results = std::collections::HashMap::new();
             let mut image_decode_budget = 4usize;
             let now = jiff::civil::date(2026, 12, 14).at(12, 0, 0, 0);
@@ -3454,6 +3670,7 @@ mod tests {
                         ctx: &ctx,
                         texture_cache: &mut texture_cache,
                         code_meta_cache: &mut code_meta_cache,
+                        numeric_stats_cache: &mut numeric_stats_cache,
                         qr_scan_results: &qr_scan_results,
                         image_decode_budget: &mut image_decode_budget,
                         search_query: "",
@@ -3527,6 +3744,7 @@ mod tests {
             let ctx = egui::Context::default();
             let mut texture_cache = ImageTextureCache::new();
             let mut code_meta_cache = std::collections::HashMap::new();
+            let mut numeric_stats_cache = std::collections::HashMap::new();
             let qr_scan_results = std::collections::HashMap::new();
             let mut image_decode_budget = 0usize;
             let now = jiff::civil::date(2026, 12, 15).at(10, 3, 0, 0);
@@ -3548,6 +3766,7 @@ mod tests {
                                 ctx: &ctx,
                                 texture_cache: &mut texture_cache,
                                 code_meta_cache: &mut code_meta_cache,
+                                numeric_stats_cache: &mut numeric_stats_cache,
                                 qr_scan_results: &qr_scan_results,
                                 image_decode_budget: &mut image_decode_budget,
                                 search_query: "",

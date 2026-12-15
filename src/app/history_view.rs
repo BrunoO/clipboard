@@ -518,7 +518,6 @@ impl ClipboardApp {
             should_scroll_marker,
         );
         let visible_count = filtered_indices.len().min(visible_limit);
-        let item_spacing = if is_minimal { 2.0 } else { 4.0 };
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -564,6 +563,7 @@ impl ClipboardApp {
                         db: &self.db,
                         texture_cache: &mut self.texture_cache,
                         code_meta_cache: &mut self.code_meta_cache,
+                        numeric_stats_cache: &mut self.numeric_stats_cache,
                         qr_scan_results: &self.qr_scan_results,
                         image_decode_budget: &mut image_decode_budget,
                         ctx,
@@ -584,7 +584,7 @@ impl ClipboardApp {
                     if !matches!(item_action, ItemAction::None) {
                         action = item_action;
                     }
-                    ui.add_space(item_spacing);
+                    ui.add_space(if is_minimal { 2.0 } else { 4.0 });
                 }
 
                 self.render_show_more_button(

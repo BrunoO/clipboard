@@ -612,12 +612,77 @@ impl ClipboardApp {
             });
     }
 
+    fn render_quick_look_numeric_bar(
+        ui: &mut egui::Ui,
+        stats: &crate::num_stats::NumericSeriesStats,
+        is_dark: bool,
+    ) -> ItemAction {
+        let card = &crate::i18n::current().card;
+        let mut action = ItemAction::None;
+
+        egui::Frame::new()
+            .corner_radius(6)
+            .fill(crate::theme::panel_background(is_dark))
+            .stroke(crate::theme::card_stroke(is_dark, false))
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
+
+                    let count_str = stats.count.to_string();
+                    let pills: [(&str, String, String); 6] = [
+                        (
+                            &card.stat_sum,
+                            stats.format_display(stats.sum, false),
+                            stats.format_raw(stats.sum, false),
+                        ),
+                        (
+                            &card.stat_avg,
+                            stats.format_display(stats.average, true),
+                            stats.format_raw(stats.average, true),
+                        ),
+                        (
+                            &card.stat_min,
+                            stats.format_display(stats.min, false),
+                            stats.format_raw(stats.min, false),
+                        ),
+                        (
+                            &card.stat_max,
+                            stats.format_display(stats.max, false),
+                            stats.format_raw(stats.max, false),
+                        ),
+                        (
+                            &card.stat_median,
+                            stats.format_display(stats.median, true),
+                            stats.format_raw(stats.median, true),
+                        ),
+                        (&card.stat_count, count_str.clone(), count_str),
+                    ];
+
+                    for (label, disp, raw) in pills {
+                        let act =
+                            Self::render_stat_copy_pill(ui, label, &disp, &raw, None, is_dark);
+                        if !matches!(act, ItemAction::None) {
+                            action = act;
+                        }
+                    }
+                });
+            });
+
+        action
+    }
+
     fn render_quick_look_text_or_table(
         &mut self,
         ui: &mut egui::Ui,
         item: &ClipboardItem,
         is_dark: bool,
     ) -> ItemAction {
+        let mut action = ItemAction::None;
+        let numeric_summary =
+            Self::cached_numeric_stats(item, &mut self.numeric_stats_cache).cloned();
+
         let table_hit = self
             .quick_look
             .cached_table
@@ -658,9 +723,25 @@ impl ClipboardApp {
             ui.add_space(4.0);
 
             if !self.quick_look.show_raw_table {
-                Self::render_quick_look_table_grid(ui, item.id, rows, is_dark);
-                return ItemAction::None;
+                return Self::render_quick_look_table_grid(
+                    ui,
+                    item.id,
+                    rows,
+                    numeric_summary.as_ref(),
+                    is_dark,
+                );
             }
+        }
+
+        if let Some(stats) = numeric_summary
+            .as_ref()
+            .and_then(crate::num_stats::NumericSummary::primary)
+        {
+            let act = Self::render_quick_look_numeric_bar(ui, stats, is_dark);
+            if !matches!(act, ItemAction::None) {
+                action = act;
+            }
+            ui.add_space(6.0);
         }
 
         egui::ScrollArea::vertical()
@@ -690,15 +771,99 @@ impl ClipboardApp {
                     );
                 }
             });
-        ItemAction::None
+        action
+    }
+
+    fn render_quick_look_table_summary_rows(
+        ui: &mut egui::Ui,
+        summary: &crate::num_stats::NumericSummary,
+        shown_cols: usize,
+        is_dark: bool,
+    ) -> ItemAction {
+        let has_visible_numeric = (0..shown_cols).any(|c| summary.for_column(c).is_some());
+        if !has_visible_numeric {
+            return ItemAction::None;
+        }
+        let card = &crate::i18n::current().card;
+        let mut action = ItemAction::None;
+
+        // Sum footer row
+        for c_idx in 0..shown_cols {
+            if let Some(stats) = summary.for_column(c_idx) {
+                let detail = format!(
+                    "{}: {} · {}: {} · {}: {} · {}: {}",
+                    card.stat_min,
+                    stats.format_display(stats.min, false),
+                    card.stat_max,
+                    stats.format_display(stats.max, false),
+                    card.stat_median,
+                    stats.format_display(stats.median, true),
+                    card.stat_count,
+                    stats.count,
+                );
+                let disp = stats.format_display(stats.sum, false);
+                let raw = stats.format_raw(stats.sum, false);
+                let act = Self::render_stat_copy_pill(
+                    ui,
+                    &card.stat_sum,
+                    &disp,
+                    &raw,
+                    Some(&detail),
+                    is_dark,
+                );
+                if !matches!(act, ItemAction::None) {
+                    action = act;
+                }
+            } else {
+                ui.label("");
+            }
+        }
+        ui.end_row();
+
+        // Average footer row
+        for c_idx in 0..shown_cols {
+            if let Some(stats) = summary.for_column(c_idx) {
+                let detail = format!(
+                    "{}: {} · {}: {} · {}: {} · {}: {}",
+                    card.stat_min,
+                    stats.format_display(stats.min, false),
+                    card.stat_max,
+                    stats.format_display(stats.max, false),
+                    card.stat_median,
+                    stats.format_display(stats.median, true),
+                    card.stat_count,
+                    stats.count,
+                );
+                let disp = stats.format_display(stats.average, true);
+                let raw = stats.format_raw(stats.average, true);
+                let act = Self::render_stat_copy_pill(
+                    ui,
+                    &card.stat_avg,
+                    &disp,
+                    &raw,
+                    Some(&detail),
+                    is_dark,
+                );
+                if !matches!(act, ItemAction::None) {
+                    action = act;
+                }
+            } else {
+                ui.label("");
+            }
+        }
+        ui.end_row();
+
+        action
     }
 
     fn render_quick_look_table_grid(
         ui: &mut egui::Ui,
         item_id: i64,
         rows: &[Vec<String>],
+        numeric_summary: Option<&crate::num_stats::NumericSummary>,
         is_dark: bool,
-    ) {
+    ) -> ItemAction {
+        let mut action = ItemAction::None;
         let total_rows = rows.len();
         let total_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
         let shown_rows = total_rows.min(MAX_PREVIEW_TABLE_ROWS);
@@ -767,6 +932,15 @@ impl ClipboardApp {
                                     }
                                     ui.end_row();
                                 }
+
+                                if let Some(summary) = numeric_summary {
+                                    let footer_act = Self::render_quick_look_table_summary_rows(
+                                        ui, summary, shown_cols, is_dark,
+                                    );
+                                    if !matches!(footer_act, ItemAction::None) {
+                                        action = footer_act;
+                                    }
+                                }
                             });
 
                         if total_rows > shown_rows || total_cols > shown_cols {
@@ -783,6 +957,7 @@ impl ClipboardApp {
                         }
                     });
             });
+        action
     }
 
     fn render_quick_look_image(

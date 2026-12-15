@@ -230,7 +230,16 @@
     "rgba_label": "RGBA : {0}",
     "hsla_label": "HSLA : {0}",
     "dimensions_px": "{0} × {1} px",
-    "and_more": "et {0} de plus"
+    "and_more": "et {0} de plus",
+    "stat_sum": "Somme",
+    "stat_avg": "Moy.",
+    "stat_min": "Min",
+    "stat_max": "Max",
+    "stat_median": "Médiane",
+    "stat_count": "Nb",
+    "stat_copy_tooltip": "Cliquer pour copier {0}",
+    "stat_copied_toast": "Copié : {0}",
+    "stat_numeric_cols": "{0} col. num."
   },
   "dialogs": {
     "cancel": "Annuler",

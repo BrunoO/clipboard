@@ -465,6 +465,7 @@ pub(crate) struct ClipboardApp {
     filtered_indices: std::sync::Arc<[usize]>,
     newest_stackable_item_id: Option<i64>,
     code_meta_cache: HashMap<i64, CodeCardMeta>,
+    numeric_stats_cache: HashMap<i64, Option<crate::num_stats::NumericSummary>>,
     ocr_worker: Option<OcrWorker>,
     qr_worker: Option<QrWorker>,
     image_index_worker: Option<image_index::ImageIndexWorker>,
@@ -698,6 +699,7 @@ impl ClipboardApp {
             filtered_indices,
             newest_stackable_item_id,
             code_meta_cache: HashMap::new(),
+            numeric_stats_cache: HashMap::new(),
             ocr_worker: None,
             qr_worker: None,
             image_index_worker: None,
@@ -875,6 +877,8 @@ impl ClipboardApp {
                 let active_ids: HashSet<i64> = self.items.iter().map(|it| it.id).collect();
                 self.texture_cache.retain_active(&active_ids);
                 self.code_meta_cache.retain(|id, _| active_ids.contains(id));
+                self.numeric_stats_cache
+                    .retain(|id, _| active_ids.contains(id));
                 self.qr_scan_results.retain(|id, _| active_ids.contains(id));
                 self.dialogs.db_size_bytes = db_disk_size_bytes(&self.data_dir);
             }

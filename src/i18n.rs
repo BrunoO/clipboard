@@ -368,6 +368,15 @@ pub(crate) struct CardStrings {
     pub(crate) hsla_label: String,
     pub(crate) dimensions_px: String,
     pub(crate) and_more: String,
+    pub(crate) stat_sum: String,
+    pub(crate) stat_avg: String,
+    pub(crate) stat_min: String,
+    pub(crate) stat_max: String,
+    pub(crate) stat_median: String,
+    pub(crate) stat_count: String,
+    pub(crate) stat_copy_tooltip: String,
+    pub(crate) stat_copied_toast: String,
+    pub(crate) stat_numeric_cols: String,
 }
 
 #[derive(Debug, Deserialize)]

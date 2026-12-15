@@ -14,6 +14,7 @@ mod instance;
 mod logging;
 mod media;
 mod monitor;
+mod num_stats;
 mod password;
 mod platform;
 mod script;
