@@ -9,6 +9,7 @@ mod history_view;
 mod image_index;
 mod keyboard;
 mod paste_stack;
+mod quick_look_view;
 mod search_highlight;
 mod settings_view;
 mod shell_history_import;
@@ -473,6 +474,7 @@ pub(crate) struct ClipboardApp {
     toast: Option<Toast>,
     pending_toast: Option<(String, ToastSeverity)>,
     pending_undo_delete: Option<crate::db::DeletedItemSnapshot>,
+    quick_look: quick_look_view::QuickLookState,
     last_query_cached: String,
     services: AppServices,
     texture_cache: ImageTextureCache,
@@ -705,6 +707,7 @@ impl ClipboardApp {
             toast,
             pending_toast,
             pending_undo_delete: None,
+            quick_look: quick_look_view::QuickLookState::default(),
             last_query_cached: String::new(),
             services,
             texture_cache: ImageTextureCache::new(),
@@ -1603,6 +1606,12 @@ impl ClipboardApp {
                 self.workbench.close_find_replace();
             } else if self.active_view != ActiveView::History {
                 self.active_view = ActiveView::History;
+            } else if self
+                .quick_look
+                .is_overlay_mode(ctx.content_rect().width(), self.is_minimal_ui())
+            {
+                self.quick_look
+                    .close(ctx.content_rect().width(), self.is_minimal_ui());
             } else {
                 self.hide_window(ctx, self.settings.restore_focus, false);
             }
@@ -1718,6 +1727,17 @@ impl ClipboardApp {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z))
         {
             self.undo_last_delete();
+            ctx.request_repaint();
+            return;
+        }
+
+        let wants_keyboard = ctx.egui_wants_keyboard_input();
+        if !wants_keyboard
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+        {
+            let viewport_w = ctx.content_rect().width();
+            let is_minimal = self.is_minimal_ui();
+            self.quick_look.toggle(viewport_w, is_minimal);
             ctx.request_repaint();
             return;
         }
@@ -3408,6 +3428,7 @@ impl eframe::App for ClipboardApp {
             ActiveView::Workbench => self.render_workbench_panel(ui, is_dark),
             ActiveView::Settings => self.render_settings_panel(ui, is_dark),
         }
+        self.render_quick_look_overlay(&ctx, is_dark);
         self.render_toast_overlay(&ctx, is_dark);
 
         self.render_clear_confirm_modal(&ctx, is_dark);

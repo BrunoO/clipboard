@@ -46,6 +46,10 @@ impl ClipboardApp {
         let filter = self.content_filter;
         let filtered_indices = self.get_filtered_indices();
 
+        if !filtered_indices.is_empty() {
+            self.render_quick_look_split_panel(ui, &ctx, is_dark);
+        }
+
         egui::CentralPanel::default().show(ui, |ui| {
             self.render_form_mode_banner(ui, is_dark);
 

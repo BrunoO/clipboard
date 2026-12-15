@@ -56,6 +56,7 @@ fn test_quit_sets_is_quitting_flag() {
         toast: None,
         pending_toast: None,
         pending_undo_delete: None,
+        quick_look: super::quick_look_view::QuickLookState::default(),
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -198,6 +199,7 @@ fn test_copy_plain_text_sets_toast() {
         toast: None,
         pending_toast: None,
         pending_undo_delete: None,
+        quick_look: super::quick_look_view::QuickLookState::default(),
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -273,6 +275,7 @@ pub(super) fn test_app_with_channels(
         toast: None,
         pending_toast: None,
         pending_undo_delete: None,
+        quick_look: super::quick_look_view::QuickLookState::default(),
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -426,6 +429,7 @@ fn test_handle_tray_events_processes_queued_actions_sequentially() {
         toast: None,
         pending_toast: None,
         pending_undo_delete: None,
+        quick_look: super::quick_look_view::QuickLookState::default(),
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -887,4 +891,42 @@ fn test_settings_section_quick_filter_matches_topics() {
     assert!(SettingsSection::Diagnostics.matches_filter("changelog"));
     assert!(!SettingsSection::General.matches_filter("ditto"));
     assert!(!SettingsSection::Security.matches_filter("zzzz-unknown-setting"));
+}
+
+#[test]
+fn test_quick_look_responsive_split_and_overlay_state() {
+    use super::quick_look_view::{QuickLookState, SPLIT_PREVIEW_MIN_WIDTH};
+
+    let mut ql = QuickLookState::default();
+    // Auto mode: closed on narrow windows, split on wide windows (>= 720px), closed in Minimal mode.
+    assert!(!ql.is_open(660.0, false));
+    assert!(!ql.is_overlay_mode(660.0, false));
+    assert!(ql.is_split_mode(SPLIT_PREVIEW_MIN_WIDTH, false));
+    assert!(!ql.is_open(SPLIT_PREVIEW_MIN_WIDTH, true));
+
+    // Pressing Space on a narrow window opens the overlay; pressing Space again closes it.
+    ql.toggle(660.0, false);
+    assert!(ql.is_overlay_mode(660.0, false));
+    ql.toggle(660.0, false);
+    assert!(!ql.is_open(660.0, false));
+
+    // Pressing Space on a wide window collapses the split pane; pressing again re-opens it.
+    ql.toggle(800.0, false);
+    assert!(!ql.is_open(800.0, false));
+    ql.toggle(800.0, false);
+    assert!(ql.is_split_mode(800.0, false));
+}
+
+#[test]
+fn test_parse_tabular_preview_handles_tsv_and_excel() {
+    let tsv = "Name\tScore\nAlice\t42\nBob\t99";
+    let rows = crate::transform::parse_tabular_preview(tsv, false).expect("valid TSV");
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0], vec!["Name", "Score"]);
+    assert_eq!(rows[2], vec!["Bob", "99"]);
+
+    // Single-row native Excel copy is also recognized.
+    let single_row = crate::transform::parse_tabular_preview("A\tB\tC", true).expect("excel row");
+    assert_eq!(single_row, vec![vec!["A", "B", "C"]]);
+    assert!(crate::transform::parse_tabular_preview("plain text", false).is_none());
 }

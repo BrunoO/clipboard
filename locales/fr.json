@@ -969,5 +969,16 @@
     "err_unsupported_schema": "Ce fichier Ditto.db utilise un ancien schéma ou un format incompatible non pris en charge en V1. Veuillez mettre à jour Ditto ou utiliser un fichier Ditto.db récent.",
     "err_read_failed": "Impossible de lire Ditto.db",
     "err_write_failed": "Impossible d'enregistrer les éléments importés dans le coffre chiffré"
+  },
+  "quick_look": {
+    "toggle_tooltip": "Afficher / masquer l'aperçu rapide (Espace)",
+    "close_tooltip": "Fermer l'aperçu rapide (Espace / Échap)",
+    "view_table": "Tableau",
+    "view_raw": "Brut",
+    "table_truncated": "Affichage des {0} premières lignes sur {1}",
+    "zoom_fit": "Ajuster",
+    "ocr_heading": "Texte extrait (OCR)",
+    "copy_ocr": "Copier l'OCR",
+    "qr_heading": "Codes QR"
   }
 }

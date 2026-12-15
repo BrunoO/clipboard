@@ -40,6 +40,37 @@ pub(crate) fn tabular_dimensions(text: &str, is_excel: bool) -> Option<(usize, u
     None
 }
 
+/// Parses recognized spreadsheet/tabular text (multi-row TSV/CSV/semicolon, or single-row /
+/// single-column native Excel copy) into a 2D cell grid for Quick Look rendering.
+#[must_use]
+pub(crate) fn parse_tabular_preview(text: &str, is_excel: bool) -> Option<Vec<Vec<String>>> {
+    if let Some(rows) = parse_tabular_rows(text) {
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        if rows.len() >= 2 && cols >= 2 {
+            return Some(rows);
+        }
+    }
+    if is_excel {
+        let normalized = strip_invisible_and_normalize_newlines(text);
+        let trimmed = normalized.trim_end_matches('\n');
+        if trimmed.is_empty() {
+            return None;
+        }
+        if !trimmed.contains('\n') && trimmed.contains('\t') {
+            let cells: Vec<String> = trimmed.split('\t').map(ToOwned::to_owned).collect();
+            if cells.len() >= 2 {
+                return Some(vec![cells]);
+            }
+        } else if !trimmed.contains('\t') && trimmed.contains('\n') {
+            let rows: Vec<Vec<String>> = trimmed.lines().map(|l| vec![l.to_owned()]).collect();
+            if rows.len() >= 2 {
+                return Some(rows);
+            }
+        }
+    }
+    None
+}
+
 /// Parses TSV (with RFC 4180 Excel quoting for embedded newlines/tabs/quotes), CSV, or
 /// semicolon-separated tabular rows (requiring at least 2 rows and 2 columns).
 pub(super) fn parse_tabular_rows(input: &str) -> Option<Vec<Vec<String>>> {

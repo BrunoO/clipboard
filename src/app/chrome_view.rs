@@ -538,6 +538,39 @@ impl ClipboardApp {
             }
 
             self.render_invisible_chars_header_toggle(ui, is_dark);
+            self.render_quick_look_header_toggle(ui, ctx, is_dark);
+        }
+    }
+
+    fn render_quick_look_header_toggle(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        is_dark: bool,
+    ) {
+        let viewport_w = ctx.content_rect().width();
+        let is_minimal = self.is_minimal_ui();
+        let is_open = self.quick_look.is_open(viewport_w, is_minimal);
+        let accent = crate::theme::accent_color(is_dark);
+        let fg = if is_open {
+            accent
+        } else {
+            crate::theme::text_secondary(is_dark)
+        };
+        let mut btn = egui::Button::new(icons::button_icon(icons::EYE).color(fg))
+            .corner_radius(crate::theme::pill_rounding());
+        if is_open {
+            btn = btn
+                .fill(accent.gamma_multiply(if is_dark { 0.22 } else { 0.14 }))
+                .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.6)));
+        }
+        if ui
+            .add(btn)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(&crate::i18n::current().quick_look.toggle_tooltip)
+            .clicked()
+        {
+            self.quick_look.toggle(viewport_w, is_minimal);
         }
     }
 

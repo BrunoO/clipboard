@@ -28,9 +28,15 @@ shortcut list.
   of automatic pruning and **Clear All**. Find them any time in the **Pinned**
   tab.
 - Add a **label** or **notes** from the card menu to make an item easier to find.
-- Delete a single item from its card, or select it and press `Delete`. Deleting
-  an item removes it from the vault; unpinning it only makes it eligible for
-  normal cleanup again.
+- Delete a single item from its card, or select it and press `Delete`. A
+  5-second **Undo** toast (or `⌘/Ctrl+Z` when the search box is empty) restores
+  an accidentally deleted entry with its original metadata; unpinning only
+  makes an item eligible for normal cleanup again.
+- **Quick Look / Split Preview:** Widen the window (`≥ 720 px`) to inspect the
+  selected clip side by side, or press `Space` (when not typing in search) or
+  click the header eye icon to toggle Quick Look for full syntax-highlighted
+  code, rendered Excel/TSV tables, and zoomable screenshots with selectable OCR
+  text.
 
 This Quick Start card is itself pinned. Keep it as a reminder, or delete it
 when you no longer need it; it will not be added again.

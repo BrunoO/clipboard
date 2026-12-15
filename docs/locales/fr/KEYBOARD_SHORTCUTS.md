@@ -17,8 +17,10 @@
 - **Marquer ou démarquer comme Secret :** `⌘/Ctrl+L`.
 - **Modifier le libellé ou les notes :** `F2` ou `⌘/Ctrl+E`.
 - **Définir le point de départ Coller suivant :** `⌘/Ctrl+Maj+M`.
+- **Afficher / masquer l'aperçu rapide :** `Espace` (hors champ de recherche ; `Échap` ou `Espace` pour fermer).
 - **Ouvrir dans l'Atelier de transformation :** `⌘/Ctrl+T`.
 - **Supprimer l'élément sélectionné :** `Suppr` ou `⌘/Ctrl+Retour arrière`.
+- **Annuler la dernière suppression :** `⌘/Ctrl+Z` (pendant les 5 secondes du bandeau Annuler, recherche vide).
 
 ## Dans l'Atelier de transformation
 

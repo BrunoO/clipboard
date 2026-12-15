@@ -15,7 +15,8 @@ CipherClipboard fonctionne en arrière-plan. Utilisez le raccourci **Afficher / 
 
 - **Épinglez** un élément depuis sa carte ou le menu `⋯`. Les éléments épinglés ne sont jamais purgés automatiquement ni supprimés par **Tout effacer**. Retrouvez-les à tout moment dans l'onglet **Épinglés**.
 - Ajoutez un **libellé** ou des **notes** depuis le menu de la carte pour retrouver facilement un élément.
-- Supprimez un élément depuis sa carte ou en appuyant sur `Suppr`.
+- Supprimez un élément depuis sa carte ou en appuyant sur `Suppr` ; un bandeau **Annuler** de 5 secondes (ou `⌘/Ctrl+Z` lorsque la recherche est vide) permet de le restaurer instantanément.
+- **Aperçu rapide / Vue partagée :** Élargissez la fenêtre (`≥ 720 px`) pour inspecter l'élément sélectionné côte à côte, ou appuyez sur `Espace` (hors saisie) ou cliquez sur l'icône œil pour afficher le code coloré complet, les tableaux Excel/TSV formatés et les captures zoomables avec texte OCR sélectionnable.
 
 Cette carte de démarrage est elle-même épinglée. Gardez-la comme aide-mémoire ou supprimez-la quand vous n'en avez plus besoin : elle ne sera pas réajoutée.
 

@@ -97,6 +97,21 @@ pub(crate) struct Translations {
     pub(crate) toasts: ToastStrings,
     pub(crate) hotkeys: HotkeyStrings,
     pub(crate) changelog: ChangelogStrings,
+    pub(crate) quick_look: QuickLookStrings,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct QuickLookStrings {
+    pub(crate) toggle_tooltip: String,
+    pub(crate) close_tooltip: String,
+    pub(crate) view_table: String,
+    pub(crate) view_raw: String,
+    pub(crate) table_truncated: String,
+    pub(crate) zoom_fit: String,
+    pub(crate) ocr_heading: String,
+    pub(crate) copy_ocr: String,
+    pub(crate) qr_heading: String,
 }
 
 #[derive(Debug, Deserialize)]

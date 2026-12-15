@@ -969,5 +969,16 @@
     "err_unsupported_schema": "This Ditto.db uses an older or incompatible schema that is not supported in V1. Please upgrade Ditto or use a modern Ditto.db.",
     "err_read_failed": "Failed to read Ditto.db",
     "err_write_failed": "Failed to write imported clips to the encrypted vault"
+  },
+  "quick_look": {
+    "toggle_tooltip": "Toggle Quick Look / Split Preview (Space)",
+    "close_tooltip": "Close Quick Look (Space / Esc)",
+    "view_table": "Table",
+    "view_raw": "Raw",
+    "table_truncated": "Showing first {0} of {1} rows",
+    "zoom_fit": "Fit",
+    "ocr_heading": "Extracted Text (OCR)",
+    "copy_ocr": "Copy OCR",
+    "qr_heading": "QR Payloads"
   }
 }

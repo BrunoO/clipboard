@@ -17,8 +17,10 @@
 - **Mark or unmark as Secret:** `⌘/Ctrl+L`.
 - **Edit the selected item's label or notes:** `F2` or `⌘/Ctrl+E`.
 - **Set the Paste Next starting item:** `⌘/Ctrl+Shift+M`.
+- **Toggle Quick Look / Split Preview:** `Space` (when not typing in the search box; `Esc` or `Space` to close).
 - **Open the selected item in Workbench:** `⌘/Ctrl+T`.
 - **Delete the selected item:** `Delete`; `⌘/Ctrl+Backspace` also works.
+- **Undo recent delete:** `⌘/Ctrl+Z` (while the 5-second Undo toast is visible and search is empty).
 
 ## In the Transform Workbench
 
