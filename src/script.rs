@@ -972,12 +972,10 @@ fn register_image_filter_api(engine: &mut Engine) {
                 clamp_i64_u8(args[7].as_int()?),
                 clamp_i64_u8(args[8].as_int()?),
             ]);
-            let mut img = args[0].read_lock::<ScriptImage>().map_or_else(
-                || ScriptImage {
-                    inner: image::RgbaImage::new(1, 1),
-                },
-                |guard| guard.clone(),
-            );
+            let mut img = args[0]
+                .read_lock::<ScriptImage>()
+                .ok_or_else(|| Box::new(EvalAltResult::from("expected ScriptImage")))?
+                .clone();
             if let Some((x0, y0, x1, y1)) =
                 clamp_image_rect(img.inner.width(), img.inner.height(), x, y, width, height)
             {
