@@ -97,7 +97,7 @@ pub(crate) struct LoadedFontsSummary {
 /// screen rendering on standard-DPI displays.
 const INTER_MEDIUM_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
 
-/// Reloads native/bundled UI fonts and Material Symbols icons into `ctx` for the requested family & weight.
+/// Reloads native/bundled UI fonts and Material Symbols icons atomically into `ctx`.
 pub(crate) fn reload_fonts(
     ctx: &egui::Context,
     font_family: crate::settings::AppFontFamily,
@@ -105,8 +105,8 @@ pub(crate) fn reload_fonts(
 ) -> LoadedFontsSummary {
     let mut fonts = FontDefinitions::default();
     let summary = setup_fonts(&mut fonts, font_family, prefer_semibold);
+    crate::icons::insert_into_definitions(&mut fonts);
     ctx.set_fonts(fonts);
-    crate::icons::register_fonts(ctx);
     summary
 }
 
@@ -1576,14 +1576,45 @@ mod tests {
         );
 
         let ctx = egui::Context::default();
-        let _ = reload_fonts(&ctx, crate::settings::AppFontFamily::InterMedium, false);
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = reload_fonts(&ctx, crate::settings::AppFontFamily::System, false);
+        // Frame 1: lay out text and trigger a mid-frame live font switch (the exact path
+        // taken when changing Font family / Font weight in Settings).
+        let mut out1 = ctx.run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.label("CipherClipboard — 1 250,50 € · Σ 2 000 · Épinglés · ⌘⇧V");
+                ui.label("Initial System font");
+                let _ = reload_fonts(ui.ctx(), crate::settings::AppFontFamily::InterMedium, false);
             });
         });
-        out.textures_delta.clear();
-        assert_ne!(out.shapes.len(), 0);
+        out1.textures_delta.clear();
+
+        // Frame 2: verify both Inter Medium and Material Symbols icon fonts are active.
+        let mut has_outlined = false;
+        let mut has_filled = false;
+        let mut has_inter = false;
+        let mut out2 = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.fonts(|f| {
+                let defs = f.definitions();
+                has_inter = defs.font_data.contains_key("inter_medium");
+                has_outlined = defs
+                    .font_data
+                    .contains_key(crate::icons::FONT_FAMILY_OUTLINED);
+                has_filled = defs.font_data.contains_key(crate::icons::FONT_FAMILY);
+            });
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.label("CipherClipboard — 1 250,50 € · Σ 2 000 · Épinglés · ⌘⇧V");
+                ui.label(crate::icons::outlined(crate::icons::COPY));
+            });
+        });
+        out2.textures_delta.clear();
+        assert!(
+            has_inter,
+            "Inter Medium must be active after mid-frame reload"
+        );
+        assert!(
+            has_outlined && has_filled,
+            "Material Symbols icon fonts must remain registered after mid-frame reload"
+        );
+        assert_ne!(out2.shapes.len(), 0);
     }
 
     #[test]

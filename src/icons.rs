@@ -5,10 +5,7 @@
 //! with `scripts/subset-material-icons.sh`.
 
 use eframe::egui::{
-    self,
-    epaint::text::{FontInsert, FontPriority, InsertFontFamily},
-    text::LayoutJob,
-    Color32, FontData, FontFamily, FontId, TextFormat,
+    self, text::LayoutJob, Color32, FontData, FontDefinitions, FontFamily, FontId, TextFormat,
 };
 
 const FONT_DATA_OUTLINED: &[u8] =
@@ -16,8 +13,8 @@ const FONT_DATA_OUTLINED: &[u8] =
 const FONT_DATA_FILLED: &[u8] =
     include_bytes!("../assets/fonts/MaterialSymbolsRounded_Filled-Regular.ttf");
 
-const FONT_FAMILY: &str = "material-icons";
-const FONT_FAMILY_OUTLINED: &str = "material-icons-outlined";
+pub(crate) const FONT_FAMILY: &str = "material-icons";
+pub(crate) const FONT_FAMILY_OUTLINED: &str = "material-icons-outlined";
 
 // Material Symbols Rounded Unicode codepoints (matched to `assets/fonts/`).
 pub(crate) const ARROWS_CLOCKWISE: &str = "\u{e5d5}"; // refresh
@@ -55,31 +52,30 @@ pub(crate) const TRASH: &str = "\u{e92e}"; // delete
 pub(crate) const WARNING: &str = "\u{f083}"; // warning
 pub(crate) const X: &str = "\u{e5cd}"; // close
 
-/// Registers the subsetted Material Symbols Rounded fonts (outlined first as the default
-/// fallback for inline icons, followed by filled for explicit active/selected states).
-pub(crate) fn register_fonts(ctx: &egui::Context) {
-    let make_insert = |name: &'static str, bytes: &'static [u8]| {
+/// Inserts the subsetted Material Symbols Rounded fonts directly into `FontDefinitions`
+/// (outlined first as the default fallback for inline icons, followed by filled for explicit
+/// active/selected states). Inserting directly into `FontDefinitions` before `ctx.set_fonts`
+/// ensures live mid-frame font reloads never lose icon fonts.
+pub(crate) fn insert_into_definitions(fonts: &mut FontDefinitions) {
+    for (name, bytes) in [
+        (FONT_FAMILY_OUTLINED, FONT_DATA_OUTLINED),
+        (FONT_FAMILY, FONT_DATA_FILLED),
+    ] {
         let mut data = FontData::from_static(bytes);
         data.tweak.scale = 1.20;
         data.tweak.y_offset_factor = 0.0;
-        FontInsert::new(
-            name,
-            data,
-            vec![
-                InsertFontFamily {
-                    family: FontFamily::Proportional,
-                    priority: FontPriority::Lowest,
-                },
-                InsertFontFamily {
-                    family: FontFamily::Name(name.into()),
-                    priority: FontPriority::Highest,
-                },
-            ],
-        )
-    };
-
-    ctx.add_font(make_insert(FONT_FAMILY_OUTLINED, FONT_DATA_OUTLINED));
-    ctx.add_font(make_insert(FONT_FAMILY, FONT_DATA_FILLED));
+        fonts.font_data.insert(name.to_owned(), data.into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .push(name.to_owned());
+        fonts
+            .families
+            .entry(FontFamily::Name(name.into()))
+            .or_default()
+            .insert(0, name.to_owned());
+    }
 }
 
 /// Returns a [`egui::RichText`] rendering `codepoint` with the outlined Material Symbols font.
@@ -207,8 +203,12 @@ mod tests {
 
     #[test]
     fn test_subset_fonts_register_and_icons_are_single_codepoints() {
+        let mut fonts = FontDefinitions::default();
+        insert_into_definitions(&mut fonts);
+        assert!(fonts.font_data.contains_key(FONT_FAMILY_OUTLINED));
+        assert!(fonts.font_data.contains_key(FONT_FAMILY));
         let ctx = egui::Context::default();
-        register_fonts(&ctx);
+        ctx.set_fonts(fonts);
 
         for &(name, cp) in ALL_ICONS {
             let mut chars = cp.chars();
