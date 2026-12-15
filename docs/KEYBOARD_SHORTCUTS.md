@@ -21,6 +21,7 @@
 - **Open the selected item in Workbench:** `⌘/Ctrl+T`.
 - **Delete the selected item:** `Delete`; `⌘/Ctrl+Backspace` also works.
 - **Undo recent delete:** `⌘/Ctrl+Z` (while the 5-second Undo toast is visible and search is empty).
+- **Adjust interface zoom:** `⌘/Ctrl++` / `⌘/Ctrl+-` to zoom in or out (`90%–150%`); `⌘/Ctrl+0` to reset to `100%`.
 
 ## In the Transform Workbench
 

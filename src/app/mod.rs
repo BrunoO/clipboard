@@ -1719,11 +1719,65 @@ impl ClipboardApp {
             return;
         }
 
+        if self.handle_ui_zoom_shortcuts(ctx) {
+            return;
+        }
+
         if self.active_view != ActiveView::History {
             return;
         }
 
         self.handle_history_navigation(ctx);
+    }
+
+    pub(super) fn apply_ui_zoom(&mut self, ctx: &egui::Context, percent: u16) {
+        let clamped = percent.clamp(
+            crate::settings::MIN_UI_ZOOM_PERCENT,
+            crate::settings::MAX_UI_ZOOM_PERCENT,
+        );
+        self.settings.ui_zoom_percent = clamped;
+        ctx.set_zoom_factor(self.settings.ui_zoom_factor());
+        if self.persist_settings() {
+            let msg = crate::i18n::fmt1(
+                &crate::i18n::current().settings_appearance.ui_zoom_toast,
+                clamped,
+            );
+            self.show_toast(&format!("{} {msg}", icons::CHECK));
+        }
+        ctx.request_repaint();
+    }
+
+    fn handle_ui_zoom_shortcuts(&mut self, ctx: &egui::Context) -> bool {
+        let delta: Option<i16> = ctx.input_mut(|i| {
+            let zoom_in = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Plus)
+                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Equals)
+                || i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Equals,
+                );
+            if zoom_in {
+                return Some(10);
+            }
+            if i.consume_key(egui::Modifiers::COMMAND, egui::Key::Minus) {
+                return Some(-10);
+            }
+            if i.consume_key(egui::Modifiers::COMMAND, egui::Key::Num0) {
+                return Some(0);
+            }
+            None
+        });
+
+        let Some(step) = delta else {
+            return false;
+        };
+        let next = if step == 0 {
+            crate::settings::DEFAULT_UI_ZOOM_PERCENT
+        } else {
+            let cur = i16::try_from(self.settings.ui_zoom_percent).unwrap_or(100);
+            u16::try_from((cur + step).max(0)).unwrap_or(crate::settings::MIN_UI_ZOOM_PERCENT)
+        };
+        self.apply_ui_zoom(ctx, next);
+        true
     }
 
     fn handle_history_navigation(&mut self, ctx: &egui::Context) {

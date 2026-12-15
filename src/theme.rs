@@ -69,6 +69,18 @@ pub(crate) fn setup_theme(ctx: &egui::Context, is_dark: bool) {
         Color32::from_rgb(244, 244, 247)
     };
 
+    // Tune glyph rasterization for crisp stems on standard-DPI (96-DPI / 1440p) monitors:
+    // - Keep TrueType hinting enabled
+    // - Disable horizontal sub-pixel binning on Windows so stems snap cleanly to pixels
+    // - Apply modest stem-darkening gamma in Light mode so dark-on-light text isn't washed out
+    visuals.text_options.font_hinting = true;
+    visuals.text_options.subpixel_binning = !crate::platform::prefer_pixel_snapped_text();
+    visuals.text_options.color_transfer_function = if is_dark {
+        egui::epaint::FontColorTransferFunction::DARK_MODE_DEFAULT
+    } else {
+        egui::epaint::FontColorTransferFunction::Gamma(0.68)
+    };
+
     ctx.set_visuals(visuals);
 }
 
@@ -81,13 +93,25 @@ pub(crate) struct LoadedFontsSummary {
     pub(crate) fallbacks: Vec<std::path::PathBuf>,
 }
 
+/// Reloads native system fonts and Material Symbols icons into `ctx` for the requested weight.
+pub(crate) fn reload_fonts(ctx: &egui::Context, prefer_semibold: bool) -> LoadedFontsSummary {
+    let mut fonts = FontDefinitions::default();
+    let summary = setup_fonts(&mut fonts, prefer_semibold);
+    ctx.set_fonts(fonts);
+    crate::icons::register_fonts(ctx);
+    summary
+}
+
 /// Probes for native system UI and monospace fonts (San Francisco / SF Mono on macOS,
 /// Segoe UI / Cascadia Mono / Consolas on Windows, `DejaVu` Sans / `JetBrains` Mono on Linux)
 /// and registers them into `FontDefinitions`, along with platform symbol/emoji fallbacks,
 /// while keeping Material Symbols icon glyphs intact.
-pub(crate) fn setup_fonts(fonts: &mut FontDefinitions) -> LoadedFontsSummary {
+pub(crate) fn setup_fonts(
+    fonts: &mut FontDefinitions,
+    prefer_semibold: bool,
+) -> LoadedFontsSummary {
     let scale = crate::platform::system_font_scale();
-    let (primary, proportional_insert_idx) = register_primary_font(fonts, scale);
+    let (primary, proportional_insert_idx) = register_primary_font(fonts, scale, prefer_semibold);
     let monospace = register_mono_font(fonts, scale);
     let fallbacks = register_symbol_fallback_fonts(fonts, scale, proportional_insert_idx);
 
@@ -111,9 +135,11 @@ fn read_first_existing_font(
 fn register_primary_font(
     fonts: &mut FontDefinitions,
     scale: f32,
+    prefer_semibold: bool,
 ) -> (Option<std::path::PathBuf>, usize) {
-    let Some((path, bytes)) = read_first_existing_font(crate::platform::system_font_candidates())
-    else {
+    let Some((path, bytes)) = read_first_existing_font(
+        crate::platform::system_font_candidates_for_weight(prefer_semibold),
+    ) else {
         return (None, 0);
     };
     let font_name = "system_ui".to_owned();
@@ -564,7 +590,7 @@ pub(crate) const fn text_secondary(is_dark: bool) -> Color32 {
     if is_dark {
         Color32::from_rgb(182, 182, 190)
     } else {
-        Color32::from_rgb(82, 82, 88)
+        Color32::from_rgb(64, 64, 72)
     }
 }
 
@@ -1438,6 +1464,10 @@ mod tests {
         let fallback = crate::platform::windows_font_candidates(None);
         assert!(fallback[0].to_string_lossy().starts_with(r"C:\Windows"));
         assert!(fallback[2].ends_with("arial.ttf"));
+
+        let semibold = crate::platform::windows_font_candidates_for_weight(Some(r"D:\WinOS"), true);
+        assert!(semibold[0].ends_with("seguisb.ttf"));
+        assert!(semibold[1].ends_with("segoeui.ttf"));
 
         let symbols = crate::platform::windows_symbol_font_candidates(Some(r"D:\WinOS"));
         assert_eq!(symbols.len(), 2);

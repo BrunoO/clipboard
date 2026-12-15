@@ -154,6 +154,14 @@ pub(crate) struct SettingsAppearanceStrings {
     pub(crate) invisibles_off_desc: String,
     pub(crate) invisibles_special_desc: String,
     pub(crate) invisibles_all_desc: String,
+    pub(crate) font_weight_label: String,
+    pub(crate) font_weight_desc: String,
+    pub(crate) font_weight_auto: String,
+    pub(crate) font_weight_regular: String,
+    pub(crate) font_weight_semibold: String,
+    pub(crate) ui_zoom_label: String,
+    pub(crate) ui_zoom_desc: String,
+    pub(crate) ui_zoom_toast: String,
 }
 
 #[derive(Debug, Deserialize)]

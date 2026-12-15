@@ -29,7 +29,15 @@
     "invisibles_all": "All Whitespace",
     "invisibles_off_desc": "Normal text rendering without whitespace or invisible-character markers",
     "invisibles_special_desc": "Reveal tabs, line endings, trailing spaces, and hidden Unicode/control characters",
-    "invisibles_all_desc": "Reveal every space as · along with tabs, line endings, and hidden Unicode/control characters"
+    "invisibles_all_desc": "Reveal every space as · along with tabs, line endings, and hidden Unicode/control characters",
+    "font_weight_label": "Font weight",
+    "font_weight_desc": "Auto uses Semibold on standard-DPI Windows displays for sharper text",
+    "font_weight_auto": "Auto",
+    "font_weight_regular": "Regular",
+    "font_weight_semibold": "Semibold",
+    "ui_zoom_label": "Interface zoom",
+    "ui_zoom_desc": "Scale the interface (90%–150%, or press {0}+ / {0}- / {0}+0)",
+    "ui_zoom_toast": "Interface zoom: {0}%"
   },
   "tray": {
     "show": "Show CipherClipboard",

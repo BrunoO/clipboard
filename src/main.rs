@@ -128,7 +128,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "CipherClipboard",
         native_options,
         Box::new(move |cc| {
-            let font_summary = setup_egui_context(&cc.egui_ctx, settings.theme);
+            let font_summary = setup_egui_context(&cc.egui_ctx, &settings);
             log_font_and_display_diagnostics(&cc.egui_ctx, &font_summary);
 
             // Register root viewport native handle and OS activation / reopen observers
@@ -277,21 +277,19 @@ fn build_native_options(start_hidden: bool) -> eframe::NativeOptions {
     }
 }
 
-/// Configures fonts, icon packs, and platform-adaptive HIG theme for the egui context.
+/// Configures fonts, icon packs, zoom factor, and platform-adaptive HIG theme for the egui context.
 fn setup_egui_context(
     ctx: &egui::Context,
-    theme_mode: settings::AppThemeMode,
+    settings: &settings::AppSettings,
 ) -> theme::LoadedFontsSummary {
-    // Probe native system fonts (San Francisco, Segoe UI) and register Material icons
-    // Register outlined before filled so outline is the default fallback for inline icons,
-    // while filled remains available explicitly (e.g. for selected/active states).
-    let mut fonts = egui::FontDefinitions::default();
-    let font_summary = theme::setup_fonts(&mut fonts);
-    ctx.set_fonts(fonts);
-    icons::register_fonts(ctx);
+    let native_ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+    let prefer_semibold = settings.font_weight.resolve_prefer_semibold(native_ppp);
+    let font_summary = theme::reload_fonts(ctx, prefer_semibold);
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    ctx.set_zoom_factor(settings.ui_zoom_factor());
 
     // Apply platform-adaptive HIG visuals (Dark or Light)
-    let is_dark = theme_mode.resolve(ctx);
+    let is_dark = settings.theme.resolve(ctx);
     theme::setup_theme(ctx, is_dark);
     font_summary
 }
@@ -522,7 +520,13 @@ mod tests {
         for locale in i18n::ResolvedLocale::ALL {
             let filters = &i18n::tr(locale).filters;
             let ctx = egui::Context::default();
-            setup_egui_context(&ctx, settings::AppThemeMode::Dark);
+            setup_egui_context(
+                &ctx,
+                &settings::AppSettings {
+                    theme: settings::AppThemeMode::Dark,
+                    ..Default::default()
+                },
+            );
             let raw_input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,

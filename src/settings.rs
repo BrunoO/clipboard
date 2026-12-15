@@ -738,6 +738,45 @@ impl UiMode {
     }
 }
 
+/// Preferred UI font weight (`Auto` selects Semibold on standard-DPI Windows displays
+/// to keep text crisp on 96-DPI/1440p monitors, and Regular elsewhere).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum FontWeight {
+    #[default]
+    Auto,
+    Regular,
+    Semibold,
+}
+
+impl FontWeight {
+    #[must_use]
+    pub(crate) fn display_name(self) -> &'static str {
+        let app = &crate::i18n::current().settings_appearance;
+        match self {
+            Self::Auto => &app.font_weight_auto,
+            Self::Regular => &app.font_weight_regular,
+            Self::Semibold => &app.font_weight_semibold,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn resolve_prefer_semibold(self, native_pixels_per_point: f32) -> bool {
+        match self {
+            Self::Auto => crate::platform::should_auto_semibold(native_pixels_per_point),
+            Self::Regular => false,
+            Self::Semibold => true,
+        }
+    }
+}
+
+pub(crate) const MIN_UI_ZOOM_PERCENT: u16 = 90;
+pub(crate) const MAX_UI_ZOOM_PERCENT: u16 = 150;
+pub(crate) const DEFAULT_UI_ZOOM_PERCENT: u16 = 100;
+
+const fn default_ui_zoom_percent() -> u16 {
+    DEFAULT_UI_ZOOM_PERCENT
+}
+
 /// Persistent user configuration for the clipboard manager.
 #[allow(
     clippy::struct_excessive_bools,
@@ -764,6 +803,12 @@ pub(crate) struct AppSettings {
     pub(crate) language: AppLanguage,
     #[serde(default)]
     pub(crate) ui_mode: UiMode,
+    /// Preferred UI font weight (`Auto`, `Regular`, `Semibold`).
+    #[serde(default)]
+    pub(crate) font_weight: FontWeight,
+    /// UI zoom percentage (`90`..=`150`, default `100`).
+    #[serde(default = "default_ui_zoom_percent")]
+    pub(crate) ui_zoom_percent: u16,
     /// Visually reveal special and invisible characters on non-image cards (display only).
     #[serde(default)]
     pub(crate) invisible_chars_mode: InvisibleCharsMode,
@@ -908,6 +953,8 @@ impl Default for AppSettings {
             theme: AppThemeMode::System,
             language: AppLanguage::System,
             ui_mode: UiMode::Full,
+            font_weight: FontWeight::Auto,
+            ui_zoom_percent: DEFAULT_UI_ZOOM_PERCENT,
             invisible_chars_mode: InvisibleCharsMode::Off,
             hide_on_copy: true,
             max_db_size_mb: default_max_db_size_mb(),
@@ -939,6 +986,15 @@ impl Default for AppSettings {
 impl AppSettings {
     const SETTINGS_KEY: &str = "app_config";
 
+    /// Returns the clamped UI zoom factor (`0.90`..=`1.50`).
+    #[must_use]
+    pub(crate) fn ui_zoom_factor(&self) -> f32 {
+        f32::from(
+            self.ui_zoom_percent
+                .clamp(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT),
+        ) / 100.0
+    }
+
     /// Converts `max_db_size_mb` into bytes (`0` means unlimited).
     #[must_use]
     pub(crate) const fn max_db_bytes(&self) -> u64 {
@@ -950,7 +1006,12 @@ impl AppSettings {
     pub(crate) fn load(db: &Database) -> Self {
         match db.get_setting(Self::SETTINGS_KEY) {
             Ok(Some(json)) => match serde_json::from_str::<Self>(&json) {
-                Ok(settings) => settings,
+                Ok(mut settings) => {
+                    settings.ui_zoom_percent = settings
+                        .ui_zoom_percent
+                        .clamp(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT);
+                    settings
+                }
                 Err(e) => {
                     crate::logging::log_message(
                         "WARN",

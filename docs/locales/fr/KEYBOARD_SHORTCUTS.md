@@ -21,6 +21,7 @@
 - **Ouvrir dans l'Atelier de transformation :** `⌘/Ctrl+T`.
 - **Supprimer l'élément sélectionné :** `Suppr` ou `⌘/Ctrl+Retour arrière`.
 - **Annuler la dernière suppression :** `⌘/Ctrl+Z` (pendant les 5 secondes du bandeau Annuler, recherche vide).
+- **Ajuster le zoom d'interface :** `⌘/Ctrl++` / `⌘/Ctrl+-` pour agrandir ou réduire (`90 %–150 %`) ; `⌘/Ctrl+0` pour revenir à `100 %`.
 
 ## Dans l'Atelier de transformation
 

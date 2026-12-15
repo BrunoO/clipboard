@@ -29,7 +29,15 @@
     "invisibles_all": "Tous les espaces",
     "invisibles_off_desc": "Affichage normal sans marqueurs d'espaces ni de caractères invisibles",
     "invisibles_special_desc": "Révèle tabulations, fins de ligne, espaces finaux et caractères Unicode/contrôle cachés",
-    "invisibles_all_desc": "Révèle chaque espace en · avec tabulations, fins de ligne et caractères invisibles"
+    "invisibles_all_desc": "Révèle chaque espace en · avec tabulations, fins de ligne et caractères invisibles",
+    "font_weight_label": "Graisse de police",
+    "font_weight_desc": "Auto utilise Semi-gras sur les écrans Windows standard pour un texte plus net",
+    "font_weight_auto": "Auto",
+    "font_weight_regular": "Normal",
+    "font_weight_semibold": "Semi-gras",
+    "ui_zoom_label": "Zoom d'interface",
+    "ui_zoom_desc": "Ajuster l'échelle de l'interface (90 %–150 %, ou {0}+ / {0}- / {0}+0)",
+    "ui_zoom_toast": "Zoom d'interface : {0} %"
   },
   "tray": {
     "show": "Afficher CipherClipboard",

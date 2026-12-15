@@ -110,7 +110,7 @@ impl SettingsGroup {
                 &tr.settings_appearance.theme_label,
                 &tr.settings_appearance.language_label,
                 &tr.settings_appearance.ui_mode_label,
-                "theme dark light system language minimal full compact invisibles whitespace",
+                "theme dark light system language minimal full compact invisibles whitespace font weight semibold zoom scale graisse police",
             ],
             Self::Behavior => [
                 self.section().label(),
@@ -691,8 +691,97 @@ impl ClipboardApp {
             self.render_ui_mode_setting_row(ui, is_dark);
 
             ui.separator();
+            self.render_font_weight_setting_row(ui, is_dark);
+
+            ui.separator();
+            self.render_ui_zoom_setting_row(ui, is_dark);
+
+            ui.separator();
             self.render_invisible_chars_setting_row(ui, is_dark);
         });
+    }
+
+    fn render_font_weight_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let app_tr = &crate::i18n::current().settings_appearance;
+        let current_weight = self.settings.font_weight;
+        let mut selected_weight = current_weight;
+        let mut weight_changed = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            &app_tr.font_weight_label,
+            Some(&app_tr.font_weight_desc),
+            110.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("appearance_font_weight_combo")
+                    .selected_text(selected_weight.display_name())
+                    .width(96.0)
+                    .show_ui(ui, |ui| {
+                        for weight in [
+                            crate::settings::FontWeight::Auto,
+                            crate::settings::FontWeight::Regular,
+                            crate::settings::FontWeight::Semibold,
+                        ] {
+                            if ui
+                                .selectable_value(
+                                    &mut selected_weight,
+                                    weight,
+                                    weight.display_name(),
+                                )
+                                .clicked()
+                                && selected_weight != current_weight
+                            {
+                                weight_changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        if weight_changed {
+            self.settings.font_weight = selected_weight;
+            let native_ppp = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
+            let prefer_semibold = selected_weight.resolve_prefer_semibold(native_ppp);
+            let _ = crate::theme::reload_fonts(ui.ctx(), prefer_semibold);
+            self.persist_settings();
+        }
+    }
+
+    fn render_ui_zoom_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        const ZOOM_PRESETS: [u16; 7] = [90, 100, 110, 115, 125, 135, 150];
+        let app_tr = &crate::i18n::current().settings_appearance;
+        let desc = crate::i18n::fmt1(&app_tr.ui_zoom_desc, crate::platform::PRIMARY_MODIFIER_NAME);
+        let current_zoom = self.settings.ui_zoom_percent;
+        let mut selected_zoom = current_zoom;
+        let mut zoom_changed = false;
+
+        Self::settings_row(
+            ui,
+            is_dark,
+            &app_tr.ui_zoom_label,
+            Some(&desc),
+            110.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("appearance_ui_zoom_combo")
+                    .selected_text(format!("{selected_zoom}%"))
+                    .width(96.0)
+                    .show_ui(ui, |ui| {
+                        for pct in ZOOM_PRESETS {
+                            if ui
+                                .selectable_value(&mut selected_zoom, pct, format!("{pct}%"))
+                                .clicked()
+                                && selected_zoom != current_zoom
+                            {
+                                zoom_changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        if zoom_changed {
+            self.apply_ui_zoom(ui.ctx(), selected_zoom);
+        }
     }
 
     fn render_ui_mode_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
