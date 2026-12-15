@@ -55,6 +55,7 @@ fn test_quit_sets_is_quitting_flag() {
         clipboard_writer: None,
         toast: None,
         pending_toast: None,
+        pending_undo_delete: None,
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -196,6 +197,7 @@ fn test_copy_plain_text_sets_toast() {
         clipboard_writer: None,
         toast: None,
         pending_toast: None,
+        pending_undo_delete: None,
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -270,6 +272,7 @@ pub(super) fn test_app_with_channels(
         clipboard_writer: None,
         toast: None,
         pending_toast: None,
+        pending_undo_delete: None,
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -422,6 +425,7 @@ fn test_handle_tray_events_processes_queued_actions_sequentially() {
         clipboard_writer: None,
         toast: None,
         pending_toast: None,
+        pending_undo_delete: None,
         last_query_cached: String::new(),
         services: AppServices {
             notify_rx,
@@ -840,4 +844,47 @@ fn test_initialize_starter_items_for_locale_seeds_french_cards() {
     assert!(labels.contains(&super::QUICK_START_GUIDE_LABEL_FR));
     assert!(labels.contains(&super::KEYBOARD_SHORTCUTS_LABEL_FR));
     assert!(labels.contains(&super::RHAI_SCRIPT_PROMPT_LABEL));
+}
+
+#[test]
+fn test_delete_entry_with_undo_restores_original_id_and_metadata() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let ctx = egui::Context::default();
+    let id = app.db.insert("important snippet").unwrap().unwrap();
+    app.db.toggle_item_pin(id).unwrap();
+    app.db
+        .set_item_annotation(id, Some("Prod cmd"), Some("Keep handy"))
+        .unwrap();
+    app.refresh_items();
+    assert_eq!(app.items.len(), 1);
+
+    app.delete_entry_with_undo(id, &ctx);
+    assert!(app.items.is_empty());
+    assert!(app.pending_undo_delete.is_some());
+    assert!(app.toast.as_ref().is_some_and(|t| t.can_undo_delete));
+
+    app.undo_last_delete();
+    assert!(app.pending_undo_delete.is_none());
+    assert_eq!(app.items.len(), 1);
+    let restored = &app.items[0];
+    assert_eq!(restored.id, id);
+    assert_eq!(restored.content, "important snippet");
+    assert!(restored.is_pinned);
+    assert_eq!(restored.label.as_deref(), Some("Prod cmd"));
+    assert_eq!(restored.notes.as_deref(), Some("Keep handy"));
+}
+
+#[test]
+fn test_settings_section_quick_filter_matches_topics() {
+    use super::settings_view::SettingsSection;
+
+    assert!(SettingsSection::General.matches_filter(""));
+    assert!(SettingsSection::General.matches_filter("minimal"));
+    assert!(SettingsSection::Shortcuts.matches_filter("hotkey"));
+    assert!(SettingsSection::Security.matches_filter("ocr"));
+    assert!(SettingsSection::Security.matches_filter("ditto"));
+    assert!(SettingsSection::Developer.matches_filter("rhai"));
+    assert!(SettingsSection::Diagnostics.matches_filter("changelog"));
+    assert!(!SettingsSection::General.matches_filter("ditto"));
+    assert!(!SettingsSection::Security.matches_filter("zzzz-unknown-setting"));
 }

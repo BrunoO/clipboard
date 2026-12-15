@@ -37,6 +37,7 @@ pub(crate) struct DialogState {
     pub(crate) shell_history_import: shell_history_import::ShellHistoryImportState,
     pub(crate) ditto_import: ditto_import_view::DittoImportState,
     pub(crate) settings_section: settings_view::SettingsSection,
+    pub(crate) settings_filter: String,
     pub(crate) history_visible_limit: usize,
     pub(crate) db_size_bytes: u64,
     pub(crate) autostart_status: Option<crate::platform::AutostartStatus>,

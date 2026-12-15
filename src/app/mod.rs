@@ -240,6 +240,23 @@ struct Toast {
     message: String,
     severity: ToastSeverity,
     shown_at: Instant,
+    duration: Duration,
+    can_undo_delete: bool,
+}
+
+impl Toast {
+    const DEFAULT_DURATION: Duration = Duration::from_millis(2500);
+    const UNDO_DURATION: Duration = Duration::from_millis(5000);
+
+    fn new(message: String, severity: ToastSeverity) -> Self {
+        Self {
+            message,
+            severity,
+            shown_at: Instant::now(),
+            duration: Self::DEFAULT_DURATION,
+            can_undo_delete: false,
+        }
+    }
 }
 
 pub(crate) type OcrResultMsg = (OcrDestination, Result<(i64, String), (i64, String)>);
@@ -455,6 +472,7 @@ pub(crate) struct ClipboardApp {
     clipboard_writer: Option<Clipboard>,
     toast: Option<Toast>,
     pending_toast: Option<(String, ToastSeverity)>,
+    pending_undo_delete: Option<crate::db::DeletedItemSnapshot>,
     last_query_cached: String,
     services: AppServices,
     texture_cache: ImageTextureCache,
@@ -572,25 +590,25 @@ fn build_startup_toast(
 ) -> Option<Toast> {
     startup_error.map_or_else(
         || {
-            (!hotkey_available && !toggle_hotkey.is_empty()).then(|| Toast {
-                message: format!(
-                    "{} {}",
-                    icons::WARNING,
-                    crate::i18n::fmt1(
-                        &crate::i18n::current().toasts.hotkey_unavailable,
-                        toggle_hotkey
-                    )
-                ),
-                severity: ToastSeverity::Warning,
-                shown_at: Instant::now(),
+            (!hotkey_available && !toggle_hotkey.is_empty()).then(|| {
+                Toast::new(
+                    format!(
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.hotkey_unavailable,
+                            toggle_hotkey
+                        )
+                    ),
+                    ToastSeverity::Warning,
+                )
             })
         },
         |message| {
-            Some(Toast {
-                message: format!("{} {message}", icons::WARNING),
-                severity: ToastSeverity::Error,
-                shown_at: Instant::now(),
-            })
+            Some(Toast::new(
+                format!("{} {message}", icons::WARNING),
+                ToastSeverity::Error,
+            ))
         },
     )
 }
@@ -626,8 +644,8 @@ impl ClipboardApp {
             Ok(items) => items,
             Err(e) => {
                 eprintln!("⚠️ Failed to load clipboard history: {e}");
-                startup_toast = Some(Toast {
-                    message: format!(
+                startup_toast = Some(Toast::new(
+                    format!(
                         "{} {}",
                         icons::WARNING,
                         crate::i18n::fmt1(
@@ -635,9 +653,8 @@ impl ClipboardApp {
                             &e
                         )
                     ),
-                    severity: ToastSeverity::Error,
-                    shown_at: Instant::now(),
-                });
+                    ToastSeverity::Error,
+                ));
                 Vec::new()
             }
         };
@@ -687,6 +704,7 @@ impl ClipboardApp {
             clipboard_writer,
             toast,
             pending_toast,
+            pending_undo_delete: None,
             last_query_cached: String::new(),
             services,
             texture_cache: ImageTextureCache::new(),
@@ -954,10 +972,17 @@ impl ClipboardApp {
     }
 
     fn show_toast_severity(&mut self, message: &str, severity: ToastSeverity) {
+        self.pending_undo_delete = None;
+        self.toast = Some(Toast::new(message.to_string(), severity));
+    }
+
+    fn show_undo_delete_toast(&mut self, message: &str) {
         self.toast = Some(Toast {
             message: message.to_string(),
-            severity,
+            severity: ToastSeverity::Success,
             shown_at: Instant::now(),
+            duration: Toast::UNDO_DURATION,
+            can_undo_delete: true,
         });
     }
 
@@ -1688,6 +1713,15 @@ impl ClipboardApp {
     }
 
     fn handle_history_navigation(&mut self, ctx: &egui::Context) {
+        if self.pending_undo_delete.is_some()
+            && self.search_query.is_empty()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z))
+        {
+            self.undo_last_delete();
+            ctx.request_repaint();
+            return;
+        }
+
         let filtered_indices = self.get_filtered_indices();
         if filtered_indices.is_empty() {
             self.selected_index = 0;
@@ -2343,37 +2377,76 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn delete_entry_with_undo(&mut self, id: i64, ctx: &egui::Context) {
+        let ids_before = self.full_history_ids();
+        let snapshot = match self.db.delete_with_snapshot(id) {
+            Ok(snap) => snap,
+            Err(error) => {
+                self.report_db_write_failure("delete entry", &error);
+                return;
+            }
+        };
+        // Derive the post-delete snapshot from the in-memory list instead of a second
+        // full `SQLCipher` query; `refresh_items()` below reloads the authoritative rows.
+        let ids_after: Vec<i64> = ids_before
+            .iter()
+            .copied()
+            .filter(|&existing| existing != id)
+            .collect();
+        self.paste_stack
+            .on_entry_deleted(id, &ids_before, &ids_after);
+        self.revealed_secrets.remove(&id);
+        self.texture_cache.remove(id);
+        self.refresh_items();
+        let new_count = self.get_filtered_indices().len();
+        if self.selected_index >= new_count && new_count > 0 {
+            self.selected_index = new_count - 1;
+        }
+        self.scroll_to_selected = true;
+        self.pending_undo_delete = snapshot;
+        let msg = format!(
+            "{} {}",
+            icons::TRASH,
+            crate::i18n::current().history.entry_deleted
+        );
+        if self.pending_undo_delete.is_some() {
+            self.show_undo_delete_toast(&msg);
+        } else {
+            self.show_toast(&msg);
+        }
+        ctx.request_repaint();
+    }
+
+    pub(super) fn undo_last_delete(&mut self) {
+        let Some(snapshot) = self.pending_undo_delete.take() else {
+            return;
+        };
+        let restored_id = snapshot.id;
+        if let Err(error) = self.db.restore_deleted_snapshot(&snapshot) {
+            self.report_db_write_failure("restore entry", &error);
+            return;
+        }
+        self.refresh_items();
+        if let Some(slot) = self
+            .get_filtered_indices()
+            .iter()
+            .position(|&idx| self.items.get(idx).is_some_and(|i| i.id == restored_id))
+        {
+            self.selected_index = slot;
+            self.scroll_to_selected = true;
+        }
+        self.show_toast(&format!(
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::current().history.entry_restored
+        ));
+    }
+
     fn delete_filtered_item(&mut self, filtered_indices: &[usize], ctx: &egui::Context) {
         if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
             if let Some(item) = self.items.get(item_idx) {
                 let id = item.id;
-                let ids_before = self.full_history_ids();
-                if let Err(error) = self.db.delete(id) {
-                    self.report_db_write_failure("delete entry", &error);
-                    return;
-                }
-                // Derive the post-delete snapshot from the in-memory list instead of a second
-                // full `SQLCipher` query; `refresh_items()` below reloads the authoritative rows.
-                let ids_after: Vec<i64> = ids_before
-                    .iter()
-                    .copied()
-                    .filter(|&existing| existing != id)
-                    .collect();
-                self.paste_stack
-                    .on_entry_deleted(id, &ids_before, &ids_after);
-                self.texture_cache.remove(id);
-                self.refresh_items();
-                let new_count = self.get_filtered_indices().len();
-                if self.selected_index >= new_count && new_count > 0 {
-                    self.selected_index = new_count - 1;
-                }
-                self.scroll_to_selected = true;
-                self.show_toast(&format!(
-                    "{} {}",
-                    icons::TRASH,
-                    crate::i18n::current().toasts.entry_deleted
-                ));
-                ctx.request_repaint();
+                self.delete_entry_with_undo(id, ctx);
             }
         }
     }
@@ -3335,6 +3408,7 @@ impl eframe::App for ClipboardApp {
             ActiveView::Workbench => self.render_workbench_panel(ui, is_dark),
             ActiveView::Settings => self.render_settings_panel(ui, is_dark),
         }
+        self.render_toast_overlay(&ctx, is_dark);
 
         self.render_clear_confirm_modal(&ctx, is_dark);
         self.render_clear_image_index_confirm_modal(&ctx, is_dark);

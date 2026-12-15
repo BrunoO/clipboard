@@ -206,6 +206,30 @@ pub(crate) struct PinnedImportSummary {
     pub(crate) duplicate_inputs: usize,
 }
 
+/// Complete row snapshot of a single deleted `clipboard_history` entry for lossless Undo.
+/// Content is wrapped in `Zeroizing` so deleted secrets are wiped from memory on drop.
+pub(crate) struct DeletedItemSnapshot {
+    pub(crate) id: i64,
+    pub(crate) kind: String,
+    pub(crate) content: zeroize::Zeroizing<String>,
+    pub(crate) image_data: Option<Vec<u8>>,
+    pub(crate) width: Option<u32>,
+    pub(crate) height: Option<u32>,
+    pub(crate) created_at: String,
+    pub(crate) label: Option<String>,
+    pub(crate) notes: Option<String>,
+    pub(crate) is_pinned: bool,
+    pub(crate) is_excel: bool,
+    pub(crate) ocr_text: Option<String>,
+    pub(crate) qr_payloads: Option<String>,
+    pub(crate) index_state: i64,
+    pub(crate) index_version: i64,
+    pub(crate) index_failures: i64,
+    pub(crate) indexed_at: Option<String>,
+    pub(crate) source_app: Option<String>,
+    pub(crate) source_app_id: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) enum PinnedImportError {
     TooManyCommands,
@@ -2375,9 +2399,95 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if the `DELETE` fails.
+    #[cfg(test)]
     pub(crate) fn delete(&self, id: i64) -> Result<(), rusqlite::Error> {
         let conn = self.lock_conn();
         conn.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Captures all columns of row `id` and deletes it inside a single transaction so
+    /// the caller can offer an instant, lossless Undo without re-encrypting or losing
+    /// annotations, OCR/QR metadata, or image bytes.
+    pub(crate) fn delete_with_snapshot(
+        &self,
+        id: i64,
+    ) -> Result<Option<DeletedItemSnapshot>, rusqlite::Error> {
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+        let snapshot = tx
+            .query_row(
+                "SELECT id, kind, content, image_data, width, height, created_at, label, notes, \
+                 is_pinned, is_excel, ocr_text, qr_payloads, index_state, index_version, \
+                 index_failures, indexed_at, source_app, source_app_id \
+                 FROM clipboard_history WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(DeletedItemSnapshot {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        content: zeroize::Zeroizing::new(row.get::<_, String>(2)?),
+                        image_data: row.get(3)?,
+                        width: row.get(4)?,
+                        height: row.get(5)?,
+                        created_at: row.get(6)?,
+                        label: row.get(7)?,
+                        notes: row.get(8)?,
+                        is_pinned: row.get(9)?,
+                        is_excel: row.get(10)?,
+                        ocr_text: row.get(11)?,
+                        qr_payloads: row.get(12)?,
+                        index_state: row.get(13)?,
+                        index_version: row.get(14)?,
+                        index_failures: row.get(15)?,
+                        indexed_at: row.get(16)?,
+                        source_app: row.get(17)?,
+                        source_app_id: row.get(18)?,
+                    })
+                },
+            )
+            .optional()?;
+        if snapshot.is_some() {
+            tx.execute("DELETE FROM clipboard_history WHERE id = ?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    /// Re-inserts a previously deleted row snapshot with its original `id` and metadata.
+    pub(crate) fn restore_deleted_snapshot(
+        &self,
+        snap: &DeletedItemSnapshot,
+    ) -> Result<(), rusqlite::Error> {
+        let conn = self.lock_conn();
+        conn.execute(
+            "INSERT OR REPLACE INTO clipboard_history \
+             (id, kind, content, image_data, width, height, created_at, label, notes, \
+              is_pinned, is_excel, ocr_text, qr_payloads, index_state, index_version, \
+              index_failures, indexed_at, source_app, source_app_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            params![
+                snap.id,
+                snap.kind,
+                snap.content.as_str(),
+                snap.image_data,
+                snap.width,
+                snap.height,
+                snap.created_at,
+                snap.label,
+                snap.notes,
+                snap.is_pinned,
+                snap.is_excel,
+                snap.ocr_text,
+                snap.qr_payloads,
+                snap.index_state,
+                snap.index_version,
+                snap.index_failures,
+                snap.indexed_at,
+                snap.source_app,
+                snap.source_app_id,
+            ],
+        )?;
         Ok(())
     }
 

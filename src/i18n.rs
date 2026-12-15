@@ -240,6 +240,8 @@ pub(crate) struct HistoryStrings {
     pub(crate) item_pinned: String,
     pub(crate) item_unpinned: String,
     pub(crate) entry_deleted: String,
+    pub(crate) undo_delete: String,
+    pub(crate) entry_restored: String,
     pub(crate) marked_secret: String,
     pub(crate) unmarked_secret: String,
     pub(crate) blocked_url: String,
@@ -404,6 +406,8 @@ pub(crate) struct DialogStrings {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SettingsStrings {
     pub(crate) preferences_title: String,
+    pub(crate) filter_hint: String,
+    pub(crate) filter_no_matches: String,
     pub(crate) section_general: String,
     pub(crate) section_shortcuts: String,
     pub(crate) section_security: String,
@@ -994,7 +998,6 @@ pub(crate) struct ToastStrings {
     pub(crate) qr_scan_failed: String,
     pub(crate) no_text_detected: String,
     pub(crate) ocr_extracted_workbench: String,
-    pub(crate) entry_deleted: String,
     pub(crate) error_clear_history: String,
     pub(crate) error_clear_image_index: String,
     pub(crate) error_clear_source_apps: String,

@@ -248,6 +248,12 @@ impl ClipboardApp {
                     counts.all,
                 ),
                 (
+                    ContentFilter::Pinned,
+                    icons::PUSH_PIN,
+                    filters.pinned.as_str(),
+                    counts.pinned,
+                ),
+                (
                     ContentFilter::Text,
                     icons::FILE_TEXT,
                     filters.text.as_str(),
@@ -278,12 +284,6 @@ impl ClipboardApp {
                     counts.files,
                 ),
                 (
-                    ContentFilter::Pinned,
-                    icons::PUSH_PIN,
-                    filters.pinned.as_str(),
-                    counts.pinned,
-                ),
-                (
                     ContentFilter::Image,
                     icons::IMAGE,
                     filters.images.as_str(),
@@ -292,6 +292,10 @@ impl ClipboardApp {
             ];
 
             for (target, icon, label, count) in tabs {
+                let always_visible = matches!(target, ContentFilter::All | ContentFilter::Pinned);
+                if !always_visible && count == 0 && self.content_filter != target {
+                    continue;
+                }
                 if crate::theme::render_segmented_tab(
                     ui,
                     is_dark,
@@ -605,7 +609,7 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.label(
                     egui::RichText::new("ESC")
-                        .size(9.0_f32)
+                        .size(10.0_f32)
                         .color(crate::theme::text_secondary(is_dark))
                         .strong(),
                 )
@@ -679,20 +683,8 @@ impl ClipboardApp {
             });
     }
 
-    pub(super) fn render_bottom_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+    pub(super) fn render_bottom_panel(&self, ui: &mut egui::Ui, is_dark: bool) {
         if self.is_minimal_ui() {
-            if self.toast.is_none() {
-                return;
-            }
-            egui::Panel::bottom("bottom_panel_minimal")
-                .frame(
-                    egui::Frame::new()
-                        .fill(crate::theme::panel_background(is_dark))
-                        .inner_margin(egui::Margin::symmetric(10, 5)),
-                )
-                .show(ui, |ui| {
-                    self.render_toast(ui, is_dark);
-                });
             return;
         }
 
@@ -708,37 +700,39 @@ impl ClipboardApp {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if !self.render_toast(ui, is_dark) {
-                        self.render_storage_status(ui, is_dark);
-                    }
+                    self.render_storage_status(ui, is_dark);
                     Self::render_navigation_hint(ui, self.active_view, is_dark);
                 });
             });
     }
 
-    /// Renders the active toast in the status slot. Returns `true` whenever a toast
-    /// was present (including the frame where it expires), so the caller skips the
-    /// fallback status indicator exactly as before.
+    /// Renders the active toast as a floating overlay pill anchored above the bottom edge
+    /// so neither Full nor Minimal mode experiences layout shift.
     #[allow(clippy::cast_precision_loss)]
-    fn render_toast(&mut self, ui: &mut egui::Ui, is_dark: bool) -> bool {
+    pub(super) fn render_toast_overlay(&mut self, ctx: &egui::Context, is_dark: bool) {
         let Some(toast) = self.toast.as_ref() else {
-            return false;
+            return;
         };
 
         let elapsed = toast.shown_at.elapsed();
-        if elapsed >= Duration::from_millis(2500) {
+        if elapsed >= toast.duration {
+            if toast.can_undo_delete {
+                self.pending_undo_delete = None;
+            }
             self.toast = None;
-            return true;
+            return;
         }
 
-        let fade_start = Duration::from_millis(1800);
+        let fade_window = Duration::from_millis(700);
+        let fade_start = toast.duration.saturating_sub(fade_window);
         let alpha_factor = fade_start.checked_sub(elapsed).map_or_else(
             || {
-                ui.ctx().request_repaint();
-                (1.0_f32 - ((elapsed.as_millis() as f32) - 1800.0) / 700.0).clamp(0.0, 1.0)
+                ctx.request_repaint();
+                let past = elapsed.saturating_sub(fade_start).as_millis() as f32;
+                (1.0_f32 - past / 700.0).clamp(0.0, 1.0)
             },
             |until_fade| {
-                ui.ctx().request_repaint_after(until_fade);
+                ctx.request_repaint_after(until_fade);
                 1.0_f32
             },
         );
@@ -747,21 +741,57 @@ impl ClipboardApp {
         let bg_color = base_bg.gamma_multiply(alpha_factor);
         let stroke_color = base_stroke.gamma_multiply(alpha_factor);
         let text_color = base_text.gamma_multiply(alpha_factor);
+        let show_undo = toast.can_undo_delete && self.pending_undo_delete.is_some();
+        let message = toast.message.clone();
+        let bottom_offset = if self.is_minimal_ui() { -12.0 } else { -36.0 };
 
-        egui::Frame::new()
-            .corner_radius(crate::theme::pill_rounding())
-            .fill(bg_color)
-            .stroke(egui::Stroke::new(1.0, stroke_color))
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new(&toast.message)
-                        .size(11.0)
-                        .color(text_color)
-                        .strong(),
-                );
+        let mut undo_clicked = false;
+        egui::Area::new(egui::Id::unique("floating_toast_overlay"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, bottom_offset))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .corner_radius(crate::theme::pill_rounding())
+                    .fill(bg_color)
+                    .stroke(egui::Stroke::new(1.0, stroke_color))
+                    .shadow(crate::theme::card_shadow(is_dark, true))
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(
+                                egui::RichText::new(&message)
+                                    .size(11.0)
+                                    .color(text_color)
+                                    .strong(),
+                            );
+                            if show_undo {
+                                let undo_label = &crate::i18n::current().history.undo_delete;
+                                let undo_btn = egui::Button::new(
+                                    egui::RichText::new(undo_label)
+                                        .size(11.0)
+                                        .color(text_color)
+                                        .strong(),
+                                )
+                                .fill(stroke_color.gamma_multiply(0.18))
+                                .stroke(egui::Stroke::new(1.0, stroke_color.gamma_multiply(0.6)))
+                                .corner_radius(crate::theme::pill_rounding())
+                                .small();
+                                if ui
+                                    .add(undo_btn)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    undo_clicked = true;
+                                }
+                            }
+                        });
+                    });
             });
-        true
+
+        if undo_clicked {
+            self.undo_last_delete();
+        }
     }
 
     /// Maps a severity to the toast background and accent colors.
@@ -864,7 +894,7 @@ impl ClipboardApp {
             ui.label(
                 egui::RichText::new(hint)
                     .color(crate::theme::text_secondary(is_dark))
-                    .size(10.5_f32),
+                    .size(11.0_f32),
             );
         });
     }

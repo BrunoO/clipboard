@@ -92,7 +92,7 @@ impl ClipboardApp {
                             current,
                             total,
                         ))
-                        .size(10.5)
+                        .size(11.0)
                         .strong()
                         .color(text_c),
                     );
@@ -748,28 +748,7 @@ impl ClipboardApp {
                 }
             }
             ItemAction::Delete(id) => {
-                let ids_before = self.full_history_ids();
-                if let Err(error) = self.db.delete(id) {
-                    self.report_db_write_failure("delete entry", &error);
-                    return;
-                }
-                // Derive the post-delete snapshot from the in-memory list instead of a second
-                // full `SQLCipher` query; `refresh_items()` below reloads the authoritative rows.
-                let ids_after: Vec<i64> = ids_before
-                    .iter()
-                    .copied()
-                    .filter(|&existing| existing != id)
-                    .collect();
-                self.paste_stack
-                    .on_entry_deleted(id, &ids_before, &ids_after);
-                self.revealed_secrets.remove(&id);
-                self.texture_cache.remove(id);
-                self.refresh_items();
-                self.show_toast(&format!(
-                    "{} {}",
-                    icons::TRASH,
-                    crate::i18n::current().history.entry_deleted
-                ));
+                self.delete_entry_with_undo(id, ctx);
             }
             ItemAction::ShowWarning(msg) => self.show_warning_toast(&msg),
             ItemAction::None => {}

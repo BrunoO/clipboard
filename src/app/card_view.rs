@@ -817,7 +817,7 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.label(
                     egui::RichText::new(crate::i18n::fmt2(&card.form_progress, current, total))
-                        .size(9.5_f32)
+                        .size(10.0_f32)
                         .color(text_c)
                         .strong(),
                 );
@@ -854,7 +854,7 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.label(
                     egui::RichText::new(label)
-                        .size(9.5_f32)
+                        .size(10.0_f32)
                         .color(text_c)
                         .strong(),
                 );
@@ -982,7 +982,7 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.label(
                     egui::RichText::new(shortcut_str)
-                        .size(9.5_f32)
+                        .size(10.0_f32)
                         .color(text_c)
                         .strong(),
                 );

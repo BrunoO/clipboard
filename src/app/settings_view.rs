@@ -55,6 +55,45 @@ impl SettingsSection {
             Self::Diagnostics => icons::INFO,
         }
     }
+
+    const fn search_keywords(self) -> &'static str {
+        match self {
+            Self::General => {
+                "theme dark light system language langue minimal full compact ui mode \
+                 auto-paste paste focus restore autostart startup login tray taskbar \
+                 invisible whitespace source app via"
+            }
+            Self::Shortcuts => {
+                "hotkey shortcut raccourci toggle window paste next stack lifo fifo \
+                 quick transform workbench keybinding"
+            }
+            Self::Security => {
+                "vault security encryption sqlcipher keyring secret mask conceal \
+                 auto-clear clipboard ocr qr image index storage budget limit prune \
+                 backup export restore import ditto clear history"
+            }
+            Self::Developer => {
+                "developer rhai script custom transform folder reload shell history \
+                 zsh bash powershell pin command"
+            }
+            Self::Diagnostics => {
+                "diagnostics log logging debug file folder about version changelog \
+                 release notes github support"
+            }
+        }
+    }
+
+    pub(super) fn matches_filter(self, query: &str) -> bool {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        let label = self.label().to_lowercase();
+        let short = self.short_label().to_lowercase();
+        let keywords = self.search_keywords();
+        q.split_whitespace()
+            .all(|term| label.contains(term) || short.contains(term) || keywords.contains(term))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -131,13 +170,13 @@ impl ClipboardApp {
                 |ui| {
                     ui.label(
                         egui::RichText::new(title)
-                            .size(12.0)
+                            .size(13.0)
                             .color(crate::theme::text_primary(is_dark)),
                     );
                     if let Some(sub) = subtitle {
                         ui.label(
                             egui::RichText::new(sub)
-                                .size(10.5)
+                                .size(11.0)
                                 .color(crate::theme::text_secondary(is_dark)),
                         );
                     }
@@ -264,6 +303,67 @@ impl ClipboardApp {
             });
     }
 
+    fn render_settings_filter_input(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
+        let filter_id = ui.make_persistent_id("settings_quick_filter_input");
+        let is_focused = ui.memory(|mem| mem.has_focus(filter_id));
+        let has_query = !self.dialogs.settings_filter.is_empty();
+
+        egui::Frame::new()
+            .fill(crate::theme::search_bg(is_dark))
+            .stroke(crate::theme::search_stroke(is_dark, is_focused))
+            .corner_radius(crate::theme::search_rounding())
+            .inner_margin(egui::Margin::symmetric(6, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(
+                        egui::RichText::new(icons::MAGNIFYING_GLASS)
+                            .color(crate::theme::text_secondary(is_dark))
+                            .size(11.0_f32),
+                    );
+                    let trailing = if has_query { 22.0_f32 } else { 4.0_f32 };
+                    let edit_w = (ui.available_width() - trailing).max(40.0_f32);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.dialogs.settings_filter)
+                            .id(filter_id)
+                            .hint_text(
+                                egui::RichText::new(&s.filter_hint)
+                                    .size(11.0_f32)
+                                    .color(crate::theme::text_secondary(is_dark)),
+                            )
+                            .frame(egui::Frame::NONE)
+                            .desired_width(edit_w),
+                    );
+                    if has_query
+                        && ui
+                            .add(
+                                egui::Button::new(icons::button_icon(icons::X))
+                                    .frame(false)
+                                    .min_size(egui::vec2(16.0, 16.0)),
+                            )
+                            .clicked()
+                    {
+                        self.dialogs.settings_filter.clear();
+                    }
+                });
+            });
+
+        if !self.dialogs.settings_filter.trim().is_empty()
+            && !self
+                .dialogs
+                .settings_section
+                .matches_filter(&self.dialogs.settings_filter)
+        {
+            if let Some(first_match) = SettingsSection::ALL
+                .into_iter()
+                .find(|sec| sec.matches_filter(&self.dialogs.settings_filter))
+            {
+                self.dialogs.settings_section = first_match;
+            }
+        }
+    }
+
     fn render_settings_sidebar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let sidebar_bg = if is_dark {
             egui::Color32::from_rgb(26, 26, 29)
@@ -284,8 +384,16 @@ impl ClipboardApp {
             )
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
+                self.render_settings_filter_input(ui, is_dark);
+                ui.add_space(4.0);
+
                 let accent = crate::theme::accent_color(is_dark);
+                let mut any_match = false;
                 for section in SettingsSection::ALL {
+                    if !section.matches_filter(&self.dialogs.settings_filter) {
+                        continue;
+                    }
+                    any_match = true;
                     let selected = self.dialogs.settings_section == section;
                     let fill = if selected {
                         accent.gamma_multiply(if is_dark { 0.22 } else { 0.14 })
@@ -301,7 +409,7 @@ impl ClipboardApp {
                         section.icon(),
                         selected,
                         section.label(),
-                        12.0,
+                        11.0,
                         text_color,
                     ))
                     .fill(fill)
@@ -323,6 +431,14 @@ impl ClipboardApp {
                         self.dialogs.settings_section = section;
                     }
                 }
+                if !any_match {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(&crate::i18n::current().settings.filter_no_matches)
+                            .size(11.0)
+                            .color(crate::theme::text_secondary(is_dark)),
+                    );
+                }
             });
     }
 
@@ -338,10 +454,15 @@ impl ClipboardApp {
                     .inner_margin(egui::Margin::symmetric(10, 6)),
             )
             .show(ui, |ui| {
+                self.render_settings_filter_input(ui, is_dark);
+                ui.add_space(5.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                     let accent = crate::theme::accent_color(is_dark);
                     for section in SettingsSection::ALL {
+                        if !section.matches_filter(&self.dialogs.settings_filter) {
+                            continue;
+                        }
                         let selected = self.dialogs.settings_section == section;
                         let (fill, text_color) = if selected {
                             (accent, egui::Color32::WHITE)

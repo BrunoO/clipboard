@@ -317,7 +317,7 @@ impl ClipboardApp {
             icons::SLIDERS,
             false,
             &wb.title,
-            14.5,
+            15.0,
             crate::theme::text_primary(is_dark),
         ));
     }
