@@ -1042,14 +1042,14 @@ mod tests {
 
         let expected_ts = format_relative_time(&item.created_at);
 
-        // Narrow row with selected action bar: Copy slims to icon-only and
+        // Narrow row with selected action bar: Copy and Open slim to icon-only and
         // timestamp renders cleanly in the quiet footer below the action buttons.
         let narrow_selected = render_at_width(340.0, true);
         assert!(
             !narrow_selected
                 .iter()
-                .any(|(text, _)| text.contains("Copy")),
-            "Expected Copy button to slim to icon-only on narrow header, got: {narrow_selected:?}"
+                .any(|(text, _)| text.contains("Copy") || text.contains("Open")),
+            "Expected Copy and Open buttons to slim to icon-only on narrow header, got: {narrow_selected:?}"
         );
         let narrow_ts_rect = narrow_selected
             .iter()
@@ -1058,9 +1058,9 @@ mod tests {
             .expect("Expected timestamp in quiet footer on narrow selected card");
         let narrow_open_rect = narrow_selected
             .iter()
-            .find(|(text, _)| text.contains("Open"))
+            .find(|(text, _)| text.contains(crate::icons::ARROW_SQUARE_OUT))
             .map(|(_, rect)| *rect)
-            .expect("Expected Open button on narrow selected URL header");
+            .expect("Expected compact Open icon button on narrow selected URL header");
         assert!(
             !narrow_ts_rect.intersects(narrow_open_rect)
                 && narrow_ts_rect.min.y >= narrow_open_rect.max.y,
@@ -1078,7 +1078,7 @@ mod tests {
         assert!(
             !narrow_unselected
                 .iter()
-                .any(|(text, _)| text.contains("Open")),
+                .any(|(text, _)| text.contains(crate::icons::ARROW_SQUARE_OUT)),
             "Resting unselected card should keep action bar hidden until hovered/selected"
         );
 

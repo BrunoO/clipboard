@@ -8,7 +8,18 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ## [Unreleased]
 
 ### Added
+- **Responsive Split Preview & `Space` Quick Look inspector:** Added a right-hand detail inspector on wider windows (`≥ 720 px`) and an on-demand Quick Look modal via `Space` (or `Cmd/Ctrl+Space` when typing in search) featuring full syntax-highlighted code with auto-prettified JSON (**Pretty / Raw** toggle) and a **Wrap** toggle, rendered TSV/CSV/Excel tables, zoomable screenshots with selectable OCR text, copyable secret reveal (`Reveal Secret` / `Hide Secret`), and quick action buttons.
+- **Floating overlay toasts with 5-second lossless Delete Undo (`Cmd/Ctrl+Z`):** Replaced layout-shifting banner toasts with floating overlay pills and added one-click / `Cmd/Ctrl+Z` undo for deleted entries (restoring content, image bytes, OCR/QR metadata, pins, labels, and notes, and clearing the undo buffer on window hide, quit, or clear history).
+- **Settings live search filter:** Added a quick-filter input in the Settings sidebar that narrows both categories and individual setting cards live as you type.
 - **Ditto Database Import (`Ditto.db`):** Added **Settings → Vault & Security → Import from Ditto…** with a 2-step read-only preview & options modal (`Sticky & Grouped`, `Last 500`, `Last 2,000`, `All`) running on a named background worker. Imports text (`CF_UNICODETEXT` / `CF_TEXT` with Windows-1252 fallback), screenshots (`PNG` and `CF_DIB`/`CF_DIBV5` BMP converted to lossless PNG with `MAX_IMAGE_PIXELS` bounds), sticky pins, `QuickPasteText` labels, and nested group paths into Notes; tags entries with `via Ditto`; auto-masks detected secrets; triggers automatic background OCR/QR indexing for imported images; skips existing duplicates untouched; rejects older/incompatible Ditto schemas with a clear message; and warns before import when estimated unpinned size exceeds the configured storage budget.
+
+### Changed
+- **Stable 4-tab navigation & calmer card hierarchy:** Replaced dual Back/History buttons with a persistent 4-tab top navigation bar (**History**, **Workbench**, **Forge**, **Settings**), moved card actions into a floating hover/selected action bar with quiet metadata footers, added temporal date section dividers (`Today`, `Yesterday`, `Earlier this week`, `Earlier this month`, `Older`), placed **Pinned** second in the Full-mode filter bar while hiding zero-count type tabs, and tightened the typography scale (`15/13/11/10 px`).
+
+### Fixed
+- **Narrow split-pane card hover overflow and jitter:** Constrained card headers to exact clipped row bounds, switched kind-specific extra header buttons (`Extract text`, `QR`, `Prettify`, `Raw`, `Open`) to compact icon-only buttons with tooltips on narrow columns, and clamped image thumbnail widths to the card column so hovering an image card in Split Preview never shifts cards off the left edge of the window or triggers OCR layout oscillation.
+- **Minimal Mode `⋯` button vertical alignment:** Matched the floating overflow pill's height and vertical alignment to the `Ctrl+1` shortcut badge so it sits centered on the row.
+- **Rhai `fill_rect` image type guard:** Ensured `fill_rect` fails closed with an error if the first argument is not a `ScriptImage`.
 
 ## [0.9.5] - 2026-12-14
 
