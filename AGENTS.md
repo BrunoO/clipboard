@@ -27,6 +27,19 @@ Before modifying threads, channels, locks, database access, platform polling, or
 - Prefer event-driven blocking (`crossbeam_channel::select!`, blocking `recv()` when idle, `sync_channel(1)` for coalesced wakeups) and OS change counters (`clipboard_change_token`, thread-local `X11Session`) over busy polling.
 - In `eframe` 0.36+, keep hidden-window/background wake handlers (hotkey, tray, reopen, monitor, auto-clear, `CancelClose`) in `App::logic()`, keep keyboard/pointer input in `App::ui()`, and avoid unconditional hidden-window repaint timers.
 
+## egui UI Quality & Responsiveness
+
+When adding or changing egui UI, build layouts to remain robust across window sizes, locales, zoom levels, and macOS/Windows rendering:
+
+- **Lay out from available space.** Use the current `ui.available_width()` / `available_size()` for local decisions rather than assuming the viewport or a default window size. Reserve space for fixed controls first; let flexible content shrink, truncate, wrap, or move to another row.
+- **Make responsive behavior explicit.** Use named, component-specific breakpoints. Avoid thresholds based only on typical English text or default button counts; locale, font, zoom, and visible actions all affect required space.
+- **Require breakpoint-edge and zoom coverage whenever a responsive threshold changes.** For every breakpoint added or changed, add UI tests just below, exactly at, and just above it, and cover the supported UI zoom minimum, default, and maximum. Include affected locales and themes when they can change geometry. Assert containment, non-overlap, and expected compact/wrapped states.
+- **Keep interaction states geometrically stable.** Hovering, selecting, focusing, or opening a menu should not unexpectedly resize cards or shift neighboring content. For floating controls, constrain and clip child UIs to their intended rectangles.
+- **Specify overlay behavior.** Set egui `Order` deliberately and disable movement for fixed backdrops/modals. Test pointer interactions (including press-and-drag), not only static layer placement.
+- **Use shared visual tokens.** Prefer semantic colors, text styles, spacing, and rounding from `src/theme.rs`; preserve readable contrast in light and dark modes. Icon-only controls must retain clear tooltips or labels.
+- **Keep UI code platform-agnostic.** Put OS-specific font and capability logic behind `src/platform/` helpers. Localize user-facing strings and test longer translations, not only English.
+- **Verify native rendering on macOS and Windows.** UI unit tests do not validate native font rasterization, DPI scaling, or platform chrome. For visual or font changes, resize the app around relevant breakpoints and inspect both themes on macOS and Windows; include common Windows scaling settings (100%, 125%, 150%) where applicable. Keep cross-platform CI checks as well.
+
 ## Dependency Hygiene
 
 Before adding a new crate to `Cargo.toml` (or replacing an existing one with in-tree code), weigh compile time, binary size, and maintenance risk explicitly:
