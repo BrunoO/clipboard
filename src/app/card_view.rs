@@ -1310,18 +1310,6 @@ impl ClipboardApp {
             action = ItemAction::ExtractTextFromImage(item.id);
         }
 
-        if item.kind == ItemKind::Image
-            && Self::render_header_action_button(
-                ui,
-                icons::MAGNIFYING_GLASS,
-                &card.scan_qr,
-                &card.scan_qr_tooltip,
-                compact,
-            )
-        {
-            action = ItemAction::ScanQr(item.id);
-        }
-
         action
     }
 
