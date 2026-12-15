@@ -1267,6 +1267,37 @@ pub(crate) fn windows_font_candidates_for_weight(
     names.into_iter().map(|name| fonts_dir.join(name)).collect()
 }
 
+/// Returns candidate paths for Windows `Tahoma` (`tahoma.ttf`), engineered for crisp
+/// 96-DPI screen rendering. Empty on non-Windows platforms.
+#[must_use]
+pub(crate) fn system_tahoma_font_candidates() -> Vec<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let windir = std::env::var("WINDIR")
+            .ok()
+            .or_else(|| std::env::var("SystemRoot").ok());
+        let base = windir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(r"C:\Windows");
+        let fonts_dir = std::path::PathBuf::from(base).join("Fonts");
+        vec![fonts_dir.join("tahoma.ttf"), fonts_dir.join("segoeui.ttf")]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
+/// Returns `true` when `Tahoma` is available as a selectable system UI font.
+#[must_use]
+pub(crate) fn has_tahoma_font() -> bool {
+    system_tahoma_font_candidates()
+        .first()
+        .is_some_and(|p| p.exists())
+}
+
 /// Returns `true` when `FontWeight::Auto` should prefer a heavier (Semibold) UI face.
 ///
 /// On standard-DPI Windows monitors (100%–125% scaling, e.g. 27–32" 1440p displays),

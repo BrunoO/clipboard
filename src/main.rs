@@ -284,7 +284,7 @@ fn setup_egui_context(
 ) -> theme::LoadedFontsSummary {
     let native_ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
     let prefer_semibold = settings.font_weight.resolve_prefer_semibold(native_ppp);
-    let font_summary = theme::reload_fonts(ctx, prefer_semibold);
+    let font_summary = theme::reload_fonts(ctx, settings.font_family, prefer_semibold);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.set_zoom_factor(settings.ui_zoom_factor());
 

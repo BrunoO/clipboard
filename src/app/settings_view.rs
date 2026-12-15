@@ -691,6 +691,9 @@ impl ClipboardApp {
             self.render_ui_mode_setting_row(ui, is_dark);
 
             ui.separator();
+            self.render_font_family_setting_row(ui, is_dark);
+
+            ui.separator();
             self.render_font_weight_setting_row(ui, is_dark);
 
             ui.separator();
@@ -701,11 +704,67 @@ impl ClipboardApp {
         });
     }
 
+    fn render_font_family_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let app_tr = &crate::i18n::current().settings_appearance;
+        let current_family = self.settings.font_family;
+        let mut selected_family = current_family;
+        let mut family_changed = false;
+        let mut choices = vec![
+            crate::settings::AppFontFamily::System,
+            crate::settings::AppFontFamily::InterMedium,
+        ];
+        if crate::platform::has_tahoma_font()
+            || current_family == crate::settings::AppFontFamily::Tahoma
+        {
+            choices.push(crate::settings::AppFontFamily::Tahoma);
+        }
+
+        Self::settings_row(
+            ui,
+            is_dark,
+            &app_tr.font_family_label,
+            Some(&app_tr.font_family_desc),
+            126.0,
+            |ui| {
+                egui::ComboBox::from_id_salt("appearance_font_family_combo")
+                    .selected_text(selected_family.display_name())
+                    .width(114.0)
+                    .show_ui(ui, |ui| {
+                        for family in choices {
+                            if ui
+                                .selectable_value(
+                                    &mut selected_family,
+                                    family,
+                                    family.display_name(),
+                                )
+                                .clicked()
+                                && selected_family != current_family
+                            {
+                                family_changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+
+        if family_changed {
+            self.settings.font_family = selected_family;
+            let native_ppp = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
+            let prefer_semibold = self
+                .settings
+                .font_weight
+                .resolve_prefer_semibold(native_ppp);
+            let _ = crate::theme::reload_fonts(ui.ctx(), selected_family, prefer_semibold);
+            self.persist_settings();
+        }
+    }
+
     fn render_font_weight_setting_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let app_tr = &crate::i18n::current().settings_appearance;
         let current_weight = self.settings.font_weight;
         let mut selected_weight = current_weight;
         let mut weight_changed = false;
+        let uses_system_font = self.settings.font_family == crate::settings::AppFontFamily::System;
         Self::settings_row(
             ui,
             is_dark,
@@ -713,28 +772,30 @@ impl ClipboardApp {
             Some(&app_tr.font_weight_desc),
             110.0,
             |ui| {
-                egui::ComboBox::from_id_salt("appearance_font_weight_combo")
-                    .selected_text(selected_weight.display_name())
-                    .width(96.0)
-                    .show_ui(ui, |ui| {
-                        for weight in [
-                            crate::settings::FontWeight::Auto,
-                            crate::settings::FontWeight::Regular,
-                            crate::settings::FontWeight::Semibold,
-                        ] {
-                            if ui
-                                .selectable_value(
-                                    &mut selected_weight,
-                                    weight,
-                                    weight.display_name(),
-                                )
-                                .clicked()
-                                && selected_weight != current_weight
-                            {
-                                weight_changed = true;
+                ui.add_enabled_ui(uses_system_font, |ui| {
+                    egui::ComboBox::from_id_salt("appearance_font_weight_combo")
+                        .selected_text(selected_weight.display_name())
+                        .width(96.0)
+                        .show_ui(ui, |ui| {
+                            for weight in [
+                                crate::settings::FontWeight::Auto,
+                                crate::settings::FontWeight::Regular,
+                                crate::settings::FontWeight::Semibold,
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut selected_weight,
+                                        weight,
+                                        weight.display_name(),
+                                    )
+                                    .clicked()
+                                    && selected_weight != current_weight
+                                {
+                                    weight_changed = true;
+                                }
                             }
-                        }
-                    });
+                        });
+                });
             },
         );
 
@@ -742,7 +803,8 @@ impl ClipboardApp {
             self.settings.font_weight = selected_weight;
             let native_ppp = ui.ctx().native_pixels_per_point().unwrap_or(1.0);
             let prefer_semibold = selected_weight.resolve_prefer_semibold(native_ppp);
-            let _ = crate::theme::reload_fonts(ui.ctx(), prefer_semibold);
+            let _ =
+                crate::theme::reload_fonts(ui.ctx(), self.settings.font_family, prefer_semibold);
             self.persist_settings();
         }
     }

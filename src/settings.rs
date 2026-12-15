@@ -738,6 +738,27 @@ impl UiMode {
     }
 }
 
+/// Preferred UI font family (`System`, bundled `Inter Medium`, or Windows `Tahoma`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum AppFontFamily {
+    #[default]
+    System,
+    InterMedium,
+    Tahoma,
+}
+
+impl AppFontFamily {
+    #[must_use]
+    pub(crate) fn display_name(self) -> &'static str {
+        let app = &crate::i18n::current().settings_appearance;
+        match self {
+            Self::System => &app.font_family_system,
+            Self::InterMedium => &app.font_family_inter,
+            Self::Tahoma => &app.font_family_tahoma,
+        }
+    }
+}
+
 /// Preferred UI font weight (`Auto` selects Semibold on standard-DPI Windows displays
 /// to keep text crisp on 96-DPI/1440p monitors, and Regular elsewhere).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -803,6 +824,9 @@ pub(crate) struct AppSettings {
     pub(crate) language: AppLanguage,
     #[serde(default)]
     pub(crate) ui_mode: UiMode,
+    /// Preferred UI font family (`System`, `InterMedium`, or `Tahoma` on Windows).
+    #[serde(default)]
+    pub(crate) font_family: AppFontFamily,
     /// Preferred UI font weight (`Auto`, `Regular`, `Semibold`).
     #[serde(default)]
     pub(crate) font_weight: FontWeight,
@@ -953,6 +977,7 @@ impl Default for AppSettings {
             theme: AppThemeMode::System,
             language: AppLanguage::System,
             ui_mode: UiMode::Full,
+            font_family: AppFontFamily::System,
             font_weight: FontWeight::Auto,
             ui_zoom_percent: DEFAULT_UI_ZOOM_PERCENT,
             invisible_chars_mode: InvisibleCharsMode::Off,

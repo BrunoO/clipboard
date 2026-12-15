@@ -93,10 +93,18 @@ pub(crate) struct LoadedFontsSummary {
     pub(crate) fallbacks: Vec<std::path::PathBuf>,
 }
 
-/// Reloads native system fonts and Material Symbols icons into `ctx` for the requested weight.
-pub(crate) fn reload_fonts(ctx: &egui::Context, prefer_semibold: bool) -> LoadedFontsSummary {
+/// Bundled Inter Medium (weight 500, SIL OFL 1.1) Latin/Greek/symbols subset for crisp
+/// screen rendering on standard-DPI displays.
+const INTER_MEDIUM_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
+
+/// Reloads native/bundled UI fonts and Material Symbols icons into `ctx` for the requested family & weight.
+pub(crate) fn reload_fonts(
+    ctx: &egui::Context,
+    font_family: crate::settings::AppFontFamily,
+    prefer_semibold: bool,
+) -> LoadedFontsSummary {
     let mut fonts = FontDefinitions::default();
-    let summary = setup_fonts(&mut fonts, prefer_semibold);
+    let summary = setup_fonts(&mut fonts, font_family, prefer_semibold);
     ctx.set_fonts(fonts);
     crate::icons::register_fonts(ctx);
     summary
@@ -104,14 +112,16 @@ pub(crate) fn reload_fonts(ctx: &egui::Context, prefer_semibold: bool) -> Loaded
 
 /// Probes for native system UI and monospace fonts (San Francisco / SF Mono on macOS,
 /// Segoe UI / Cascadia Mono / Consolas on Windows, `DejaVu` Sans / `JetBrains` Mono on Linux)
-/// and registers them into `FontDefinitions`, along with platform symbol/emoji fallbacks,
-/// while keeping Material Symbols icon glyphs intact.
+/// and registers them into `FontDefinitions`, along with optional bundled `Inter Medium`,
+/// Windows `Tahoma`, and platform symbol/emoji fallbacks, while keeping Material Symbols intact.
 pub(crate) fn setup_fonts(
     fonts: &mut FontDefinitions,
+    font_family: crate::settings::AppFontFamily,
     prefer_semibold: bool,
 ) -> LoadedFontsSummary {
     let scale = crate::platform::system_font_scale();
-    let (primary, proportional_insert_idx) = register_primary_font(fonts, scale, prefer_semibold);
+    let (primary, proportional_insert_idx) =
+        register_primary_font(fonts, scale, font_family, prefer_semibold);
     let monospace = register_mono_font(fonts, scale);
     let fallbacks = register_symbol_fallback_fonts(fonts, scale, proportional_insert_idx);
 
@@ -132,7 +142,83 @@ fn read_first_existing_font(
         .find_map(|path| std::fs::read(&path).ok().map(|bytes| (path, bytes)))
 }
 
+fn insert_proportional_font(
+    fonts: &mut FontDefinitions,
+    name: String,
+    mut font_data: FontData,
+    scale: f32,
+    at_index: usize,
+) -> usize {
+    font_data.tweak.scale = scale;
+    fonts.font_data.insert(name.clone(), font_data.into());
+    let next_idx = fonts
+        .families
+        .get_mut(&FontFamily::Proportional)
+        .map_or(at_index, |family| {
+            let pos = at_index.min(family.len());
+            family.insert(pos, name.clone());
+            pos + 1
+        });
+    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+        mono.push(name);
+    }
+    next_idx
+}
+
 fn register_primary_font(
+    fonts: &mut FontDefinitions,
+    scale: f32,
+    font_family: crate::settings::AppFontFamily,
+    prefer_semibold: bool,
+) -> (Option<std::path::PathBuf>, usize) {
+    match font_family {
+        crate::settings::AppFontFamily::InterMedium => {
+            let mut idx = insert_proportional_font(
+                fonts,
+                "inter_medium".to_owned(),
+                FontData::from_static(INTER_MEDIUM_FONT),
+                1.0,
+                0,
+            );
+            // Keep the system UI font directly behind Inter Medium as a fallback for non-Latin scripts.
+            if let Some((_, bytes)) =
+                read_first_existing_font(crate::platform::system_font_candidates_for_weight(false))
+            {
+                idx = insert_proportional_font(
+                    fonts,
+                    "system_ui_fallback".to_owned(),
+                    FontData::from_owned(bytes),
+                    scale,
+                    idx,
+                );
+            }
+            (
+                Some(std::path::PathBuf::from("bundled:Inter-Medium.otf")),
+                idx,
+            )
+        }
+        crate::settings::AppFontFamily::Tahoma => {
+            if let Some((path, bytes)) =
+                read_first_existing_font(crate::platform::system_tahoma_font_candidates())
+            {
+                let idx = insert_proportional_font(
+                    fonts,
+                    "system_tahoma".to_owned(),
+                    FontData::from_owned(bytes),
+                    1.0,
+                    0,
+                );
+                return (Some(path), idx);
+            }
+            register_system_ui_font(fonts, scale, prefer_semibold)
+        }
+        crate::settings::AppFontFamily::System => {
+            register_system_ui_font(fonts, scale, prefer_semibold)
+        }
+    }
+}
+
+fn register_system_ui_font(
     fonts: &mut FontDefinitions,
     scale: f32,
     prefer_semibold: bool,
@@ -142,22 +228,14 @@ fn register_primary_font(
     ) else {
         return (None, 0);
     };
-    let font_name = "system_ui".to_owned();
-    let mut font_data = FontData::from_owned(bytes);
-    font_data.tweak.scale = scale;
-    fonts.font_data.insert(font_name.clone(), font_data.into());
-    let proportional_insert_idx =
-        fonts
-            .families
-            .get_mut(&FontFamily::Proportional)
-            .map_or(0, |family| {
-                family.insert(0, font_name.clone());
-                1
-            });
-    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
-        mono.push(font_name);
-    }
-    (Some(path), proportional_insert_idx)
+    let idx = insert_proportional_font(
+        fonts,
+        "system_ui".to_owned(),
+        FontData::from_owned(bytes),
+        scale,
+        0,
+    );
+    (Some(path), idx)
 }
 
 fn register_mono_font(fonts: &mut FontDefinitions, scale: f32) -> Option<std::path::PathBuf> {
@@ -1473,6 +1551,39 @@ mod tests {
         assert_eq!(symbols.len(), 2);
         assert!(symbols[0].ends_with("seguisym.ttf"));
         assert!(symbols[1].ends_with("seguiemj.ttf"));
+    }
+
+    #[test]
+    fn test_bundled_inter_medium_font_registers_and_renders() {
+        let mut fonts = FontDefinitions::default();
+        let summary = setup_fonts(
+            &mut fonts,
+            crate::settings::AppFontFamily::InterMedium,
+            false,
+        );
+        assert_eq!(
+            summary.primary,
+            Some(std::path::PathBuf::from("bundled:Inter-Medium.otf"))
+        );
+        assert!(fonts.font_data.contains_key("inter_medium"));
+        assert_eq!(
+            fonts
+                .families
+                .get(&FontFamily::Proportional)
+                .and_then(|f| f.first())
+                .map(String::as_str),
+            Some("inter_medium")
+        );
+
+        let ctx = egui::Context::default();
+        let _ = reload_fonts(&ctx, crate::settings::AppFontFamily::InterMedium, false);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.label("CipherClipboard — 1 250,50 € · Σ 2 000 · Épinglés · ⌘⇧V");
+            });
+        });
+        out.textures_delta.clear();
+        assert_ne!(out.shapes.len(), 0);
     }
 
     #[test]

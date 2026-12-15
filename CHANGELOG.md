@@ -7,6 +7,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Added
+- **Font family selector & bundled Inter Medium:** Added a live **Font family** picker in **Settings → Appearance** (`System`, bundled `Inter Medium` 107 KB subset with tabular numerals and automatic system fallback for non-Latin scripts, and `Tahoma` on Windows for crisp 96-DPI rendering).
+
 ## [1.0.0] - 2026-12-15
 
 ### Added
