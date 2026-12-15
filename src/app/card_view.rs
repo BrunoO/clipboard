@@ -1215,6 +1215,83 @@ impl ClipboardApp {
             });
     }
 
+    fn merge_item_action(dst: &mut ItemAction, candidate: ItemAction) {
+        if !matches!(candidate, ItemAction::None) {
+            *dst = candidate;
+        }
+    }
+
+    fn render_overflow_menu_and_reveal(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+        state: ItemRenderState<'_>,
+        glyph_size: Option<f32>,
+    ) -> (ItemAction, bool) {
+        let mut action = ItemAction::None;
+        let mut overflow_action = ItemAction::None;
+        let menu_label = glyph_size.map_or_else(
+            || egui::WidgetText::from("⋯"),
+            |sz| egui::RichText::new("⋯").size(sz).into(),
+        );
+        let menu_resp = ui.menu_button(menu_label, |ui| {
+            Self::merge_item_action(
+                &mut overflow_action,
+                Self::render_paste_next_menu_items(ui, item, state),
+            );
+            Self::merge_item_action(
+                &mut overflow_action,
+                Self::render_card_transform_menu(ui, item, state.is_revealed, scripts),
+            );
+        });
+        let is_menu_open = menu_resp.inner.is_some();
+        Self::merge_item_action(&mut action, overflow_action);
+        Self::merge_item_action(
+            &mut action,
+            Self::render_secret_reveal_button(ui, item, state.is_revealed),
+        );
+        (action, is_menu_open)
+    }
+
+    fn render_pin_and_copy_buttons(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        compact_copy: bool,
+    ) -> ItemAction {
+        let card = &crate::i18n::current().card;
+        let mut action = ItemAction::None;
+
+        let pin_tip = if item.is_pinned {
+            &card.unpin_tooltip
+        } else {
+            &card.pin_tooltip
+        };
+        let pin_text = if item.is_pinned {
+            icons::button_icon(icons::PUSH_PIN)
+                .color(crate::theme::warning_color(ui.visuals().dark_mode))
+        } else {
+            icons::button_icon(icons::PUSH_PIN)
+        };
+        if ui.small_button(pin_text).on_hover_text(pin_tip).clicked() {
+            action = ItemAction::TogglePin(item.id);
+        }
+
+        let copy_clicked = if compact_copy {
+            ui.small_button(icons::button_icon(icons::COPY))
+                .on_hover_text(&card.copy_tooltip)
+                .clicked()
+        } else {
+            ui.small_button(icons::button_label_job(ui, icons::COPY, &card.copy))
+                .on_hover_text(&card.copy_tooltip)
+                .clicked()
+        };
+        if copy_clicked {
+            action = Self::item_copy_action(item);
+        }
+
+        action
+    }
+
     fn render_item_header_actions(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -1240,32 +1317,14 @@ impl ClipboardApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
 
-                let mut overflow_action = ItemAction::None;
-                let menu_resp = ui.menu_button("⋯", |ui| {
-                    let paste_act = Self::render_paste_next_menu_items(ui, item, state);
-                    if !matches!(paste_act, ItemAction::None) {
-                        overflow_action = paste_act;
-                    }
-                    let menu_action =
-                        Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
-                    if !matches!(menu_action, ItemAction::None) {
-                        overflow_action = menu_action;
-                    }
-                });
-                is_menu_open = menu_resp.inner.is_some();
-                if !matches!(overflow_action, ItemAction::None) {
-                    action = overflow_action;
-                }
-
-                let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
-                if !matches!(eye_action, ItemAction::None) {
-                    action = eye_action;
-                }
-
-                let marker_action = Self::render_paste_next_hover_button(ui, item, state);
-                if !matches!(marker_action, ItemAction::None) {
-                    action = marker_action;
-                }
+                let (menu_act, menu_open) =
+                    Self::render_overflow_menu_and_reveal(ui, item, scripts, state, None);
+                is_menu_open = menu_open;
+                Self::merge_item_action(&mut action, menu_act);
+                Self::merge_item_action(
+                    &mut action,
+                    Self::render_paste_next_hover_button(ui, item, state),
+                );
 
                 let card = &crate::i18n::current().card;
                 if ui
@@ -1276,10 +1335,7 @@ impl ClipboardApp {
                     action = ItemAction::Delete(item.id);
                 }
 
-                let lock_action = Self::render_secret_toggle_button(ui, item);
-                if !matches!(lock_action, ItemAction::None) {
-                    action = lock_action;
-                }
+                Self::merge_item_action(&mut action, Self::render_secret_toggle_button(ui, item));
 
                 if ui
                     .small_button(icons::button_icon(icons::PENCIL))
@@ -1289,39 +1345,14 @@ impl ClipboardApp {
                     action = ItemAction::EditAnnotation(item.id);
                 }
 
-                let pin_tip = if item.is_pinned {
-                    &card.unpin_tooltip
-                } else {
-                    &card.pin_tooltip
-                };
-                let pin_text = if item.is_pinned {
-                    icons::button_icon(icons::PUSH_PIN)
-                        .color(crate::theme::warning_color(ui.visuals().dark_mode))
-                } else {
-                    icons::button_icon(icons::PUSH_PIN)
-                };
-                if ui.small_button(pin_text).on_hover_text(pin_tip).clicked() {
-                    action = ItemAction::TogglePin(item.id);
-                }
-
-                let copy_clicked = if compact_copy {
-                    ui.small_button(icons::button_icon(icons::COPY))
-                        .on_hover_text(&card.copy_tooltip)
-                        .clicked()
-                } else {
-                    ui.small_button(icons::button_label_job(ui, icons::COPY, &card.copy))
-                        .on_hover_text(&card.copy_tooltip)
-                        .clicked()
-                };
-                if copy_clicked {
-                    action = Self::item_copy_action(item);
-                }
-
-                let extra_action =
-                    Self::render_kind_extra_buttons(ui, item, code_meta, compact_copy);
-                if !matches!(extra_action, ItemAction::None) {
-                    action = extra_action;
-                }
+                Self::merge_item_action(
+                    &mut action,
+                    Self::render_pin_and_copy_buttons(ui, item, compact_copy),
+                );
+                Self::merge_item_action(
+                    &mut action,
+                    Self::render_kind_extra_buttons(ui, item, code_meta, compact_copy),
+                );
             });
 
         (action, is_menu_open)
@@ -2982,27 +3013,10 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::symmetric(3, 1))
             .show(&mut overlay_ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                let mut overflow_action = ItemAction::None;
-                let menu_resp = ui.menu_button(egui::RichText::new("⋯").size(11.0), |ui| {
-                    let paste_act = Self::render_paste_next_menu_items(ui, item, state);
-                    if !matches!(paste_act, ItemAction::None) {
-                        overflow_action = paste_act;
-                    }
-                    let menu_action =
-                        Self::render_card_transform_menu(ui, item, state.is_revealed, scripts);
-                    if !matches!(menu_action, ItemAction::None) {
-                        overflow_action = menu_action;
-                    }
-                });
-                is_menu_open = menu_resp.inner.is_some();
-                if !matches!(overflow_action, ItemAction::None) {
-                    action = overflow_action;
-                }
-
-                let eye_action = Self::render_secret_reveal_button(ui, item, state.is_revealed);
-                if !matches!(eye_action, ItemAction::None) {
-                    action = eye_action;
-                }
+                let (menu_act, menu_open) =
+                    Self::render_overflow_menu_and_reveal(ui, item, scripts, state, Some(11.0));
+                is_menu_open = menu_open;
+                Self::merge_item_action(&mut action, menu_act);
             });
 
         (action, is_menu_open)

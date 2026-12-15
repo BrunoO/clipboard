@@ -302,25 +302,7 @@ impl ClipboardApp {
                     .weak(),
             );
 
-            if item.kind == ItemKind::Secret && !is_revealed {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(&card.preview_secret_hidden)
-                        .small()
-                        .weak()
-                        .italics(),
-                );
-                return;
-            }
-
-            if item.content.len() > MAX_HOVER_PREVIEW_BYTES {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(&card.preview_large_omitted)
-                        .small()
-                        .weak()
-                        .italics(),
-                );
+            if !Self::can_render_hover_preview(ui, item, is_revealed, MAX_HOVER_PREVIEW_BYTES) {
                 return;
             }
 
@@ -361,6 +343,36 @@ impl ClipboardApp {
         }
     }
 
+    fn can_render_hover_preview(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_revealed: bool,
+        max_bytes: usize,
+    ) -> bool {
+        let card = &crate::i18n::current().card;
+        if item.kind == ItemKind::Secret && !is_revealed {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(&card.preview_secret_hidden)
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+            return false;
+        }
+        if item.content.len() > max_bytes {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(&card.preview_large_omitted)
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+            return false;
+        }
+        true
+    }
+
     fn render_transform_menu_item(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -377,25 +389,7 @@ impl ClipboardApp {
             ui.set_max_width(360.0);
             ui.label(t.tooltip());
 
-            if item.kind == ItemKind::Secret && !is_revealed {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(&card.preview_secret_hidden)
-                        .small()
-                        .weak()
-                        .italics(),
-                );
-                return;
-            }
-
-            if item.content.len() > MAX_HOVER_PREVIEW_BYTES {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(&card.preview_large_omitted)
-                        .small()
-                        .weak()
-                        .italics(),
-                );
+            if !Self::can_render_hover_preview(ui, item, is_revealed, MAX_HOVER_PREVIEW_BYTES) {
                 return;
             }
 

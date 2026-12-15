@@ -1780,16 +1780,7 @@ impl ClipboardApp {
         true
     }
 
-    fn handle_history_navigation(&mut self, ctx: &egui::Context) {
-        if self.pending_undo_delete.is_some()
-            && self.search_query.is_empty()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z))
-        {
-            self.undo_last_delete();
-            ctx.request_repaint();
-            return;
-        }
-
+    fn try_handle_quick_look_toggle(&mut self, ctx: &egui::Context) -> bool {
         let wants_keyboard = ctx.egui_wants_keyboard_input();
         let allow_bare_space = !wants_keyboard || self.search_query.is_empty();
         let toggle_quick_look = ctx.input_mut(|i| {
@@ -1804,11 +1795,84 @@ impl ClipboardApp {
                 false
             }
         });
-        if toggle_quick_look {
-            let viewport_w = ctx.content_rect().width();
-            let is_minimal = self.is_minimal_ui();
-            self.quick_look.toggle(viewport_w, is_minimal);
+        if !toggle_quick_look {
+            return false;
+        }
+        let viewport_w = ctx.content_rect().width();
+        let is_minimal = self.is_minimal_ui();
+        self.quick_look.toggle(viewport_w, is_minimal);
+        ctx.request_repaint();
+        true
+    }
+
+    fn dispatch_history_nav_action(
+        &mut self,
+        action: HistoryNavAction,
+        filtered_indices: &[usize],
+        ctx: &egui::Context,
+    ) {
+        match action {
+            HistoryNavAction::CopyRawSelected => {
+                self.copy_raw_filtered_item(filtered_indices, self.selected_index, ctx);
+            }
+            HistoryNavAction::CopySelected => {
+                self.copy_filtered_item(filtered_indices, self.selected_index, ctx);
+            }
+            HistoryNavAction::DeleteSelected => {
+                self.delete_filtered_item(filtered_indices, ctx);
+            }
+            HistoryNavAction::ToggleSecretSelected => {
+                self.toggle_secret_filtered_item(filtered_indices, ctx);
+            }
+            HistoryNavAction::EditAnnotationSelected => {
+                self.edit_annotation_filtered_item(filtered_indices, ctx);
+            }
+            HistoryNavAction::SetPasteNextMarkerSelected => {
+                if self.settings.active_paste_next_hotkey().is_some() {
+                    if let Some(id) = filtered_indices
+                        .get(self.selected_index)
+                        .and_then(|&idx| self.items.get(idx))
+                        .map(|item| item.id)
+                    {
+                        self.place_paste_next_marker(id);
+                        ctx.request_repaint();
+                    }
+                }
+            }
+            HistoryNavAction::OpenInWorkbench => {
+                let Some(item) = filtered_indices
+                    .get(self.selected_index)
+                    .and_then(|&idx| self.items.get(idx))
+                    .cloned()
+                else {
+                    return;
+                };
+                if item.kind == ItemKind::Files {
+                    self.show_warning_toast(&format!(
+                        "{} {}",
+                        icons::WARNING,
+                        crate::i18n::current().toasts.files_workbench_unsupported
+                    ));
+                } else {
+                    self.open_workbench_for_item(&item, true);
+                }
+            }
+            HistoryNavAction::NewSecret => self.open_new_secret_dialog(),
+            HistoryNavAction::CopyShortcutSlot(_) => {}
+        }
+    }
+
+    fn handle_history_navigation(&mut self, ctx: &egui::Context) {
+        if self.pending_undo_delete.is_some()
+            && self.search_query.is_empty()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z))
+        {
+            self.undo_last_delete();
             ctx.request_repaint();
+            return;
+        }
+
+        if self.try_handle_quick_look_toggle(ctx) {
             return;
         }
 
@@ -1832,52 +1896,8 @@ impl ClipboardApp {
 
         self.apply_history_nav_step(nav, filtered_indices.len(), ctx);
 
-        match nav.action {
-            Some(HistoryNavAction::CopyRawSelected) => {
-                self.copy_raw_filtered_item(&filtered_indices, self.selected_index, ctx);
-            }
-            Some(HistoryNavAction::CopySelected) => {
-                self.copy_filtered_item(&filtered_indices, self.selected_index, ctx);
-            }
-            Some(HistoryNavAction::DeleteSelected) => {
-                self.delete_filtered_item(&filtered_indices, ctx);
-            }
-            Some(HistoryNavAction::ToggleSecretSelected) => {
-                self.toggle_secret_filtered_item(&filtered_indices, ctx);
-            }
-            Some(HistoryNavAction::EditAnnotationSelected) => {
-                self.edit_annotation_filtered_item(&filtered_indices, ctx);
-            }
-            Some(HistoryNavAction::SetPasteNextMarkerSelected) => {
-                if self.settings.active_paste_next_hotkey().is_some() {
-                    if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
-                        if let Some(item) = self.items.get(item_idx) {
-                            let id = item.id;
-                            self.place_paste_next_marker(id);
-                            ctx.request_repaint();
-                        }
-                    }
-                }
-            }
-            Some(HistoryNavAction::OpenInWorkbench) => {
-                if let Some(&item_idx) = filtered_indices.get(self.selected_index) {
-                    if let Some(item) = self.items.get(item_idx).cloned() {
-                        if item.kind == ItemKind::Files {
-                            self.show_warning_toast(&format!(
-                                "{} {}",
-                                icons::WARNING,
-                                crate::i18n::current().toasts.files_workbench_unsupported
-                            ));
-                        } else {
-                            self.open_workbench_for_item(&item, true);
-                        }
-                    }
-                }
-            }
-            Some(HistoryNavAction::NewSecret) => {
-                self.open_new_secret_dialog();
-            }
-            Some(HistoryNavAction::CopyShortcutSlot(_)) | None => {}
+        if let Some(action) = nav.action {
+            self.dispatch_history_nav_action(action, &filtered_indices, ctx);
         }
     }
 
@@ -2054,16 +2074,16 @@ impl ClipboardApp {
         }
     }
 
-    fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
-        let png_bytes = match self.db.get_image_data(id) {
-            Ok(Some(bytes)) => bytes,
+    fn load_image_bytes_or_toast(&mut self, id: i64) -> Option<Vec<u8>> {
+        match self.db.get_image_data(id) {
+            Ok(Some(bytes)) => Some(bytes),
             Ok(None) => {
                 self.show_warning_toast(&format!(
                     "{} {}",
                     icons::WARNING,
                     crate::i18n::current().toasts.image_missing
                 ));
-                return;
+                None
             }
             Err(err) => {
                 self.show_error_toast(&format!(
@@ -2071,8 +2091,14 @@ impl ClipboardApp {
                     icons::WARNING,
                     crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
                 ));
-                return;
+                None
             }
+        }
+    }
+
+    fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
+        let Some(png_bytes) = self.load_image_bytes_or_toast(id) else {
+            return;
         };
 
         let result = {
@@ -2138,24 +2164,8 @@ impl ClipboardApp {
             return;
         }
 
-        let png_bytes = match self.db.get_image_data(id) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                self.show_warning_toast(&format!(
-                    "{} {}",
-                    icons::WARNING,
-                    crate::i18n::current().toasts.image_missing
-                ));
-                return;
-            }
-            Err(err) => {
-                self.show_error_toast(&format!(
-                    "{} {}",
-                    icons::WARNING,
-                    crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
-                ));
-                return;
-            }
+        let Some(png_bytes) = self.load_image_bytes_or_toast(id) else {
+            return;
         };
 
         if self.ocr_worker.is_none() {

@@ -856,6 +856,41 @@ impl ClipboardApp {
         action
     }
 
+    fn render_quick_look_table_cell(
+        ui: &mut egui::Ui,
+        cell: String,
+        is_header: bool,
+        header_bg: egui::Color32,
+        is_dark: bool,
+    ) {
+        if is_header {
+            egui::Frame::new()
+                .fill(header_bg)
+                .corner_radius(3)
+                .inner_margin(egui::Margin::symmetric(5, 2))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(cell)
+                                .size(11.0)
+                                .strong()
+                                .color(crate::theme::text_primary(is_dark)),
+                        )
+                        .selectable(true),
+                    );
+                });
+        } else {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(cell)
+                        .size(11.0)
+                        .color(crate::theme::text_primary(is_dark)),
+                )
+                .selectable(true),
+            );
+        }
+    }
+
     fn render_quick_look_table_grid(
         ui: &mut egui::Ui,
         item_id: i64,
@@ -895,40 +930,16 @@ impl ClipboardApp {
                             .min_col_width(48.0)
                             .show(ui, |ui| {
                                 for (r_idx, row) in rows.iter().take(shown_rows).enumerate() {
+                                    let is_header = r_idx == 0 && shown_rows > 1;
                                     for c_idx in 0..shown_cols {
                                         let cell = row
                                             .get(c_idx)
                                             .map(String::as_str)
                                             .unwrap_or_default()
                                             .replace('\n', " ↵ ");
-                                        if r_idx == 0 && shown_rows > 1 {
-                                            egui::Frame::new()
-                                                .fill(header_bg)
-                                                .corner_radius(3)
-                                                .inner_margin(egui::Margin::symmetric(5, 2))
-                                                .show(ui, |ui| {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(cell)
-                                                                .size(11.0)
-                                                                .strong()
-                                                                .color(crate::theme::text_primary(
-                                                                    is_dark,
-                                                                )),
-                                                        )
-                                                        .selectable(true),
-                                                    );
-                                                });
-                                        } else {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(cell)
-                                                        .size(11.0)
-                                                        .color(crate::theme::text_primary(is_dark)),
-                                                )
-                                                .selectable(true),
-                                            );
-                                        }
+                                        Self::render_quick_look_table_cell(
+                                            ui, cell, is_header, header_bg, is_dark,
+                                        );
                                     }
                                     ui.end_row();
                                 }

@@ -965,6 +965,19 @@ impl WorkbenchState {
         }
     }
 
+    /// Commits any pending draft and decodes the replacement text according to escape settings.
+    fn decode_replacement_text(&mut self) -> Result<Zeroizing<String>, String> {
+        self.commit_draft();
+        if self.find.interpret_escapes {
+            decode_escape_tokens(self.find.replace_with.as_str()).map(Zeroizing::new)
+        } else {
+            Ok(Zeroizing::new(self.find.replace_with.as_str().to_string()))
+        }
+        .inspect_err(|err| {
+            self.status = WorkbenchStatus::Error(err.clone());
+        })
+    }
+
     /// Replaces the currently selected match as a single committed `FindReplace` step.
     ///
     /// # Errors
@@ -974,16 +987,7 @@ impl WorkbenchState {
             return Ok(false);
         }
         let wb = &crate::i18n::current().workbench;
-        self.commit_draft();
-
-        let replacement = if self.find.interpret_escapes {
-            decode_escape_tokens(self.find.replace_with.as_str()).map(Zeroizing::new)
-        } else {
-            Ok(Zeroizing::new(self.find.replace_with.as_str().to_string()))
-        }
-        .inspect_err(|err| {
-            self.status = WorkbenchStatus::Error(err.clone());
-        })?;
+        let replacement = self.decode_replacement_text()?;
 
         let active_idx = self.find.active_match;
         let match_res: Result<Option<Range<usize>>, String> = match self.refresh_find_matches() {
@@ -1038,16 +1042,7 @@ impl WorkbenchState {
             return Ok(0);
         }
         let wb = &crate::i18n::current().workbench;
-        self.commit_draft();
-
-        let replacement = if self.find.interpret_escapes {
-            decode_escape_tokens(self.find.replace_with.as_str()).map(Zeroizing::new)
-        } else {
-            Ok(Zeroizing::new(self.find.replace_with.as_str().to_string()))
-        }
-        .inspect_err(|err| {
-            self.status = WorkbenchStatus::Error(err.clone());
-        })?;
+        let replacement = self.decode_replacement_text()?;
 
         let ranges_res: Result<Vec<Range<usize>>, String> = match self.refresh_find_matches() {
             Ok(ranges) => Ok(ranges.to_vec()),
