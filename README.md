@@ -350,6 +350,10 @@ See [`docs/TESTING.md`](docs/TESTING.md) for the current test inventory and the 
 * **Windows `Alt+Space` Global Shortcut:** Binding `Alt+Space` as a global shortcut on Windows overrides the standard system-menu accelerator in other applications. Prefer the default `Ctrl+Shift+V` / `Ctrl+Alt+V` unless you explicitly want `Alt+Space`.
 * **Windows OCR Underscore Recognition (`Windows.Media.Ocr`):** Windows' built-in `Windows.Media.Ocr` engine is tuned for natural prose rather than code or identifiers and frequently drops underscores (`_`), replacing them with spaces (for example, `HEADCOUNT_FRANCE` may be extracted as `HEADCOUNT FRANCE`). This is an upstream WinRT OCR engine limitation with no API option to disable word segmentation or specify a character whitelist.
 * **Linux Outgoing Concealed Markers:** On Linux (X11/Wayland), incoming concealed markers (`x-kde-passwordManagerHint` in `TARGETS`) are detected from password managers, but outgoing concealed markers cannot be attached by the underlying clipboard provider (`ConcealedMarkerSupport::DetectOnly`). Copied secrets are masked and scheduled for auto-clear, but third-party clipboard monitors without heuristic detection may observe the copy.
+* **Ditto Database Import (Planned — V1 decisions & limitations, see [`docs/FEATURE_DITTO_IMPORT.md`](docs/FEATURE_DITTO_IMPORT.md)):**
+  * Read-only SQLite import supporting text (`CF_UNICODETEXT` / `CF_TEXT`) and images (`PNG` and `CF_DIB`/`CF_DIBV5` BMP screenshots), tagged with `source_app = "Ditto"`, with automatic secret masking and automatic background OCR/QR indexing via the existing indexer.
+  * Imported items land at the top of history (preserving relative order within the import) with a pre-import storage budget warning; existing duplicates are skipped without modifying current vault entries.
+  * V1 requires the modern Ditto schema and skips older/incompatible `Ditto.db` formats with a clear message; rich formats (`CF_RTF`, `HTML Format`) are ignored and `CF_HDROP` file lists are deferred to Phase 2.
 
 ---
 
