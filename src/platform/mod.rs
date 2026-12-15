@@ -593,7 +593,7 @@ impl SystemTrayBackend {
     }
 
     #[cfg(not(target_os = "windows"))]
-    #[allow(dead_code, clippy::unused_self)]
+    #[allow(clippy::unused_self)]
     pub(crate) fn is_live(&self) -> bool {
         false
     }
@@ -1192,7 +1192,6 @@ pub(crate) const fn navigation_hint_label() -> &'static str {
 
 /// Returns the tooltip for the header Quit button.
 #[must_use]
-#[allow(dead_code)]
 pub(crate) const fn quit_shortcut_tooltip() -> &'static str {
     if cfg!(target_os = "macos") {
         "Quit CipherClipboard (Cmd+Q)"

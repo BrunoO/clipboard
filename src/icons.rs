@@ -25,8 +25,6 @@ pub(crate) const ARROW_LEFT: &str = "\u{e5c4}"; // arrow_back
 pub(crate) const ARROW_SQUARE_OUT: &str = "\u{e89e}"; // open_in_new
 pub(crate) const BRACKETS_CURLY: &str = "\u{ead3}"; // data_object
 pub(crate) const CHECK: &str = "\u{e668}"; // check
-#[allow(dead_code)]
-pub(crate) const CLIPBOARD: &str = "\u{e14f}"; // content_paste
 pub(crate) const CLOCK_COUNTER_CLOCKWISE: &str = "\u{e8b3}"; // history
 pub(crate) const CODE: &str = "\u{e86f}"; // code
 pub(crate) const COPY: &str = "\u{e14d}"; // content_copy
@@ -49,7 +47,6 @@ pub(crate) const MAGNIFYING_GLASS: &str = "\u{ef7a}"; // search
 pub(crate) const PALETTE: &str = "\u{e40a}"; // palette
 pub(crate) const PENCIL: &str = "\u{f097}"; // edit
 pub(crate) const PUSH_PIN: &str = "\u{f10d}"; // push_pin
-#[allow(dead_code)]
 pub(crate) const POWER: &str = "\u{f8c7}"; // power_settings_new
 pub(crate) const SHIELD_CHECK: &str = "\u{f013}"; // verified_user
 pub(crate) const SLIDERS: &str = "\u{e429}"; // tune
@@ -178,7 +175,6 @@ mod tests {
         ("ARROW_SQUARE_OUT", ARROW_SQUARE_OUT),
         ("BRACKETS_CURLY", BRACKETS_CURLY),
         ("CHECK", CHECK),
-        ("CLIPBOARD", CLIPBOARD),
         ("CLOCK_COUNTER_CLOCKWISE", CLOCK_COUNTER_CLOCKWISE),
         ("CODE", CODE),
         ("COPY", COPY),

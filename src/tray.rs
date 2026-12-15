@@ -3,7 +3,7 @@ use eframe::egui;
 use std::sync::mpsc::Sender;
 
 /// Actions triggered by the OS system tray icon or its context menu.
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayAction {
     Show,
@@ -41,7 +41,7 @@ impl TrayService {
 ///
 /// # Errors
 /// Returns an image decoding error if the bundled PNG cannot be read.
-#[allow(dead_code)]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 pub(crate) fn load_tray_icon_rgba() -> Result<(Vec<u8>, u32, u32), image::ImageError> {
     // Windows notification-area icons are 16x16/32x32. Feeding the full 512x512
     // PNG to CreateIcon makes the shell downscale it (blurry, and it can fail).

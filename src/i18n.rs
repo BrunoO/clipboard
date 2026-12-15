@@ -78,7 +78,7 @@ pub(crate) fn parse_locale_tag(tag: &str) -> ResolvedLocale {
 pub(crate) struct Translations {
     pub(crate) filters: FilterStrings,
     pub(crate) settings_appearance: SettingsAppearanceStrings,
-    #[allow(dead_code)]
+    #[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
     pub(crate) tray: TrayStrings,
     pub(crate) chrome: ChromeStrings,
     pub(crate) history: HistoryStrings,
@@ -139,7 +139,7 @@ pub(crate) struct SettingsAppearanceStrings {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct TrayStrings {
     pub(crate) show: String,
     pub(crate) settings: String,
@@ -1215,7 +1215,6 @@ pub(crate) fn fmt3(
 }
 
 /// Selects singular (`count == 1`) or plural (`count != 1`) template.
-#[allow(dead_code)]
 #[must_use]
 pub(crate) const fn plural<'a>(count: usize, one: &'a str, other: &'a str) -> &'a str {
     if count == 1 {
