@@ -58,7 +58,8 @@ impl ClipboardApp {
         let screen_rect = ctx.content_rect();
         let mut clicked = false;
         egui::Area::new(egui::Id::unique(id))
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Middle)
+            .movable(false)
             .fixed_pos(screen_rect.min)
             .show(ctx, |ui| {
                 let response = ui.allocate_response(screen_rect.size(), egui::Sense::click());

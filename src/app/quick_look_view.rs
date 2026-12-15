@@ -213,6 +213,7 @@ impl ClipboardApp {
 
         egui::Area::new(egui::Id::unique("quick_look_overlay_modal"))
             .order(egui::Order::Foreground)
+            .movable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
                 egui::Frame::new()

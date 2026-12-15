@@ -156,6 +156,7 @@ pub(crate) struct SettingsAppearanceStrings {
     pub(crate) invisibles_all_desc: String,
     pub(crate) font_family_label: String,
     pub(crate) font_family_desc: String,
+    pub(crate) font_family_desc_no_tahoma: String,
     pub(crate) font_family_system: String,
     pub(crate) font_family_inter: String,
     pub(crate) font_family_tahoma: String,

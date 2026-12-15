@@ -7,6 +7,10 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Fixed
+- **Quick Look overlay backdrop layering:** Moved the modal backdrop to `Order::Middle` with `.movable(false)` and pinned the Quick Look overlay modal (`movable(false)`) so the dimmed backdrop can no longer render on top of or block interaction with the `Space` Quick Look modal.
+- **macOS Font family description:** Hid the Windows-only `Tahoma` mention from the **Settings → Appearance → Font family** description whenever `Tahoma` is not available on the current OS.
+
 ## [1.0.0] - 2026-12-15
 
 ### Added

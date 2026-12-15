@@ -713,17 +713,22 @@ impl ClipboardApp {
             crate::settings::AppFontFamily::System,
             crate::settings::AppFontFamily::InterMedium,
         ];
-        if crate::platform::has_tahoma_font()
-            || current_family == crate::settings::AppFontFamily::Tahoma
-        {
+        let show_tahoma = crate::platform::has_tahoma_font()
+            || current_family == crate::settings::AppFontFamily::Tahoma;
+        if show_tahoma {
             choices.push(crate::settings::AppFontFamily::Tahoma);
         }
+        let desc = if show_tahoma {
+            &app_tr.font_family_desc
+        } else {
+            &app_tr.font_family_desc_no_tahoma
+        };
 
         Self::settings_row(
             ui,
             is_dark,
             &app_tr.font_family_label,
-            Some(&app_tr.font_family_desc),
+            Some(desc),
             126.0,
             |ui| {
                 egui::ComboBox::from_id_salt("appearance_font_family_combo")

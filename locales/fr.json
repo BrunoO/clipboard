@@ -32,6 +32,7 @@
     "invisibles_all_desc": "Révèle chaque espace en · avec tabulations, fins de ligne et caractères invisibles",
     "font_family_label": "Police d'interface",
     "font_family_desc": "Choisir entre la police système, Inter Medium intégrée ou Tahoma (netteté 96 DPI)",
+    "font_family_desc_no_tahoma": "Choisir entre la police système et Inter Medium intégrée",
     "font_family_system": "Système",
     "font_family_inter": "Inter Medium",
     "font_family_tahoma": "Tahoma",

@@ -1077,3 +1077,87 @@ fn test_quick_look_auto_prettifies_minified_json_and_supports_raw_and_wrap() {
     out2.textures_delta.clear();
     assert_eq!(app.quick_look.cached_code_line_count(), Some(1));
 }
+
+#[test]
+fn test_quick_look_overlay_stays_above_backdrop_after_backdrop_drag() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    app.db.insert("hello world").unwrap();
+    app.refresh_items();
+    app.rebuild_filtered_indices();
+
+    let ctx = egui::Context::default();
+    let base_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(660.0, 580.0),
+        )),
+        ..Default::default()
+    };
+
+    app.quick_look.toggle(660.0, false);
+
+    // Run two frames so sizing_pass completes and both layers are interactive.
+    for _ in 0..2 {
+        let mut out = ctx.run_ui(base_input.clone(), |ui| {
+            let ctx = ui.ctx().clone();
+            app.render_quick_look_overlay(&ctx, true);
+        });
+        out.textures_delta.clear();
+    }
+
+    let expected_modal_layer = egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("quick_look_overlay_modal"),
+    );
+    let expected_backdrop_layer =
+        egui::LayerId::new(egui::Order::Middle, egui::Id::unique("quick_look_backdrop"));
+    assert_eq!(
+        ctx.layer_id_at(egui::pos2(330.0, 290.0)),
+        Some(expected_modal_layer)
+    );
+    assert_eq!(
+        ctx.layer_id_at(egui::pos2(10.0, 10.0)),
+        Some(expected_backdrop_layer)
+    );
+
+    // Press and drag on the backdrop (which does not trigger `clicked()`):
+    // the backdrop must remain in Order::Middle below the Foreground modal.
+    let mut press_input = base_input.clone();
+    press_input.events.push(egui::Event::PointerButton {
+        pos: egui::pos2(10.0, 10.0),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut out = ctx.run_ui(press_input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.render_quick_look_overlay(&ctx, true);
+    });
+    out.textures_delta.clear();
+
+    let mut drag_input = base_input;
+    drag_input
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(25.0, 25.0)));
+    drag_input.events.push(egui::Event::PointerButton {
+        pos: egui::pos2(25.0, 25.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    let mut out = ctx.run_ui(drag_input, |ui| {
+        let ctx = ui.ctx().clone();
+        app.render_quick_look_overlay(&ctx, true);
+    });
+    out.textures_delta.clear();
+
+    assert!(app.quick_look.is_overlay_mode(660.0, false));
+    assert_eq!(
+        ctx.layer_id_at(egui::pos2(330.0, 290.0)),
+        Some(expected_modal_layer)
+    );
+    assert_eq!(
+        ctx.layer_id_at(egui::pos2(10.0, 10.0)),
+        Some(expected_backdrop_layer)
+    );
+}
