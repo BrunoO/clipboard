@@ -7,6 +7,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-15
+
 ### Added
 - **Automatic numerical statistics (`Sum`, `Avg`, `Min`, `Max`, `Median`, `Count`):** Cards containing numeric lists or spreadsheet tables now automatically compute cached statistics (supporting EN/FR decimal and thousands separators, NBSP/NNBSP, consistent currency symbols, percentages, and accounting negatives while rejecting dates, IPs, phones, leading-zero IDs, mixed currencies, and secrets). Full-mode History cards show compact clickable `Sum`, `Avg`, and `Count` pills (with `Min`/`Max`/`Median` in the hover tooltip); Split Preview / Quick Look shows the full 6-metric bar for numeric lists and per-column `Sum` / `Avg` summary footer rows in rendered tables. Clicking any pill copies the clean raw number (matching the input's decimal separator) to the clipboard.
 - **Responsive Split Preview & `Space` Quick Look inspector:** Added a right-hand detail inspector on wider windows (`≥ 720 px`) and an on-demand Quick Look modal via `Space` (or `Cmd/Ctrl+Space` when typing in search) featuring full syntax-highlighted code with auto-prettified JSON (**Pretty / Raw** toggle) and a **Wrap** toggle, rendered TSV/CSV/Excel tables, zoomable screenshots with selectable OCR text, copyable secret reveal (`Reveal Secret` / `Hide Secret`), and quick action buttons.
@@ -172,7 +174,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/BrunoO/clipboard/compare/v0.9.5...v1.0.0
 [0.9.5]: https://github.com/BrunoO/clipboard/compare/v0.9.0...v0.9.5
 [0.9.0]: https://github.com/BrunoO/clipboard/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/BrunoO/clipboard/compare/v0.8.0...v0.8.1

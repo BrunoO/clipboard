@@ -1055,7 +1055,8 @@ impl AppSettings {
         self.quick_transform_hotkey_parsed().map(|p| p.to_hotkey())
     }
 
-    /// Short badge label for Toggle Window header display.
+    /// Short badge label for Toggle Window debug logging.
+    #[cfg(any(debug_assertions, test))]
     #[must_use]
     pub(crate) fn toggle_hotkey_badge(&self) -> &str {
         if self.toggle_hotkey.is_empty() {
