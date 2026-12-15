@@ -981,6 +981,8 @@
     "copy_ocr": "Copy OCR",
     "qr_heading": "QR Payloads",
     "reveal_secret": "Reveal Secret",
-    "hide_secret": "Hide Secret"
+    "hide_secret": "Hide Secret",
+    "view_pretty": "Pretty",
+    "wrap_lines": "Wrap"
   }
 }

@@ -30,6 +30,20 @@ pub(super) enum QuickLookVisibility {
     ForceClosed,
 }
 
+/// Cached code inspection payload for a single `(item_id, is_dark, show_raw_json)` tuple.
+struct CachedCodePreview {
+    item_id: i64,
+    is_dark: bool,
+    show_raw_json: bool,
+    /// `true` when the item is valid JSON whose pretty-printed form differs from raw.
+    can_prettify_json: bool,
+    line_count: usize,
+    gutter_text: String,
+    /// Formatted display text (pretty JSON when active, otherwise `None` to borrow `item.content`).
+    formatted_text: Option<String>,
+    highlighted_job: Option<egui::text::LayoutJob>,
+}
+
 #[derive(Default)]
 pub(super) struct QuickLookState {
     pub(super) visibility: QuickLookVisibility,
@@ -39,10 +53,14 @@ pub(super) struct QuickLookState {
     pub(super) last_item_id: Option<i64>,
     /// When `true`, tabular items render as raw text instead of a structured grid.
     pub(super) show_raw_table: bool,
+    /// When `true`, JSON items render as raw unformatted text instead of auto-prettified JSON.
+    pub(super) show_raw_json: bool,
+    /// When `true`, code previews wrap to the pane width (hiding the line-number gutter).
+    pub(super) wrap_code: bool,
     /// Cached parsed tabular rows for the currently inspected item `(item_id, rows)`.
     cached_table: Option<(i64, Option<Vec<Vec<String>>>)>,
-    /// Cached `(item_id, is_dark, line_gutter, highlighted_job)` for code inspection.
-    cached_code: Option<(i64, bool, String, Option<egui::text::LayoutJob>)>,
+    /// Cached code gutter, optional pretty JSON, and syntax-highlighted `LayoutJob`.
+    cached_code: Option<CachedCodePreview>,
 }
 
 impl QuickLookState {
@@ -89,6 +107,8 @@ impl QuickLookState {
             self.last_item_id = Some(item_id);
             self.image_zoom = None;
             self.show_raw_table = false;
+            self.show_raw_json = false;
+            self.wrap_code = false;
             self.cached_table = None;
             self.cached_code = None;
         }
@@ -106,6 +126,11 @@ impl QuickLookState {
             idx.saturating_sub(1)
         };
         self.image_zoom = Some(ZOOM_STEPS[next_idx]);
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_code_line_count(&self) -> Option<usize> {
+        self.cached_code.as_ref().map(|c| c.line_count)
     }
 }
 
@@ -386,46 +411,137 @@ impl ClipboardApp {
         }
     }
 
-    fn render_quick_look_code(
+    fn ensure_cached_code_preview(
+        &mut self,
+        ctx: &egui::Context,
+        style: &egui::Style,
+        item: &ClipboardItem,
+        is_dark: bool,
+    ) {
+        let show_raw_json = self.quick_look.show_raw_json;
+        let cache_hit = self.quick_look.cached_code.as_ref().is_some_and(|c| {
+            c.item_id == item.id && c.is_dark == is_dark && c.show_raw_json == show_raw_json
+        });
+        if cache_hit {
+            return;
+        }
+
+        let lang = item.code_language();
+        let pretty_json = (lang == Some(crate::code::CodeLanguage::Json)
+            && item.content.len() <= MAX_SYNTAX_HIGHLIGHT_BYTES)
+            .then(|| crate::code::format_json(&item.content))
+            .flatten();
+        let can_prettify_json = pretty_json
+            .as_deref()
+            .is_some_and(|p| p.trim() != item.content.trim());
+        let formatted_text = if can_prettify_json && !show_raw_json {
+            pretty_json
+        } else {
+            None
+        };
+        let display_text = formatted_text.as_deref().unwrap_or(&item.content);
+
+        let line_count = display_text.lines().count().max(1);
+        let gutter_digits = line_count.to_string().len().max(2);
+        let gutter_text: String = (1..=line_count)
+            .map(|n| format!("{n:>gutter_digits$}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let highlighted_job = (display_text.len() <= MAX_SYNTAX_HIGHLIGHT_BYTES)
+            .then_some(lang)
+            .flatten()
+            .map(|language| {
+                let mut highlighted =
+                    crate::code::highlight_code(ctx, style, display_text, language);
+                highlighted.wrap.max_width = f32::INFINITY;
+                highlighted
+            });
+
+        self.quick_look.cached_code = Some(CachedCodePreview {
+            item_id: item.id,
+            is_dark,
+            show_raw_json,
+            can_prettify_json,
+            line_count,
+            gutter_text,
+            formatted_text,
+            highlighted_job,
+        });
+    }
+
+    fn render_quick_look_code_toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        can_prettify_json: bool,
+        line_count: usize,
+        is_dark: bool,
+    ) {
+        let ql = &crate::i18n::current().quick_look;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(crate::i18n::fmt1(
+                    &crate::i18n::current().card.meta_lines,
+                    line_count,
+                ))
+                .size(11.0)
+                .color(crate::theme::text_secondary(is_dark)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .selectable_label(self.quick_look.wrap_code, &ql.wrap_lines)
+                    .clicked()
+                {
+                    self.quick_look.wrap_code = !self.quick_look.wrap_code;
+                }
+                if can_prettify_json {
+                    ui.separator();
+                    if ui
+                        .selectable_label(self.quick_look.show_raw_json, &ql.view_raw)
+                        .clicked()
+                    {
+                        self.quick_look.show_raw_json = true;
+                    }
+                    if ui
+                        .selectable_label(!self.quick_look.show_raw_json, &ql.view_pretty)
+                        .clicked()
+                    {
+                        self.quick_look.show_raw_json = false;
+                    }
+                }
+            });
+        });
+    }
+
+    pub(super) fn render_quick_look_code(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         item: &ClipboardItem,
         is_dark: bool,
     ) {
+        self.ensure_cached_code_preview(ctx, ui.style(), item, is_dark);
+
+        let (can_prettify_json, line_count) = self
+            .quick_look
+            .cached_code
+            .as_ref()
+            .map_or((false, 1), |c| (c.can_prettify_json, c.line_count));
+
+        self.render_quick_look_code_toolbar(ui, can_prettify_json, line_count, is_dark);
+        ui.add_space(4.0);
+
+        // Refresh cache immediately if Pretty/Raw was toggled on this frame.
+        self.ensure_cached_code_preview(ctx, ui.style(), item, is_dark);
+        let Some(cached) = self.quick_look.cached_code.as_ref() else {
+            return;
+        };
+        let wrap = self.quick_look.wrap_code;
         let code_bg = if is_dark {
             egui::Color32::from_rgb(24, 25, 32)
         } else {
             egui::Color32::from_rgb(244, 244, 248)
         };
-        let cache_hit = self
-            .quick_look
-            .cached_code
-            .as_ref()
-            .is_some_and(|(id, dark, _, _)| *id == item.id && *dark == is_dark);
-        if !cache_hit {
-            let line_count = item.content.lines().count().max(1);
-            let gutter_digits = line_count.to_string().len().max(2);
-            let gutter_text: String = (1..=line_count)
-                .map(|n| format!("{n:>gutter_digits$}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let job = (item.content.len() <= MAX_SYNTAX_HIGHLIGHT_BYTES)
-                .then(|| item.code_language())
-                .flatten()
-                .map(|language| {
-                    let mut highlighted =
-                        crate::code::highlight_code(ctx, ui.style(), &item.content, language);
-                    highlighted.wrap.max_width = f32::INFINITY;
-                    highlighted
-                });
-            self.quick_look.cached_code = Some((item.id, is_dark, gutter_text, job));
-        }
-
-        let Some((_, _, gutter_text, highlighted_job)) = self.quick_look.cached_code.as_ref()
-        else {
-            return;
-        };
+        let display_text = cached.formatted_text.as_deref().unwrap_or(&item.content);
 
         egui::Frame::new()
             .corner_radius(6)
@@ -433,40 +549,65 @@ impl ClipboardApp {
             .stroke(crate::theme::card_stroke(is_dark, false))
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
-                egui::ScrollArea::both()
-                    .id_salt(("ql_code_scroll", item.id))
+                let scroll = if wrap {
+                    egui::ScrollArea::vertical()
+                } else {
+                    egui::ScrollArea::both()
+                };
+                scroll
+                    .id_salt(("ql_code_scroll", item.id, wrap))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(gutter_text)
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(
-                                            crate::theme::text_secondary(is_dark)
-                                                .gamma_multiply(0.7),
-                                        ),
-                                )
-                                .selectable(false),
-                            );
-
-                            if let Some(job) = highlighted_job {
-                                ui.add(egui::Label::new(job.clone()).selectable(true));
+                        if wrap {
+                            let avail_w = ui.available_width().max(120.0);
+                            if let Some(job) = &cached.highlighted_job {
+                                let mut wrapped = job.clone();
+                                wrapped.wrap.max_width = avail_w;
+                                ui.add(egui::Label::new(wrapped).selectable(true));
                             } else {
                                 ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(&item.content)
+                                        egui::RichText::new(display_text)
                                             .monospace()
                                             .size(12.0)
                                             .color(crate::theme::text_primary(is_dark)),
                                     )
                                     .selectable(true)
-                                    .extend(),
+                                    .wrap(),
                                 );
                             }
-                        });
+                        } else {
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&cached.gutter_text)
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(
+                                                crate::theme::text_secondary(is_dark)
+                                                    .gamma_multiply(0.7),
+                                            ),
+                                    )
+                                    .selectable(false),
+                                );
+
+                                if let Some(job) = &cached.highlighted_job {
+                                    ui.add(egui::Label::new(job.clone()).selectable(true));
+                                } else {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(display_text)
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(crate::theme::text_primary(is_dark)),
+                                        )
+                                        .selectable(true)
+                                        .extend(),
+                                    );
+                                }
+                            });
+                        }
                     });
             });
     }

@@ -114,6 +114,8 @@ pub(crate) struct QuickLookStrings {
     pub(crate) qr_heading: String,
     pub(crate) reveal_secret: String,
     pub(crate) hide_secret: String,
+    pub(crate) view_pretty: String,
+    pub(crate) wrap_lines: String,
 }
 
 #[derive(Debug, Deserialize)]

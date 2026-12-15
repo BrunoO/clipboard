@@ -1025,3 +1025,51 @@ fn test_header_row_fits_within_viewport_en_and_fr() {
         );
     }
 }
+
+#[test]
+fn test_quick_look_auto_prettifies_minified_json_and_supports_raw_and_wrap() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let minified = r#"{"name": "demo", "nested": {"enabled": true, "items": [1, 2, 3]}}"#;
+    let id = app.db.insert(minified).unwrap().unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted JSON item")
+        .clone();
+    assert_eq!(item.kind, super::ItemKind::Code);
+
+    let ctx = egui::Context::default();
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(400.0, 300.0),
+        )),
+        ..Default::default()
+    };
+
+    // Default (Pretty): minified single-line JSON expands into multi-line indented output.
+    let mut out1 = ctx.run_ui(raw_input.clone(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            app.render_quick_look_code(ui, &ctx, &item, true);
+        });
+    });
+    out1.textures_delta.clear();
+    let pretty_lines = app.quick_look.cached_code_line_count().unwrap_or(0);
+    assert!(
+        pretty_lines > 1,
+        "Expected minified JSON to auto-prettify into multiple lines, got {pretty_lines}"
+    );
+
+    // Switching to Raw restores single-line raw view; Wrap mode renders cleanly without panicking.
+    app.quick_look.show_raw_json = true;
+    app.quick_look.wrap_code = true;
+    let mut out2 = ctx.run_ui(raw_input, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            app.render_quick_look_code(ui, &ctx, &item, true);
+        });
+    });
+    out2.textures_delta.clear();
+    assert_eq!(app.quick_look.cached_code_line_count(), Some(1));
+}
