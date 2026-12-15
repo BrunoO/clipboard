@@ -18,6 +18,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Fixed
 - **Narrow split-pane card hover overflow and jitter:** Constrained card headers to exact clipped row bounds, switched kind-specific extra header buttons (`Extract text`, `Prettify`, `Raw`, `Open`) to compact icon-only buttons with tooltips on narrow columns, and clamped image thumbnail widths to the card column so hovering an image card in Split Preview never shifts cards off the left edge of the window or triggers OCR layout oscillation.
+- **Workbench Find & Replace narrow-window layout:** Pinned the Close (`×`) button to the top-right corner of the Find/Replace bar at all window widths and cleanly stacked Find and Replace control strips below their respective inputs on narrow panes (`< 480 px`) so buttons never wrap awkwardly beneath the inputs.
 - **Minimal Mode `⋯` button vertical alignment:** Matched the floating overflow pill's height and vertical alignment to the `Ctrl+1` shortcut badge so it sits centered on the row.
 - **Rhai `fill_rect` image type guard:** Ensured `fill_rect` fails closed with an error if the first argument is not a `ScriptImage`.
 
