@@ -87,6 +87,7 @@ pub(crate) struct Translations {
     pub(crate) settings: SettingsStrings,
     pub(crate) generator: GeneratorStrings,
     pub(crate) shell_history: ShellHistoryStrings,
+    pub(crate) ditto_import: DittoImportStrings,
     pub(crate) workbench: WorkbenchStrings,
     pub(crate) transform_categories: TransformCategoryStrings,
     pub(crate) transforms: TransformStrings,
@@ -568,6 +569,10 @@ pub(crate) struct SettingsStrings {
     pub(crate) about_subtitle: String,
     pub(crate) export_backup_tooltip: String,
     pub(crate) restore_backup_tooltip: String,
+    pub(crate) import_ditto_label: String,
+    pub(crate) import_ditto_desc: String,
+    pub(crate) import_ditto_btn: String,
+    pub(crate) import_ditto_tooltip: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -616,6 +621,46 @@ pub(crate) struct GeneratorStrings {
     pub(crate) strength_fair: String,
     pub(crate) strength_strong: String,
     pub(crate) strength_very_strong: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DittoImportStrings {
+    pub(crate) modal_title: String,
+    pub(crate) file_dialog_title: String,
+    pub(crate) file_dialog_filter: String,
+    pub(crate) idle_description: String,
+    pub(crate) choose_file_btn: String,
+    pub(crate) change_file_btn: String,
+    pub(crate) scanning_label: String,
+    pub(crate) importing_label: String,
+    pub(crate) progress_fmt: String,
+    pub(crate) scan_summary_fmt: String,
+    pub(crate) scan_images_fmt: String,
+    pub(crate) scope_heading: String,
+    pub(crate) scope_sticky_grouped: String,
+    pub(crate) scope_last_500: String,
+    pub(crate) scope_last_2000: String,
+    pub(crate) scope_all: String,
+    pub(crate) opt_include_text: String,
+    pub(crate) opt_include_images: String,
+    pub(crate) opt_pin_sticky: String,
+    pub(crate) opt_preserve_metadata: String,
+    pub(crate) budget_warning_fmt: String,
+    pub(crate) import_btn_fmt: String,
+    pub(crate) done_heading: String,
+    pub(crate) stat_imported_fmt: String,
+    pub(crate) stat_duplicates_fmt: String,
+    pub(crate) stat_secrets_fmt: String,
+    pub(crate) stat_skipped_fmt: String,
+    pub(crate) plaintext_reminder: String,
+    pub(crate) done_close_btn: String,
+    pub(crate) err_not_found: String,
+    pub(crate) err_locked: String,
+    pub(crate) err_not_sqlite: String,
+    pub(crate) err_unsupported_schema: String,
+    pub(crate) err_read_failed: String,
+    pub(crate) err_write_failed: String,
 }
 
 #[derive(Debug, Deserialize)]

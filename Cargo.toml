@@ -129,7 +129,7 @@ sys-locale = "0.3"
 # Time and utilities
 jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 getrandom = "0.4"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 rqrr = { version = "0.11", default-features = false, features = ["img"] }
 url = "2.5"
 webbrowser = "1.2.7"

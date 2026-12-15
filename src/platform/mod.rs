@@ -59,6 +59,28 @@ pub(crate) fn shell_history_sources() -> Vec<crate::shell_history::HistorySource
     }
 }
 
+/// Returns the default directory where Ditto stores `Ditto.db` on Windows (`%APPDATA%\Ditto`)
+/// if that directory exists, or `None` on other platforms.
+#[must_use]
+pub(crate) fn ditto_default_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var_os("APPDATA")
+            .map(std::path::PathBuf::from)
+            .or_else(dirs::config_dir)?;
+        let ditto_dir = appdata.join("Ditto");
+        if ditto_dir.is_dir() {
+            Some(ditto_dir)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
 /// Bounded, non-recursive discovery of Windows `PSReadLine` and Git Bash history files.
 ///
 /// Kept host-agnostic so Windows discovery logic is unit-tested on all CI platforms.

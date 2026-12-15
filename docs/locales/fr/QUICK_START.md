@@ -41,7 +41,7 @@ Pour coller une entrée de texte multiligne ligne par ligne, ouvrez son menu `�
 - **Historique shell** (macOS et Windows) : Recherchez vos commandes terminal passées et épinglez les plus utiles depuis **Paramètres → Outils développeur** ou l'onglet **Épinglés** vide.
 - **Scripts Rhai :** Copiez la carte épinglée **Rhai Script Generation Prompt** dans un assistant IA, remplacez le dernier bloc par votre besoin, puis enregistrez le fichier `.rhai` dans `<app_data>/transforms/`.
 - **Atelier de transformation :** Enchaînez plusieurs transformations étape par étape, utilisez **Rechercher et remplacer** (`⌘/Ctrl+H`) avec détection et insertion rapide des caractères spéciaux ou invisibles (NBSP, tabulations, CRLF, caractères sans chasse), et lancez l'OCR local sur les plateformes compatibles.
-- **Paramètres → Coffre et sécurité :** Réglez la limite de stockage, l'indexation des images, l'application source, et exportez ou restaurez une sauvegarde chiffrée. Conservez précieusement votre clé de chiffrement : sans elle, une sauvegarde ne peut pas être ouverte.
+- **Paramètres → Coffre et sécurité :** Réglez la limite de stockage, l'indexation des images, l'application source, importez un historique depuis **Ditto (`Ditto.db`)**, et exportez ou restaurez une sauvegarde chiffrée. Conservez précieusement votre clé de chiffrement : sans elle, une sauvegarde ne peut pas être ouverte.
 
 ### Rappel de confidentialité
 

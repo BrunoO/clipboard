@@ -1157,6 +1157,146 @@ impl Database {
         Ok(summary)
     }
 
+    /// Returns the current unpinned payload bytes counted against `max_db_bytes`.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails.
+    pub(crate) fn unpinned_bytes_total(&self) -> Result<u64, rusqlite::Error> {
+        let conn = self.lock_conn();
+        let total: i64 = conn.query_row(
+            "SELECT COALESCE(SUM(
+                 LENGTH(CAST(content AS BLOB))
+                 + COALESCE(LENGTH(image_data), 0)
+                 + COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
+                 + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
+             ), 0)
+             FROM clipboard_history
+             WHERE is_pinned = 0",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(total.max(0).cast_unsigned())
+    }
+
+    /// Imports a batch of prepared Ditto clips in a single SQLite transaction.
+    ///
+    /// Existing duplicates (matching text content across non-image kinds, or matching image
+    /// dimensions and PNG bytes) are skipped without modifying existing vault entries.
+    /// Imported entries are tagged with `source_app = "Ditto"`, preserve `created_at`, and
+    /// leave image `index_state` at its default so automatic background OCR/QR indexes them.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the transaction fails.
+    pub(crate) fn import_ditto_batch(
+        &self,
+        items: &[crate::ditto_import::DittoPreparedItem],
+    ) -> Result<crate::ditto_import::DittoBatchResult, rusqlite::Error> {
+        if items.is_empty() {
+            return Ok(crate::ditto_import::DittoBatchResult::default());
+        }
+
+        // Classify text items outside the DB mutex to keep the critical section short.
+        let kinds: Vec<Option<&'static str>> = items
+            .iter()
+            .map(|item| match &item.payload {
+                crate::ditto_import::DittoPayload::Text(text) => {
+                    Some(self.classify_text_kind(text))
+                }
+                crate::ditto_import::DittoPayload::Image { .. } => None,
+            })
+            .collect();
+
+        let (_, max_limit) = self.insert_context();
+        let mut conn = self.lock_conn();
+        let tx = conn.transaction()?;
+        let mut result = crate::ditto_import::DittoBatchResult::default();
+
+        for (item, kind_opt) in items.iter().zip(kinds) {
+            match &item.payload {
+                crate::ditto_import::DittoPayload::Text(text) => {
+                    let exists: bool = tx.query_row(
+                        "SELECT EXISTS(
+                                 SELECT 1 FROM clipboard_history
+                                 WHERE content = ?1
+                                   AND kind IN ('text', 'url', 'code', 'color', 'secret')
+                             )",
+                        params![text],
+                        |row| row.get::<_, i64>(0),
+                    )? != 0;
+                    if exists {
+                        result.duplicates_skipped += 1;
+                        continue;
+                    }
+                    let kind = kind_opt.unwrap_or("text");
+                    tx.execute(
+                        "INSERT INTO clipboard_history (
+                             kind, content, created_at, label, notes, is_pinned, source_app
+                         )
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            kind,
+                            text,
+                            &item.created_at,
+                            item.label.as_deref(),
+                            item.notes.as_deref(),
+                            i64::from(item.is_pinned),
+                            crate::ditto_import::DITTO_SOURCE_APP,
+                        ],
+                    )?;
+                    result.imported_text += 1;
+                    if kind == "secret" {
+                        result.secrets_masked += 1;
+                    }
+                }
+                crate::ditto_import::DittoPayload::Image {
+                    width,
+                    height,
+                    png_bytes,
+                } => {
+                    let exists: bool = tx.query_row(
+                        "SELECT EXISTS(
+                                 SELECT 1 FROM clipboard_history
+                                 WHERE kind = 'image'
+                                   AND width = ?1
+                                   AND height = ?2
+                                   AND image_data = ?3
+                             )",
+                        params![width, height, png_bytes],
+                        |row| row.get::<_, i64>(0),
+                    )? != 0;
+                    if exists {
+                        result.duplicates_skipped += 1;
+                        continue;
+                    }
+                    let content = format!("[Image {width}x{height}]");
+                    tx.execute(
+                        "INSERT INTO clipboard_history (
+                             kind, content, image_data, width, height, created_at,
+                             label, notes, is_pinned, source_app
+                         )
+                         VALUES ('image', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![
+                            content,
+                            png_bytes,
+                            width,
+                            height,
+                            &item.created_at,
+                            item.label.as_deref(),
+                            item.notes.as_deref(),
+                            i64::from(item.is_pinned),
+                            crate::ditto_import::DITTO_SOURCE_APP,
+                        ],
+                    )?;
+                    result.imported_images += 1;
+                }
+            }
+        }
+
+        Self::prune_in_tx(&tx, max_limit)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     /// Inserts a secret/sensitive text entry (e.g., generated password), deduplicating against
     /// existing secret entries and enforcing the `max_history` limit.
     ///

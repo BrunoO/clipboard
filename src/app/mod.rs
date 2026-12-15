@@ -3,6 +3,7 @@ mod card_view;
 mod changelog;
 mod chrome_view;
 mod dialogs;
+mod ditto_import_view;
 mod generator_view;
 mod history_view;
 mod image_index;
@@ -1563,7 +1564,7 @@ impl ClipboardApp {
         {
             return;
         }
-        if self.dialogs.shell_history_import.open {
+        if self.dialogs.shell_history_import.open || self.dialogs.ditto_import.open {
             return;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -3271,6 +3272,7 @@ impl eframe::App for ClipboardApp {
         self.handle_ocr_results(ctx);
         self.handle_qr_results();
         self.handle_index_results();
+        self.handle_ditto_import_events(ctx);
         log_viewport_state_transitions(&self.window_state, ctx);
 
         if let Some((_, deadline)) = &self.pending_clipboard_clear {
@@ -3341,6 +3343,7 @@ impl eframe::App for ClipboardApp {
         self.render_annotation_edit_modal(&ctx, is_dark);
         self.render_new_secret_modal(&ctx, is_dark);
         self.render_shell_history_import_modal(&ctx, is_dark);
+        self.render_ditto_import_modal(&ctx, is_dark);
     }
 }
 
@@ -3352,6 +3355,7 @@ impl ClipboardApp {
     /// remove the macOS reopen observer.
     fn shutdown_resources(&mut self) {
         self.clear_pending_secret_from_clipboard();
+        self.dialogs.ditto_import.join_worker();
         if let Some(worker) = self.ocr_worker.as_mut() {
             worker.shutdown();
         }

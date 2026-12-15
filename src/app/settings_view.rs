@@ -2370,6 +2370,35 @@ impl ClipboardApp {
         });
     }
 
+    fn render_import_ditto_row(&mut self, ui: &mut egui::Ui, is_dark: bool) {
+        let s = &crate::i18n::current().settings;
+        let mut do_import_ditto = false;
+        Self::settings_row(
+            ui,
+            is_dark,
+            &s.import_ditto_label,
+            Some(&s.import_ditto_desc),
+            136.0,
+            |ui| {
+                if ui
+                    .button(icons::button_label_job(
+                        ui,
+                        icons::DATABASE,
+                        &s.import_ditto_btn,
+                    ))
+                    .on_hover_text(&crate::i18n::current().settings.import_ditto_tooltip)
+                    .clicked()
+                {
+                    do_import_ditto = true;
+                }
+            },
+        );
+        if do_import_ditto {
+            let ctx = ui.ctx().clone();
+            self.open_ditto_import(&ctx);
+        }
+    }
+
     fn render_backup_restore_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let s = &crate::i18n::current().settings;
         let mut do_export = false;
@@ -2423,6 +2452,10 @@ impl ClipboardApp {
         if do_restore {
             self.stage_restore_backup();
         }
+
+        ui.separator();
+
+        self.render_import_ditto_row(ui, is_dark);
 
         ui.separator();
 

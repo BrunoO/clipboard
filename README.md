@@ -66,6 +66,7 @@ Pre-built Linux desktop packages are not yet published. See **[Building from Sou
 ### 🔍 Total Recall (OCR, QR, Shell & Files)
 * **Searchable On-Device OCR & QR Index:** Background extraction indexes text and QR payloads from the newest 2,000 screenshots directly inside the encrypted vault so History search matches text inside images (OCR on macOS and Windows; Linux indexes QR payloads only; configurable/clearable in **Settings → Vault & Security**). Image cards also support on-demand pure-Rust [`rqrr`](https://crates.io/crates/rqrr) QR scanning with explicit Open/Copy actions.
 * **Shell History Curation (macOS & Windows):** Search local Zsh/Bash (macOS) or PowerShell `PSReadLine`/Git Bash (Windows) history (read-only, never executed, with Zsh metafication decoding, multi-term AND / `"quoted phrase"` search highlighting, shifted long-command previews, and noise filters for useful/repeated/multiline commands) and pin reusable commands from **Settings → Developer Tools** or the empty **Pinned** view. *(Linux support is deferred until usefulness is confirmed.)*
+* **Ditto Database Import (`Ditto.db`):** Migrate text clips (`CF_UNICODETEXT` / `CF_TEXT`), screenshots (`PNG` and `CF_DIB`/`CF_DIBV5` BMP), sticky pins, `QuickPasteText` labels, and nested group paths from a Ditto SQLite database via **Settings → Vault & Security → Import from Ditto…** (strictly read-only, automatic secret masking, automatic background OCR/QR indexing, `via Ditto` source-app tag, duplicate skipping, and pre-import storage budget warning).
 * **File Clipboard History (macOS & Windows):** Captures copied file and folder references from Finder (`NSPasteboard` file URLs) and Windows File Explorer (`CF_HDROP`) as encrypted canonical `file://` URL lists (up to 1,024 references / 1 MiB, zero filesystem probing, filenames-only preview, copy-only replay with no cut/move semantics). *(Linux support is deferred.)*
 * **Built-In Developer Utilities:** Syntax highlighting for 13 languages (including DAX & Power Query), passive **`• ✓ Identical`** badge on duplicate copies (while keeping history deduplicated), optional **Invisible & special characters** display reveal (`¶` toggle: `Off` / `Special & Invisibles` / `All Whitespace` for tabs, CRLF, NBSP, ZWSP, BOM, and control/bidi chars, plus a cached `• ⚠ N hidden` card alert even when off), interactive CSS/Hex/RGB/HSL color palette extraction, and a cryptographically secure password & passphrase generator (`Cmd/Ctrl+R` or `Space` to regenerate).
 
@@ -200,6 +201,7 @@ cipherclipboard/
 │   │   ├── changelog.rs
 │   │   ├── chrome_view.rs
 │   │   ├── dialogs.rs
+│   │   ├── ditto_import_view.rs
 │   │   ├── image_index.rs
 │   │   ├── keyboard.rs
 │   │   ├── paste_stack.rs
@@ -212,6 +214,7 @@ cipherclipboard/
 │   │   ├── settings_view.rs
 │   │   └── shell_history_import.rs
 │   ├── db/               # rusqlite + SQLCipher encrypted database wrapper, migrations & unit tests
+│   ├── ditto_import.rs   # Read-only Ditto.db SQLite scanner, DIB/PNG/text decoders & chunked importer
 │   ├── crypto.rs         # OS Keyring integration & cryptographic key generation
 │   ├── files.rs          # Copied file-list metadata, formatting & validation helpers
 │   ├── hotkey.rs         # Global shortcut registration & listener thread
@@ -350,10 +353,10 @@ See [`docs/TESTING.md`](docs/TESTING.md) for the current test inventory and the 
 * **Windows `Alt+Space` Global Shortcut:** Binding `Alt+Space` as a global shortcut on Windows overrides the standard system-menu accelerator in other applications. Prefer the default `Ctrl+Shift+V` / `Ctrl+Alt+V` unless you explicitly want `Alt+Space`.
 * **Windows OCR Underscore Recognition (`Windows.Media.Ocr`):** Windows' built-in `Windows.Media.Ocr` engine is tuned for natural prose rather than code or identifiers and frequently drops underscores (`_`), replacing them with spaces (for example, `HEADCOUNT_FRANCE` may be extracted as `HEADCOUNT FRANCE`). This is an upstream WinRT OCR engine limitation with no API option to disable word segmentation or specify a character whitelist.
 * **Linux Outgoing Concealed Markers:** On Linux (X11/Wayland), incoming concealed markers (`x-kde-passwordManagerHint` in `TARGETS`) are detected from password managers, but outgoing concealed markers cannot be attached by the underlying clipboard provider (`ConcealedMarkerSupport::DetectOnly`). Copied secrets are masked and scheduled for auto-clear, but third-party clipboard monitors without heuristic detection may observe the copy.
-* **Ditto Database Import (Planned — V1 decisions & limitations, see [`docs/FEATURE_DITTO_IMPORT.md`](docs/FEATURE_DITTO_IMPORT.md)):**
-  * Read-only SQLite import supporting text (`CF_UNICODETEXT` / `CF_TEXT`) and images (`PNG` and `CF_DIB`/`CF_DIBV5` BMP screenshots), tagged with `source_app = "Ditto"`, with automatic secret masking and automatic background OCR/QR indexing via the existing indexer.
-  * Imported items land at the top of history (preserving relative order within the import) with a pre-import storage budget warning; existing duplicates are skipped without modifying current vault entries.
-  * V1 requires the modern Ditto schema and skips older/incompatible `Ditto.db` formats with a clear message; rich formats (`CF_RTF`, `HTML Format`) are ignored and `CF_HDROP` file lists are deferred to Phase 2.
+* **Ditto Database Import (V1 scope & limitations, see [`docs/FEATURE_DITTO_IMPORT.md`](docs/FEATURE_DITTO_IMPORT.md)):**
+  * Supports modern Ditto SQLite schemas (`Main` & `Data`), text (`CF_UNICODETEXT` / `CF_TEXT`), and images (`PNG` and `CF_DIB`/`CF_DIBV5` BMP screenshots), tagged `via Ditto`, with automatic secret masking and automatic background OCR/QR indexing.
+  * Imported items land at the top of history (preserving relative chronological order within the import) with a pre-import storage budget warning; existing duplicates are skipped without modifying current vault entries.
+  * Older/incompatible `Ditto.db` schemas are skipped with a clear message; rich formats (`CF_RTF`, `HTML Format`) are ignored and `CF_HDROP` file lists are deferred to Phase 2.
 
 ---
 

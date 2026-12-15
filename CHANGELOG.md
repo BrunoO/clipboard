@@ -7,6 +7,9 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Added
+- **Ditto Database Import (`Ditto.db`):** Added **Settings → Vault & Security → Import from Ditto…** with a 2-step read-only preview & options modal (`Sticky & Grouped`, `Last 500`, `Last 2,000`, `All`) running on a named background worker. Imports text (`CF_UNICODETEXT` / `CF_TEXT` with Windows-1252 fallback), screenshots (`PNG` and `CF_DIB`/`CF_DIBV5` BMP converted to lossless PNG with `MAX_IMAGE_PIXELS` bounds), sticky pins, `QuickPasteText` labels, and nested group paths into Notes; tags entries with `via Ditto`; auto-masks detected secrets; triggers automatic background OCR/QR indexing for imported images; skips existing duplicates untouched; rejects older/incompatible Ditto schemas with a clear message; and warns before import when estimated unpinned size exceeds the configured storage budget.
+
 ## [0.9.5] - 2026-12-14
 
 ### Added

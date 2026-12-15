@@ -1,7 +1,7 @@
 # Feature Study: Import a Ditto Database (`Ditto.db`)
 
 **Priority:** Low  
-**Status:** Design Finalized (ready for implementation)
+**Status:** Phase 1 Implemented (Phase 2 optional follow-ups deferred)
 
 ---
 

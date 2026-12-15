@@ -1,6 +1,6 @@
 //! Modal dialog state and rendering (Clear History, Keyring Info, Edit Annotation, New Secret).
 
-use super::{settings_view, shell_history_import, ClipboardApp};
+use super::{ditto_import_view, settings_view, shell_history_import, ClipboardApp};
 use crate::db::ClearError;
 use crate::icons;
 use eframe::egui;
@@ -35,6 +35,7 @@ pub(crate) struct DialogState {
     pub(crate) annotation_label_input: String,
     pub(crate) annotation_notes_input: String,
     pub(crate) shell_history_import: shell_history_import::ShellHistoryImportState,
+    pub(crate) ditto_import: ditto_import_view::DittoImportState,
     pub(crate) settings_section: settings_view::SettingsSection,
     pub(crate) history_visible_limit: usize,
     pub(crate) db_size_bytes: u64,

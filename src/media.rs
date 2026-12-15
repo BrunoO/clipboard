@@ -95,24 +95,121 @@ pub(crate) fn rgba_to_png(width: usize, height: usize, rgba: &[u8]) -> Result<Ve
     Ok(png_bytes)
 }
 
+/// Inspects only the PNG header and returns `Some((width, height))` iff the image has non-zero
+/// dimensions within [`MAX_IMAGE_PIXELS`], without allocating a pixel buffer.
+#[must_use]
+pub(crate) fn png_dimensions_within_bounds(png_bytes: &[u8]) -> Option<(u32, u32)> {
+    let (header_w, header_h) =
+        image::ImageReader::with_format(Cursor::new(png_bytes), image::ImageFormat::Png)
+            .into_dimensions()
+            .ok()?;
+    let width = usize::try_from(header_w).ok()?;
+    let height = usize::try_from(header_h).ok()?;
+    if width > 0 && height > 0 && width.saturating_mul(height) <= MAX_IMAGE_PIXELS {
+        Some((header_w, header_h))
+    } else {
+        None
+    }
+}
+
 /// Inspects only the PNG header and returns `true` iff the image has non-zero dimensions
 /// within [`MAX_IMAGE_PIXELS`], without allocating a pixel buffer.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[must_use]
 pub(crate) fn png_header_within_bounds(png_bytes: &[u8]) -> bool {
-    let Ok((header_w, header_h)) =
-        image::ImageReader::with_format(Cursor::new(png_bytes), image::ImageFormat::Png)
-            .into_dimensions()
-    else {
-        return false;
+    png_dimensions_within_bounds(png_bytes).is_some()
+}
+
+/// Decodes a raw Windows DIB (`CF_DIB` / `CF_DIBV5`, i.e. a BMP without its 14-byte
+/// `BITMAPFILEHEADER`) into `(width, height, png_bytes)`, enforcing [`MAX_IMAGE_PIXELS`]
+/// before allocating any pixel buffer.
+///
+/// # Errors
+/// Returns [`MediaError`] if the DIB header is truncated/malformed, dimensions exceed
+/// [`MAX_IMAGE_PIXELS`], or BMP decoding / PNG encoding fails.
+pub(crate) fn dib_to_png(dib_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), MediaError> {
+    const BMP_FILE_HEADER_LEN: usize = 14;
+    const MAX_DIB_BYTES: usize = MAX_IMAGE_PIXELS * 4 + 65_536;
+
+    if dib_bytes.len() < 12 || dib_bytes.len() > MAX_DIB_BYTES {
+        return Err(MediaError::InvalidBufferLength);
+    }
+
+    let header_size = u32::from_le_bytes([dib_bytes[0], dib_bytes[1], dib_bytes[2], dib_bytes[3]]);
+    let (width_u32, height_u32, color_table_bytes) = if header_size == 12 {
+        let w = u32::from(u16::from_le_bytes([dib_bytes[4], dib_bytes[5]]));
+        let h = u32::from(u16::from_le_bytes([dib_bytes[6], dib_bytes[7]]));
+        let bit_count = u16::from_le_bytes([dib_bytes[10], dib_bytes[11]]);
+        let palette = if bit_count <= 8 {
+            (1_u32 << u32::from(bit_count)).saturating_mul(3)
+        } else {
+            0
+        };
+        (w, h, palette)
+    } else if header_size >= 40 && dib_bytes.len() >= 40 {
+        let raw_w = i32::from_le_bytes([dib_bytes[4], dib_bytes[5], dib_bytes[6], dib_bytes[7]]);
+        let raw_h = i32::from_le_bytes([dib_bytes[8], dib_bytes[9], dib_bytes[10], dib_bytes[11]]);
+        if raw_w <= 0 || raw_h == 0 {
+            return Err(MediaError::InvalidBufferLength);
+        }
+        let w = raw_w.unsigned_abs();
+        let h = raw_h.unsigned_abs();
+        let bit_count = u16::from_le_bytes([dib_bytes[14], dib_bytes[15]]);
+        let compression =
+            u32::from_le_bytes([dib_bytes[16], dib_bytes[17], dib_bytes[18], dib_bytes[19]]);
+        let clr_used =
+            u32::from_le_bytes([dib_bytes[32], dib_bytes[33], dib_bytes[34], dib_bytes[35]]);
+        let palette = if clr_used > 0 {
+            clr_used.saturating_mul(4)
+        } else if bit_count <= 8 {
+            (1_u32 << u32::from(bit_count)).saturating_mul(4)
+        } else if header_size == 40 && compression == 3 {
+            // BI_BITFIELDS: 3 DWORD channel masks follow the 40-byte BITMAPINFOHEADER
+            12
+        } else if header_size == 40 && compression == 6 {
+            // BI_ALPHABITFIELDS: 4 DWORD channel masks follow the 40-byte BITMAPINFOHEADER
+            16
+        } else {
+            0
+        };
+        (w, h, palette)
+    } else {
+        return Err(MediaError::InvalidBufferLength);
     };
-    let Ok(width) = usize::try_from(header_w) else {
-        return false;
-    };
-    let Ok(height) = usize::try_from(header_h) else {
-        return false;
-    };
-    width > 0 && height > 0 && width.saturating_mul(height) <= MAX_IMAGE_PIXELS
+
+    let width = usize::try_from(width_u32)?;
+    let height = usize::try_from(height_u32)?;
+    if width == 0 || height == 0 || width.saturating_mul(height) > MAX_IMAGE_PIXELS {
+        return Err(MediaError::ExcessiveDimensions { width, height });
+    }
+
+    let total_len = BMP_FILE_HEADER_LEN
+        .checked_add(dib_bytes.len())
+        .ok_or(MediaError::DimensionOverflow)?;
+    let file_size_u32 = u32::try_from(total_len)?;
+    let pixel_offset_u32 = u32::try_from(BMP_FILE_HEADER_LEN)?
+        .checked_add(header_size)
+        .and_then(|v| v.checked_add(color_table_bytes))
+        .ok_or(MediaError::DimensionOverflow)?;
+
+    let mut bmp = Vec::with_capacity(total_len);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size_u32.to_le_bytes());
+    bmp.extend_from_slice(&0_u32.to_le_bytes());
+    bmp.extend_from_slice(&pixel_offset_u32.to_le_bytes());
+    bmp.extend_from_slice(dib_bytes);
+
+    let decoded = image::ImageReader::with_format(Cursor::new(bmp), image::ImageFormat::Bmp)
+        .decode()?
+        .to_rgba8();
+    let decoded_w = decoded.width();
+    let decoded_h = decoded.height();
+    let png_bytes = rgba_to_png(
+        usize::try_from(decoded_w)?,
+        usize::try_from(decoded_h)?,
+        decoded.as_raw(),
+    )?;
+    Ok((decoded_w, decoded_h, png_bytes))
 }
 
 /// Samples up to ~2,048 evenly spaced pixels and returns `true` when the image has a dark

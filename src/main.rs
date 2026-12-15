@@ -5,6 +5,7 @@ mod code;
 mod color;
 mod crypto;
 mod db;
+mod ditto_import;
 mod files;
 mod hotkey;
 mod i18n;

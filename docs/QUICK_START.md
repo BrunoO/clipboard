@@ -93,8 +93,9 @@ spreadsheet cells and tabular entries.
 - **Settings → Vault & Security** lets you adjust the unpinned storage limit,
   choose whether images are indexed for search (QR and OCR), record or display
   the source application of copied items, clear the image index or the stored
-  source apps, and export or restore an encrypted backup. Keep the encryption
-  key safe: without it, a backup cannot be opened.
+  source apps, import history from a **Ditto (`Ditto.db`)** database, and export
+  or restore an encrypted backup. Keep the encryption key safe: without it, a
+  backup cannot be opened.
 
 ### A small privacy reminder
 
