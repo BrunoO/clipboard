@@ -1240,7 +1240,7 @@ pub(crate) const fn is_primary_shortcut_modifier(modifiers: eframe::egui::Modifi
 }
 
 /// Builds candidate font paths under the Windows `Fonts` directory.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(test)]
 #[must_use]
 pub(crate) fn windows_font_candidates(windir: Option<&str>) -> Vec<std::path::PathBuf> {
     windows_font_candidates_for_weight(windir, false)
