@@ -930,3 +930,98 @@ fn test_parse_tabular_preview_handles_tsv_and_excel() {
     assert_eq!(single_row, vec![vec!["A", "B", "C"]]);
     assert!(crate::transform::parse_tabular_preview("plain text", false).is_none());
 }
+
+#[test]
+fn test_clear_pending_undo_delete_wipes_snapshot_and_toast() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let ctx = egui::Context::default();
+    let id = app
+        .db
+        .insert("ghp_1234567890abcdefghijklmnop")
+        .unwrap()
+        .unwrap();
+    app.refresh_items();
+
+    app.delete_entry_with_undo(id, &ctx);
+    assert!(app.pending_undo_delete.is_some());
+    assert!(app.toast.as_ref().is_some_and(|t| t.can_undo_delete));
+
+    app.clear_pending_undo_delete();
+    assert!(app.pending_undo_delete.is_none());
+    assert!(app.toast.is_none());
+}
+
+#[test]
+fn test_header_row_fits_within_viewport_en_and_fr() {
+    for width in [660.0_f32, 340.0_f32] {
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut row_rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            egui::Panel::top("test_header_panel")
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 5)))
+                .show(ui, |ui| {
+                    app.render_header_row(ui, &ctx, true);
+                    row_rect = ui.min_rect();
+                });
+        });
+        output.textures_delta.clear();
+        assert!(
+            row_rect.max.x <= width + 2.0,
+            "Header row overflowed viewport width {width}: {row_rect:?}"
+        );
+        assert!(
+            row_rect.height() <= 40.0,
+            "Header row wrapped vertically at width {width}: {row_rect:?}"
+        );
+    }
+
+    // Verify all locale nav-tab tracks fit comfortably inside the 660px default width
+    // without mutating process-global locale state.
+    for locale in crate::i18n::ResolvedLocale::ALL {
+        let ch = &crate::i18n::tr(locale).chrome;
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(660.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut nav_width = 0.0_f32;
+        let mut output = ctx.run_ui(raw_input, |ui| {
+            egui::Panel::top("test_nav_locale_panel").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (icon, label) in [
+                        (crate::icons::CLOCK_COUNTER_CLOCKWISE, &ch.history_button),
+                        (crate::icons::SLIDERS, &ch.nav_workbench),
+                        (crate::icons::KEY, &ch.nav_generator),
+                        (crate::icons::GEAR, &ch.nav_settings),
+                    ] {
+                        let _ = crate::theme::render_nav_tab(
+                            ui,
+                            true,
+                            false,
+                            icon,
+                            Some(label.as_str()),
+                            label.as_str(),
+                        );
+                    }
+                    nav_width = ui.min_rect().width();
+                });
+            });
+        });
+        output.textures_delta.clear();
+        assert!(
+            nav_width <= 380.0,
+            "Nav tab bar too wide ({nav_width:.1}px) in {locale:?} to coexist with right actions at 660px"
+        );
+    }
+}

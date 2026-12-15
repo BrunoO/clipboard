@@ -320,28 +320,34 @@ impl ClipboardApp {
         }
     }
 
-    fn render_header_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+    pub(super) fn render_header_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        is_dark: bool,
+    ) {
         let total_width = ui.available_width();
-        let show_nav_labels = total_width >= 560.0;
+        let show_nav_labels = total_width >= 580.0;
+        let show_full_title = !crate::theme::use_compact_header_icon() && total_width >= 760.0;
         let show_paste_chip = self.active_view == ActiveView::History
             && self.settings.active_paste_next_hotkey().is_some()
-            && total_width >= 440.0;
+            && (total_width >= 680.0 || (!show_nav_labels && total_width >= 440.0));
 
         ui.horizontal(|ui| {
             ui.add_space(crate::theme::header_left_padding());
 
-            let title_resp = if crate::theme::use_compact_header_icon() || total_width < 600.0 {
-                ui.label(
-                    egui::RichText::new(icons::LOCK_KEY.to_string())
-                        .color(crate::theme::text_secondary(is_dark))
-                        .size(14.0_f32),
-                )
-            } else {
+            let title_resp = if show_full_title {
                 let ch = &crate::i18n::current().chrome;
                 ui.heading(
                     egui::RichText::new(format!("{} {}", icons::LOCK_KEY, ch.app_title))
                         .color(crate::theme::text_primary(is_dark))
                         .strong(),
+                )
+            } else {
+                ui.label(
+                    egui::RichText::new(icons::LOCK_KEY.to_string())
+                        .color(crate::theme::text_secondary(is_dark))
+                        .size(14.0_f32),
                 )
             };
             if title_resp.interact(egui::Sense::drag()).drag_started() {

@@ -56,43 +56,121 @@ impl SettingsSection {
         }
     }
 
-    const fn search_keywords(self) -> &'static str {
+    pub(super) fn matches_filter(self, query: &str) -> bool {
+        SettingsGroup::ALL
+            .into_iter()
+            .any(|group| group.section() == self && group.matches_filter(query))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsGroup {
+    Appearance,
+    Behavior,
+    Hotkeys,
+    Security,
+    Scripts,
+    ShellHistory,
+    Logging,
+    About,
+}
+
+impl SettingsGroup {
+    const ALL: [Self; 8] = [
+        Self::Appearance,
+        Self::Behavior,
+        Self::Hotkeys,
+        Self::Security,
+        Self::Scripts,
+        Self::ShellHistory,
+        Self::Logging,
+        Self::About,
+    ];
+
+    const fn section(self) -> SettingsSection {
         match self {
-            Self::General => {
-                "theme dark light system language langue minimal full compact ui mode \
-                 auto-paste paste focus restore autostart startup login tray taskbar \
-                 invisible whitespace source app via"
-            }
-            Self::Shortcuts => {
-                "hotkey shortcut raccourci toggle window paste next stack lifo fifo \
-                 quick transform workbench keybinding"
-            }
-            Self::Security => {
-                "vault security encryption sqlcipher keyring secret mask conceal \
-                 auto-clear clipboard ocr qr image index storage budget limit prune \
-                 backup export restore import ditto clear history"
-            }
-            Self::Developer => {
-                "developer rhai script custom transform folder reload shell history \
-                 zsh bash powershell pin command"
-            }
-            Self::Diagnostics => {
-                "diagnostics log logging debug file folder about version changelog \
-                 release notes github support"
-            }
+            Self::Appearance | Self::Behavior => SettingsSection::General,
+            Self::Hotkeys => SettingsSection::Shortcuts,
+            Self::Security => SettingsSection::Security,
+            Self::Scripts | Self::ShellHistory => SettingsSection::Developer,
+            Self::Logging | Self::About => SettingsSection::Diagnostics,
         }
     }
 
-    pub(super) fn matches_filter(self, query: &str) -> bool {
+    fn matches_filter(self, query: &str) -> bool {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             return true;
         }
-        let label = self.label().to_lowercase();
-        let short = self.short_label().to_lowercase();
-        let keywords = self.search_keywords();
-        q.split_whitespace()
-            .all(|term| label.contains(term) || short.contains(term) || keywords.contains(term))
+        let tr = crate::i18n::current();
+        let haystacks: [&str; 6] = match self {
+            Self::Appearance => [
+                self.section().label(),
+                &tr.settings_appearance.title,
+                &tr.settings_appearance.theme_label,
+                &tr.settings_appearance.language_label,
+                &tr.settings_appearance.ui_mode_label,
+                "theme dark light system language minimal full compact invisibles whitespace",
+            ],
+            Self::Behavior => [
+                self.section().label(),
+                &tr.settings.behavior_title,
+                &tr.settings.auto_paste_label,
+                &tr.settings.restore_focus_label,
+                &tr.settings.autostart_label,
+                "auto-paste focus restore autostart startup login tray taskbar behavior",
+            ],
+            Self::Hotkeys => [
+                self.section().label(),
+                &tr.settings.shortcuts_title,
+                &tr.settings.toggle_window_label,
+                &tr.settings.paste_next_label,
+                &tr.settings.quick_transform_label,
+                "hotkey shortcut toggle paste next stack lifo fifo quick transform",
+            ],
+            Self::Security => [
+                self.section().label(),
+                &tr.settings.security_title,
+                &tr.settings.vault_limit_label,
+                &tr.settings.image_index_title,
+                &tr.settings.vault_storage_title,
+                "vault security encryption sqlcipher keyring secret mask ocr qr storage budget backup restore ditto clear source app",
+            ],
+            Self::Scripts => [
+                self.section().label(),
+                &tr.settings.scripts_title,
+                &tr.settings.scripts_desc,
+                "",
+                "",
+                "developer rhai script custom transform folder reload",
+            ],
+            Self::ShellHistory => [
+                self.section().label(),
+                &tr.settings.shell_history_title,
+                &tr.settings.shell_history_desc,
+                "",
+                "",
+                "shell history zsh bash powershell terminal pin command",
+            ],
+            Self::Logging => [
+                self.section().label(),
+                &tr.settings.diagnostics_title,
+                &tr.settings.log_file_path,
+                "",
+                "",
+                "diagnostics log logging debug file folder",
+            ],
+            Self::About => [
+                self.section().label(),
+                &tr.settings.about_title,
+                &tr.changelog.title,
+                "",
+                "",
+                "about version changelog release notes github support",
+            ],
+        };
+        let combined = haystacks.join(" ").to_lowercase();
+        q.split_whitespace().all(|term| combined.contains(term))
     }
 }
 
@@ -273,34 +351,89 @@ impl ClipboardApp {
                     .id_salt(("settings_content_scroll", self.dialogs.settings_section))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        match self.dialogs.settings_section {
-                            SettingsSection::General => {
-                                self.render_appearance_settings_group(ui, is_dark);
-                                ui.add_space(10.0);
-                                self.render_behavior_settings_group(ui, is_dark);
-                            }
-                            SettingsSection::Shortcuts => {
-                                self.render_hotkey_settings_group(ui, is_dark);
-                            }
-                            SettingsSection::Security => {
-                                self.render_security_settings_group(ui, is_dark);
-                            }
-                            SettingsSection::Developer => {
-                                self.render_scripts_settings_group(ui, is_dark);
-                                if crate::platform::shell_history_import_supported() {
-                                    ui.add_space(10.0);
-                                    self.render_shell_history_settings_group(ui, is_dark);
-                                }
-                            }
-                            SettingsSection::Diagnostics => {
-                                self.render_logging_settings_group(ui, is_dark);
-                                ui.add_space(10.0);
-                                self.render_about_settings_group(ui, is_dark);
-                            }
+                        let filter = self.dialogs.settings_filter.clone();
+                        if filter.trim().is_empty() {
+                            self.render_settings_section_groups(
+                                ui,
+                                self.dialogs.settings_section,
+                                is_dark,
+                            );
+                        } else {
+                            self.render_filtered_settings_groups(ui, &filter, is_dark);
                         }
                         ui.add_space(8.0);
                     });
             });
+    }
+
+    fn render_settings_group(&mut self, ui: &mut egui::Ui, group: SettingsGroup, is_dark: bool) {
+        match group {
+            SettingsGroup::Appearance => self.render_appearance_settings_group(ui, is_dark),
+            SettingsGroup::Behavior => self.render_behavior_settings_group(ui, is_dark),
+            SettingsGroup::Hotkeys => self.render_hotkey_settings_group(ui, is_dark),
+            SettingsGroup::Security => self.render_security_settings_group(ui, is_dark),
+            SettingsGroup::Scripts => self.render_scripts_settings_group(ui, is_dark),
+            SettingsGroup::ShellHistory => {
+                if crate::platform::shell_history_import_supported() {
+                    self.render_shell_history_settings_group(ui, is_dark);
+                }
+            }
+            SettingsGroup::Logging => self.render_logging_settings_group(ui, is_dark),
+            SettingsGroup::About => self.render_about_settings_group(ui, is_dark),
+        }
+    }
+
+    fn render_settings_section_groups(
+        &mut self,
+        ui: &mut egui::Ui,
+        section: SettingsSection,
+        is_dark: bool,
+    ) {
+        let mut first = true;
+        for group in SettingsGroup::ALL {
+            if group.section() != section {
+                continue;
+            }
+            if group == SettingsGroup::ShellHistory
+                && !crate::platform::shell_history_import_supported()
+            {
+                continue;
+            }
+            if !first {
+                ui.add_space(10.0);
+            }
+            first = false;
+            self.render_settings_group(ui, group, is_dark);
+        }
+    }
+
+    fn render_filtered_settings_groups(&mut self, ui: &mut egui::Ui, filter: &str, is_dark: bool) {
+        let mut first = true;
+        for group in SettingsGroup::ALL {
+            if group == SettingsGroup::ShellHistory
+                && !crate::platform::shell_history_import_supported()
+            {
+                continue;
+            }
+            if !group.matches_filter(filter) {
+                continue;
+            }
+            if !first {
+                ui.add_space(10.0);
+            }
+            first = false;
+            self.render_settings_group(ui, group, is_dark);
+        }
+        if first {
+            ui.vertical_centered(|ui| {
+                ui.add_space(24.0);
+                ui.label(
+                    egui::RichText::new(&crate::i18n::current().settings.filter_no_matches)
+                        .size(13.0)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+            });
+        }
     }
 
     fn render_settings_filter_input(&mut self, ui: &mut egui::Ui, is_dark: bool) {

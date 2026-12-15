@@ -979,6 +979,8 @@
     "zoom_fit": "Fit",
     "ocr_heading": "Extracted Text (OCR)",
     "copy_ocr": "Copy OCR",
-    "qr_heading": "QR Payloads"
+    "qr_heading": "QR Payloads",
+    "reveal_secret": "Reveal Secret",
+    "hide_secret": "Hide Secret"
   }
 }

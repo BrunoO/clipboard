@@ -979,6 +979,8 @@
     "zoom_fit": "Ajuster",
     "ocr_heading": "Texte extrait (OCR)",
     "copy_ocr": "Copier l'OCR",
-    "qr_heading": "Codes QR"
+    "qr_heading": "Codes QR",
+    "reveal_secret": "Afficher le secret",
+    "hide_secret": "Masquer le secret"
   }
 }

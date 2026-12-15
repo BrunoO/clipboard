@@ -1203,6 +1203,7 @@ impl ClipboardApp {
         self.window_state.last_hide_instant = Some(Instant::now());
         self.dialogs.show_clear_confirm_dialog = false;
         self.revealed_secrets.clear();
+        self.clear_pending_undo_delete();
 
         let has_live_tray = self
             .services
@@ -1732,9 +1733,20 @@ impl ClipboardApp {
         }
 
         let wants_keyboard = ctx.egui_wants_keyboard_input();
-        if !wants_keyboard
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
-        {
+        let allow_bare_space = !wants_keyboard || self.search_query.is_empty();
+        let toggle_quick_look = ctx.input_mut(|i| {
+            let cmd_space = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space);
+            let bare_space =
+                allow_bare_space && i.consume_key(egui::Modifiers::NONE, egui::Key::Space);
+            if cmd_space || bare_space {
+                i.events
+                    .retain(|ev| !matches!(ev, egui::Event::Text(s) if s == " "));
+                true
+            } else {
+                false
+            }
+        });
+        if toggle_quick_look {
             let viewport_w = ctx.content_rect().width();
             let is_minimal = self.is_minimal_ui();
             self.quick_look.toggle(viewport_w, is_minimal);
@@ -2625,7 +2637,15 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn clear_pending_undo_delete(&mut self) {
+        self.pending_undo_delete = None;
+        if self.toast.as_ref().is_some_and(|t| t.can_undo_delete) {
+            self.toast = None;
+        }
+    }
+
     fn quit(&mut self, ctx: &egui::Context) {
+        self.clear_pending_undo_delete();
         self.is_quitting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }

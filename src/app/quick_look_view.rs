@@ -30,15 +30,19 @@ pub(super) enum QuickLookVisibility {
     ForceClosed,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct QuickLookState {
     pub(super) visibility: QuickLookVisibility,
     /// `None` fits the image to the inspector width; `Some(scale)` applies explicit pixel zoom.
     pub(super) image_zoom: Option<f32>,
-    /// Tracks the last inspected item id so zoom & table view reset when switching selection.
+    /// Tracks the last inspected item id so zoom, table view, and caches reset when switching selection.
     pub(super) last_item_id: Option<i64>,
     /// When `true`, tabular items render as raw text instead of a structured grid.
     pub(super) show_raw_table: bool,
+    /// Cached parsed tabular rows for the currently inspected item `(item_id, rows)`.
+    cached_table: Option<(i64, Option<Vec<Vec<String>>>)>,
+    /// Cached `(item_id, is_dark, line_gutter, highlighted_job)` for code inspection.
+    cached_code: Option<(i64, bool, String, Option<egui::text::LayoutJob>)>,
 }
 
 impl QuickLookState {
@@ -85,6 +89,8 @@ impl QuickLookState {
             self.last_item_id = Some(item_id);
             self.image_zoom = None;
             self.show_raw_table = false;
+            self.cached_table = None;
+            self.cached_code = None;
         }
     }
 
@@ -365,7 +371,7 @@ impl ClipboardApp {
     ) -> ItemAction {
         match item.kind {
             ItemKind::Code => {
-                Self::render_quick_look_code(ui, ctx, item, is_dark);
+                self.render_quick_look_code(ui, ctx, item, is_dark);
                 ItemAction::None
             }
             ItemKind::Text => self.render_quick_look_text_or_table(ui, item, is_dark),
@@ -381,6 +387,7 @@ impl ClipboardApp {
     }
 
     fn render_quick_look_code(
+        &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         item: &ClipboardItem,
@@ -391,7 +398,34 @@ impl ClipboardApp {
         } else {
             egui::Color32::from_rgb(244, 244, 248)
         };
-        let lang = item.code_language();
+        let cache_hit = self
+            .quick_look
+            .cached_code
+            .as_ref()
+            .is_some_and(|(id, dark, _, _)| *id == item.id && *dark == is_dark);
+        if !cache_hit {
+            let line_count = item.content.lines().count().max(1);
+            let gutter_digits = line_count.to_string().len().max(2);
+            let gutter_text: String = (1..=line_count)
+                .map(|n| format!("{n:>gutter_digits$}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let job = (item.content.len() <= MAX_SYNTAX_HIGHLIGHT_BYTES)
+                .then(|| item.code_language())
+                .flatten()
+                .map(|language| {
+                    let mut highlighted =
+                        crate::code::highlight_code(ctx, ui.style(), &item.content, language);
+                    highlighted.wrap.max_width = f32::INFINITY;
+                    highlighted
+                });
+            self.quick_look.cached_code = Some((item.id, is_dark, gutter_text, job));
+        }
+
+        let Some((_, _, gutter_text, highlighted_job)) = self.quick_look.cached_code.as_ref()
+        else {
+            return;
+        };
 
         egui::Frame::new()
             .corner_radius(6)
@@ -403,13 +437,6 @@ impl ClipboardApp {
                     .id_salt(("ql_code_scroll", item.id))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let line_count = item.content.lines().count().max(1);
-                        let gutter_digits = line_count.to_string().len().max(2);
-                        let gutter_text: String = (1..=line_count)
-                            .map(|n| format!("{n:>gutter_digits$}"))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             ui.add(
@@ -425,29 +452,20 @@ impl ClipboardApp {
                                 .selectable(false),
                             );
 
-                            if item.content.len() <= MAX_SYNTAX_HIGHLIGHT_BYTES {
-                                if let Some(language) = lang {
-                                    let mut job = crate::code::highlight_code(
-                                        ctx,
-                                        ui.style(),
-                                        &item.content,
-                                        language,
-                                    );
-                                    job.wrap.max_width = f32::INFINITY;
-                                    ui.add(egui::Label::new(job).selectable(true));
-                                    return;
-                                }
+                            if let Some(job) = highlighted_job {
+                                ui.add(egui::Label::new(job.clone()).selectable(true));
+                            } else {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&item.content)
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(crate::theme::text_primary(is_dark)),
+                                    )
+                                    .selectable(true)
+                                    .extend(),
+                                );
                             }
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&item.content)
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(crate::theme::text_primary(is_dark)),
-                                )
-                                .selectable(true)
-                                .extend(),
-                            );
                         });
                     });
             });
@@ -459,7 +477,17 @@ impl ClipboardApp {
         item: &ClipboardItem,
         is_dark: bool,
     ) -> ItemAction {
-        if let Some(rows) = crate::transform::parse_tabular_preview(&item.content, item.is_excel) {
+        let table_hit = self
+            .quick_look
+            .cached_table
+            .as_ref()
+            .is_some_and(|(id, _)| *id == item.id);
+        if !table_hit {
+            let parsed = crate::transform::parse_tabular_preview(&item.content, item.is_excel);
+            self.quick_look.cached_table = Some((item.id, parsed));
+        }
+
+        if let Some((_, Some(rows))) = self.quick_look.cached_table.as_ref() {
             let total_rows = rows.len();
             let total_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
             let ql = &crate::i18n::current().quick_look;
@@ -489,7 +517,7 @@ impl ClipboardApp {
             ui.add_space(4.0);
 
             if !self.quick_look.show_raw_table {
-                Self::render_quick_look_table_grid(ui, item.id, &rows, is_dark);
+                Self::render_quick_look_table_grid(ui, item.id, rows, is_dark);
                 return ItemAction::None;
             }
         }
@@ -512,13 +540,12 @@ impl ClipboardApp {
                     );
                     ui.add(egui::Label::new(job).selectable(true));
                 } else {
-                    let mut text_buf = item.content.clone();
+                    let mut readonly_text = item.content.as_str();
                     ui.add_sized(
                         ui.available_size(),
-                        egui::TextEdit::multiline(&mut text_buf)
+                        egui::TextEdit::multiline(&mut readonly_text)
                             .font(egui::FontId::proportional(13.0))
-                            .frame(egui::Frame::NONE)
-                            .interactive(true),
+                            .frame(egui::Frame::NONE),
                     );
                 }
             });
@@ -746,12 +773,11 @@ impl ClipboardApp {
                 .id_salt(("ql_ocr_scroll", item.id))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let mut ocr_buf = ocr.to_string();
+                    let mut readonly_ocr = ocr;
                     ui.add_sized(
                         egui::vec2(ui.available_width(), ui.available_height().max(64.0)),
-                        egui::TextEdit::multiline(&mut ocr_buf)
-                            .font(egui::FontId::monospace(11.5))
-                            .interactive(true),
+                        egui::TextEdit::multiline(&mut readonly_ocr)
+                            .font(egui::FontId::monospace(11.5)),
                     );
                 });
             return action;
@@ -892,13 +918,13 @@ impl ClipboardApp {
         is_dark: bool,
     ) -> ItemAction {
         let is_revealed = self.revealed_secrets.contains(&item.id);
-        let card = &crate::i18n::current().card;
+        let ql = &crate::i18n::current().quick_look;
         let mut action = ItemAction::None;
 
         let (btn_icon, btn_label) = if is_revealed {
-            (icons::EYE_SLASH, &card.secret_reveal_tooltip)
+            (icons::EYE_SLASH, &ql.hide_secret)
         } else {
-            (icons::EYE, &card.menu_reveal_content)
+            (icons::EYE, &ql.reveal_secret)
         };
         if ui
             .small_button(icons::button_label_job(ui, btn_icon, btn_label))
@@ -913,13 +939,12 @@ impl ClipboardApp {
                 .id_salt(("ql_secret_scroll", item.id))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let mut buf = item.content.clone();
+                    let mut readonly_secret = item.content.as_str();
                     ui.add_sized(
                         ui.available_size(),
-                        egui::TextEdit::multiline(&mut buf)
+                        egui::TextEdit::multiline(&mut readonly_secret)
                             .font(egui::FontId::monospace(12.0))
-                            .frame(egui::Frame::NONE)
-                            .interactive(true),
+                            .frame(egui::Frame::NONE),
                     );
                 });
         } else {

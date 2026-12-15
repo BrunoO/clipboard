@@ -118,6 +118,7 @@ impl ClipboardApp {
             },
         );
         if confirmed {
+            self.clear_pending_undo_delete();
             match self.db.clear() {
                 Ok(()) => {
                     self.texture_cache.clear();
