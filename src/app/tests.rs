@@ -87,7 +87,7 @@ fn test_quit_sets_is_quitting_flag() {
         revealed_secrets: std::collections::HashSet::new(),
         pending_clipboard_clear: None,
         dialogs: DialogState::default(),
-        scroll_to_selected: false,
+        pending_scroll: super::PendingHistoryScroll::None,
         current_is_dark: None,
         title_bar_dark_mode: None,
         is_quitting: false,
@@ -231,7 +231,7 @@ fn test_copy_plain_text_sets_toast() {
         revealed_secrets: std::collections::HashSet::new(),
         pending_clipboard_clear: None,
         dialogs: DialogState::default(),
-        scroll_to_selected: false,
+        pending_scroll: super::PendingHistoryScroll::None,
         current_is_dark: None,
         title_bar_dark_mode: None,
         is_quitting: false,
@@ -308,7 +308,7 @@ pub(super) fn test_app_with_channels(
         revealed_secrets: std::collections::HashSet::new(),
         pending_clipboard_clear: None,
         dialogs: DialogState::default(),
-        scroll_to_selected: false,
+        pending_scroll: super::PendingHistoryScroll::None,
         current_is_dark: None,
         title_bar_dark_mode: None,
         is_quitting: false,
@@ -363,20 +363,20 @@ fn test_handle_monitor_updates_dispatches_on_notification_and_query_change() {
     notify_tx.send(()).unwrap();
     app.handle_monitor_updates(&egui::Context::default());
     assert_eq!(app.selected_index, 0);
-    assert!(app.scroll_to_selected);
+    assert_eq!(app.pending_scroll, super::PendingHistoryScroll::ToSelected);
     assert_eq!(app.last_query_cached, String::new());
 
     // With no new signal, handler state is left untouched.
     app.selected_index = 4;
-    app.scroll_to_selected = false;
+    app.pending_scroll = super::PendingHistoryScroll::None;
     app.handle_monitor_updates(&egui::Context::default());
     assert_eq!(app.selected_index, 4);
-    assert!(!app.scroll_to_selected);
+    assert_eq!(app.pending_scroll, super::PendingHistoryScroll::None);
 
     app.search_query = "changed".to_string();
     app.handle_monitor_updates(&egui::Context::default());
     assert_eq!(app.selected_index, 0);
-    assert!(app.scroll_to_selected);
+    assert_eq!(app.pending_scroll, super::PendingHistoryScroll::ToSelected);
     assert_eq!(app.last_query_cached, "changed");
 }
 
@@ -463,7 +463,7 @@ fn test_handle_tray_events_processes_queued_actions_sequentially() {
         revealed_secrets: std::collections::HashSet::new(),
         pending_clipboard_clear: None,
         dialogs: super::DialogState::default(),
-        scroll_to_selected: false,
+        pending_scroll: super::PendingHistoryScroll::None,
         current_is_dark: None,
         title_bar_dark_mode: None,
         is_quitting: false,
@@ -1362,4 +1362,34 @@ fn test_workbench_renders_source_and_staged_image_preview_and_saves_new_entry() 
     let before_count = app.items.len();
     app.save_workbench_as_new_entry();
     assert_eq!(app.items.len(), before_count + 1);
+}
+
+#[test]
+fn test_show_window_snaps_scroll_to_top_without_animated_scroll_to_selected() {
+    let (mut app, notify_tx, _dir) = test_app_with_channels();
+    app.selected_index = 5;
+    notify_tx.send(()).unwrap();
+
+    let ctx = egui::Context::default();
+    app.show_window(&ctx);
+
+    assert_eq!(app.selected_index, 0);
+    assert_eq!(app.pending_scroll, super::PendingHistoryScroll::SnapToTop);
+
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(660.0, 580.0),
+        )),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(raw_input, |ui| {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            app.render_items_scroll_area(ui, &[], &ctx, true);
+        });
+    });
+    out.textures_delta.clear();
+
+    assert_eq!(app.pending_scroll, super::PendingHistoryScroll::None);
 }

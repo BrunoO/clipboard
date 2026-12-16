@@ -485,14 +485,15 @@ impl ClipboardApp {
         }
     }
 
-    fn render_items_scroll_area(
+    pub(super) fn render_items_scroll_area(
         &mut self,
         ui: &mut egui::Ui,
         filtered_indices: &[usize],
         ctx: &egui::Context,
         is_dark: bool,
     ) {
-        let should_scroll_selected = std::mem::take(&mut self.scroll_to_selected);
+        let pending_scroll = std::mem::take(&mut self.pending_scroll);
+        let should_scroll_selected = pending_scroll == super::PendingHistoryScroll::ToSelected;
         let should_scroll_marker = std::mem::take(&mut self.paste_stack.scroll_to_marker);
         let paste_next_enabled = self.settings.active_paste_next_hotkey().is_some();
         let paste_next_badge = self.settings.paste_next_hotkey_badge().to_string();
@@ -518,85 +519,81 @@ impl ClipboardApp {
         );
         let visible_count = filtered_indices.len().min(visible_limit);
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut action = ItemAction::None;
-                let mut clicked_slot: Option<usize> = None;
-                let mut current_section: Option<DateSection> = None;
+        let mut scroll_area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if pending_scroll == super::PendingHistoryScroll::SnapToTop {
+            scroll_area = scroll_area.vertical_scroll_offset(0.0);
+        }
+        scroll_area.show(ui, |ui| {
+            let mut action = ItemAction::None;
+            let mut clicked_slot: Option<usize> = None;
+            let mut current_section: Option<DateSection> = None;
 
-                for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
-                    let Some(item) = self.items.get(idx) else {
-                        continue;
-                    };
-                    Self::maybe_render_date_section_divider(
-                        ui,
-                        is_minimal,
-                        &item.created_at,
-                        now,
-                        &mut current_section,
-                        is_dark,
-                    );
-                    let form_progress = form_queue_active.and_then(|(id, current, total)| {
-                        (id == item.id).then_some((current, total))
-                    });
-                    let state = self.build_item_render_state(
-                        item,
-                        slot,
-                        slot == self.selected_index,
-                        next_marker_id == Some(item.id),
-                        should_scroll_selected,
-                        should_scroll_marker,
-                        form_progress,
-                        newest_item_id,
-                        paste_next_enabled,
-                        is_minimal,
-                        is_dark,
-                        allow_drag,
-                        stack_mode,
-                        now,
-                        own_source_id.as_deref(),
-                        duplicate_copy,
-                    );
-                    let mut render_ctx = CardRenderCtx {
-                        db: &self.db,
-                        texture_cache: &mut self.texture_cache,
-                        code_meta_cache: &mut self.code_meta_cache,
-                        numeric_stats_cache: &mut self.numeric_stats_cache,
-                        qr_scan_results: &self.qr_scan_results,
-                        image_decode_budget: &mut image_decode_budget,
-                        ctx,
-                        paste_next_badge: &paste_next_badge,
-                        scripts: Some(&self.script_registry),
-                        search_query: &self.search_query,
-                        invisible_chars_mode: self.settings.invisible_chars_mode,
-                    };
-                    let (item_action, clicked) =
-                        Self::render_clipboard_item(ui, item, &mut render_ctx, state);
-                    if clicked {
-                        clicked_slot = Some(slot);
-                    }
-                    if Self::is_copy_action(&item_action) {
-                        self.copied_item_pulse = Some((item.id, Instant::now()));
-                        ctx.request_repaint();
-                    }
-                    if !matches!(item_action, ItemAction::None) {
-                        action = item_action;
-                    }
-                    ui.add_space(if is_minimal { 2.0 } else { 4.0 });
-                }
-
-                self.render_show_more_button(
+            for (slot, &idx) in filtered_indices[..visible_count].iter().enumerate() {
+                let Some(item) = self.items.get(idx) else {
+                    continue;
+                };
+                Self::maybe_render_date_section_divider(
                     ui,
-                    visible_count,
-                    filtered_indices.len(),
-                    visible_limit,
+                    is_minimal,
+                    &item.created_at,
+                    now,
+                    &mut current_section,
+                    is_dark,
                 );
-                if let Some(slot) = clicked_slot {
-                    self.selected_index = slot;
+                let form_progress = form_queue_active
+                    .and_then(|(id, current, total)| (id == item.id).then_some((current, total)));
+                let state = self.build_item_render_state(
+                    item,
+                    slot,
+                    slot == self.selected_index,
+                    next_marker_id == Some(item.id),
+                    should_scroll_selected,
+                    should_scroll_marker,
+                    form_progress,
+                    newest_item_id,
+                    paste_next_enabled,
+                    is_minimal,
+                    is_dark,
+                    allow_drag,
+                    stack_mode,
+                    now,
+                    own_source_id.as_deref(),
+                    duplicate_copy,
+                );
+                let mut render_ctx = CardRenderCtx {
+                    db: &self.db,
+                    texture_cache: &mut self.texture_cache,
+                    code_meta_cache: &mut self.code_meta_cache,
+                    numeric_stats_cache: &mut self.numeric_stats_cache,
+                    qr_scan_results: &self.qr_scan_results,
+                    image_decode_budget: &mut image_decode_budget,
+                    ctx,
+                    paste_next_badge: &paste_next_badge,
+                    scripts: Some(&self.script_registry),
+                    search_query: &self.search_query,
+                    invisible_chars_mode: self.settings.invisible_chars_mode,
+                };
+                let (item_action, clicked) =
+                    Self::render_clipboard_item(ui, item, &mut render_ctx, state);
+                if clicked {
+                    clicked_slot = Some(slot);
                 }
-                self.dispatch_item_action(action, ctx);
-            });
+                if Self::is_copy_action(&item_action) {
+                    self.copied_item_pulse = Some((item.id, Instant::now()));
+                    ctx.request_repaint();
+                }
+                if !matches!(item_action, ItemAction::None) {
+                    action = item_action;
+                }
+                ui.add_space(if is_minimal { 2.0 } else { 4.0 });
+            }
+
+            self.render_show_more_button(ui, visible_count, filtered_indices.len(), visible_limit);
+            if let Some(slot) = clicked_slot {
+                self.selected_index = slot;
+            }
+            self.dispatch_item_action(action, ctx);
+        });
     }
 
     fn can_start_native_drag(&self) -> bool {

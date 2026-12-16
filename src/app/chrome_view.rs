@@ -174,7 +174,7 @@ impl ClipboardApp {
         if self.content_filter != old_filter {
             self.selected_index = 0;
             self.focus_search_input = true;
-            self.scroll_to_selected = true;
+            self.pending_scroll = super::PendingHistoryScroll::ToSelected;
             self.dialogs.history_visible_limit = HISTORY_VISIBLE_BATCH_STEP;
         }
     }
@@ -344,7 +344,7 @@ impl ClipboardApp {
             self.rebuild_filtered_indices();
             self.selected_index = 0;
             self.focus_search_input = true;
-            self.scroll_to_selected = true;
+            self.pending_scroll = super::PendingHistoryScroll::ToSelected;
             self.dialogs.history_visible_limit = HISTORY_VISIBLE_BATCH_STEP;
         }
     }

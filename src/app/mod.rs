@@ -455,6 +455,17 @@ pub(super) struct CodeCardMeta {
     pub(super) hidden_char_count: usize,
 }
 
+/// One-shot scroll adjustment consumed by `render_items_scroll_area`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum PendingHistoryScroll {
+    #[default]
+    None,
+    /// Animated `scroll_to_me` for keyboard/filter selection changes.
+    ToSelected,
+    /// Immediate offset reset (`0.0`) when reopening a hidden window.
+    SnapToTop,
+}
+
 pub(crate) struct ClipboardApp {
     db: Database,
     key_storage_mode: crate::crypto::KeyStorageMode,
@@ -488,7 +499,7 @@ pub(crate) struct ClipboardApp {
     revealed_secrets: HashSet<i64>,
     pending_clipboard_clear: Option<(zeroize::Zeroizing<String>, Instant)>,
     dialogs: DialogState,
-    scroll_to_selected: bool,
+    pending_scroll: PendingHistoryScroll,
     current_is_dark: Option<bool>,
     title_bar_dark_mode: Option<bool>,
     is_quitting: bool,
@@ -725,7 +736,7 @@ impl ClipboardApp {
                 db_size_bytes: db_disk_size_bytes(&data_dir),
                 ..DialogState::default()
             },
-            scroll_to_selected: false,
+            pending_scroll: PendingHistoryScroll::None,
             current_is_dark: None,
             title_bar_dark_mode: None,
             is_quitting: false,
@@ -1183,7 +1194,6 @@ impl ClipboardApp {
         self.window_state.last_show_instant = Some(Instant::now());
         self.selected_index = 0;
         self.dialogs.show_clear_confirm_dialog = false;
-        self.scroll_to_selected = true;
         // Restore at the OS level first (important on Windows, where a minimized
         // window may otherwise stay minimized even after Visible(true)).
         crate::platform::order_front_main_window();
@@ -1193,6 +1203,8 @@ impl ClipboardApp {
         // Only refresh from SQLite if the background monitor or search query actually changed
         // since the last pass, avoiding a redundant full DB query + re-classification on summon.
         self.handle_monitor_updates(ctx);
+        // Snap immediately to top after `handle_monitor_updates` so reopening never animates.
+        self.pending_scroll = PendingHistoryScroll::SnapToTop;
         if let Some((msg, severity)) = self.pending_toast.take() {
             self.show_toast_severity(&msg, severity);
         }
@@ -1921,12 +1933,12 @@ impl ClipboardApp {
         match nav.down {
             Some(NavStep::Clamp) if self.selected_index + 1 < len => {
                 self.selected_index += 1;
-                self.scroll_to_selected = true;
+                self.pending_scroll = PendingHistoryScroll::ToSelected;
                 ctx.request_repaint();
             }
             Some(NavStep::Wrap) => {
                 self.selected_index = (self.selected_index + 1) % len;
-                self.scroll_to_selected = true;
+                self.pending_scroll = PendingHistoryScroll::ToSelected;
                 ctx.request_repaint();
             }
             _ => {}
@@ -1935,7 +1947,7 @@ impl ClipboardApp {
         match nav.up {
             Some(NavStep::Clamp) if self.selected_index > 0 => {
                 self.selected_index -= 1;
-                self.scroll_to_selected = true;
+                self.pending_scroll = PendingHistoryScroll::ToSelected;
                 ctx.request_repaint();
             }
             Some(NavStep::Wrap) => {
@@ -1944,7 +1956,7 @@ impl ClipboardApp {
                 } else {
                     len.saturating_sub(1)
                 };
-                self.scroll_to_selected = true;
+                self.pending_scroll = PendingHistoryScroll::ToSelected;
                 ctx.request_repaint();
             }
             _ => {}
@@ -2525,7 +2537,7 @@ impl ClipboardApp {
         if self.selected_index >= new_count && new_count > 0 {
             self.selected_index = new_count - 1;
         }
-        self.scroll_to_selected = true;
+        self.pending_scroll = PendingHistoryScroll::ToSelected;
         self.pending_undo_delete = snapshot;
         let msg = format!(
             "{} {}",
@@ -2556,7 +2568,7 @@ impl ClipboardApp {
             .position(|&idx| self.items.get(idx).is_some_and(|i| i.id == restored_id))
         {
             self.selected_index = slot;
-            self.scroll_to_selected = true;
+            self.pending_scroll = PendingHistoryScroll::ToSelected;
         }
         self.show_toast(&format!(
             "{} {}",
@@ -3257,7 +3269,7 @@ impl ClipboardApp {
             }
             self.last_query_cached = self.search_query.clone();
             self.selected_index = 0;
-            self.scroll_to_selected = true;
+            self.pending_scroll = PendingHistoryScroll::ToSelected;
             if query_changed {
                 self.dialogs.history_visible_limit = HISTORY_VISIBLE_BATCH_STEP;
             }

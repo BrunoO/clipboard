@@ -7,7 +7,14 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Added
+- **Workbench image preview & staging:** Opening an image in the **Transform Workbench** now displays the source image canvas alongside **Extract Text (OCR)**, and running a Rhai image script stages and previews the transformed result (**Transformed / Original** toggle and **Clear preview**) before copying or saving as a new history entry.
+
+### Changed
+- **Top-bar Workbench tab & leaner UI chrome:** Clicking the **Workbench** tab from History now loads the currently selected item instead of opening empty; removed the standalone lock icon on compact headers, the `ESC` pill from the search input and empty-state tips, and duplicate image stage labels/hints in Workbench.
+
 ### Fixed
+- **Instant scroll-to-top on window reopen:** Snapped the History scroll offset directly to the top (`0.0`) when summoning a hidden window instead of triggering an animated `scroll_to_me` transition on Windows.
 - **Quick Look overlay backdrop layering:** Moved the modal backdrop to `Order::Middle` with `.movable(false)` and pinned the Quick Look overlay modal (`movable(false)`) so the dimmed backdrop can no longer render on top of or block interaction with the `Space` Quick Look modal.
 - **macOS Font family description:** Hid the Windows-only `Tahoma` mention from the **Settings → Appearance → Font family** description whenever `Tahoma` is not available on the current OS.
 
