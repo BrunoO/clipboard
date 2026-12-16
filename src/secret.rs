@@ -265,11 +265,11 @@ fn is_high_entropy_secret(text: &str) -> bool {
         return false;
     }
 
-    // Exclude URLs, file paths, colors, and UUIDs
+    // Exclude URLs, file paths, colors, UUIDs, and email addresses
     if crate::db::is_valid_url(text) || crate::color::parse_color(text).is_some() {
         return false;
     }
-    if looks_like_path(text) || is_uuid(text) {
+    if looks_like_path(text) || is_uuid(text) || looks_like_email(text) {
         return false;
     }
 
@@ -306,6 +306,48 @@ fn is_high_entropy_secret(text: &str) -> bool {
     (class_count == 4 && entropy >= 3.3)
         || (has_symbol && class_count >= 3 && entropy >= 3.5)
         || (char_count >= 24 && class_count >= 3 && entropy >= 3.8 && !text.contains('/'))
+}
+
+/// Returns true if the text looks like an email address (`local@domain.tld`)
+/// rather than a high-entropy password or token.
+fn looks_like_email(text: &str) -> bool {
+    if text.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || domain.is_empty()
+        || domain.len() > 253
+        || domain.contains('@')
+    {
+        return false;
+    }
+    if local.starts_with('.') || local.ends_with('.') || local.contains("..") {
+        return false;
+    }
+    if !local
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
+    {
+        return false;
+    }
+    let Some((_, tld)) = domain.rsplit_once('.') else {
+        return false;
+    };
+    if tld.len() < 2 || !tld.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    domain.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 /// Returns true if the text looks like a filesystem path rather than a secret.
@@ -512,5 +554,22 @@ mod tests {
         let mut large = "x".repeat(9000);
         large.push_str("\n-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n");
         assert!(is_likely_secret(&large));
+    }
+
+    #[test]
+    fn test_does_not_flag_email_addresses_as_secrets() {
+        assert!(!is_likely_secret("First.Last12@company.com"));
+        assert!(!is_likely_secret(
+            "Bruno.Orsier+work99@sub.example-domain.co.uk"
+        ));
+        assert!(!is_likely_secret("admin_01-ops@internal-mail.org"));
+        assert!(!is_likely_secret("Support.Team_2026@acme.io"));
+    }
+
+    #[test]
+    fn test_still_detects_passwords_containing_at_sign() {
+        assert!(is_likely_secret("K9#mP2$vL8@qR4.x!"));
+        assert!(is_likely_secret("My.P@ssw0rd!2026"));
+        assert!(is_likely_secret("Ab9$Xy2@Zw7.12"));
     }
 }
