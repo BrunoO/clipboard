@@ -2096,10 +2096,12 @@ impl ClipboardApp {
         }
     }
 
-    fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
-        let Some(png_bytes) = self.load_image_bytes_or_toast(id) else {
-            return;
-        };
+    fn execute_image_script_by_filename(
+        &mut self,
+        id: i64,
+        script_filename: &str,
+    ) -> Option<(usize, usize, Vec<u8>, String, String)> {
+        let png_bytes = self.load_image_bytes_or_toast(id)?;
 
         let result = {
             let Some(script) = self
@@ -2116,27 +2118,48 @@ impl ClipboardApp {
                         script_filename
                     )
                 ));
-                return;
+                return None;
             };
             let toast = script.toast_success();
             let name = script.name.clone();
             self.script_registry
                 .execute_image_rgba(script, &png_bytes)
-                .map(|rgba| (rgba, toast))
+                .map(|(w, h, rgba)| (w, h, rgba, name.clone(), toast))
                 .map_err(|err| (name, err))
         };
 
         match result {
-            Ok(((width, height, rgba), toast)) => {
-                self.copy_rgba_to_clipboard(width, height, &rgba, &toast, ctx);
-            }
+            Ok(output) => Some(output),
             Err((name, err)) => {
                 self.show_warning_toast(&format!(
                     "{} {}",
                     icons::WARNING,
                     crate::i18n::fmt2(&crate::i18n::current().toasts.script_failed, &name, &err)
                 ));
+                None
             }
+        }
+    }
+
+    fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
+        if let Some((width, height, rgba, _name, toast)) =
+            self.execute_image_script_by_filename(id, script_filename)
+        {
+            self.copy_rgba_to_clipboard(width, height, &rgba, &toast, ctx);
+        }
+    }
+
+    pub(super) fn run_workbench_image_script(
+        &mut self,
+        id: i64,
+        script_filename: &str,
+        ctx: &egui::Context,
+    ) {
+        if let Some((width, height, rgba, name, toast)) =
+            self.execute_image_script_by_filename(id, script_filename)
+        {
+            self.workbench
+                .set_staged_image(width, height, rgba, name, toast, ctx);
         }
     }
 

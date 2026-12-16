@@ -1299,3 +1299,67 @@ fn test_quick_look_overlay_stays_above_backdrop_after_backdrop_drag() {
         Some(expected_backdrop_layer)
     );
 }
+
+#[test]
+fn test_workbench_renders_source_and_staged_image_preview_and_saves_new_entry() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let png = crate::media::rgba_to_png(
+        2,
+        2,
+        &[
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ],
+    )
+    .expect("encode 2x2 png");
+    let id = app.db.insert_image(2, 2, &png).unwrap().unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted image")
+        .clone();
+    app.open_workbench_for_item(&item, false);
+
+    let ctx = egui::Context::default();
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(660.0, 580.0),
+        )),
+        ..Default::default()
+    };
+
+    // Source image preview renders cleanly when no transformed image is staged.
+    let mut out1 = ctx.run_ui(raw_input.clone(), |ui| {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            app.render_workbench_ocr_stage(ui, &ctx, true);
+        });
+    });
+    out1.textures_delta.clear();
+    assert!(app.texture_cache.is_cached(id));
+
+    // Stage a transformed image and verify preview renders and Save as New persists it.
+    app.workbench.set_staged_image(
+        2,
+        2,
+        vec![
+            0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        ],
+        "Black & White".to_string(),
+        "Applied Black & White".to_string(),
+        &ctx,
+    );
+    let mut out2 = ctx.run_ui(raw_input, |ui| {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            app.render_workbench_ocr_stage(ui, &ctx, false);
+        });
+    });
+    out2.textures_delta.clear();
+
+    let before_count = app.items.len();
+    app.save_workbench_as_new_entry();
+    assert_eq!(app.items.len(), before_count + 1);
+}

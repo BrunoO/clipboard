@@ -447,9 +447,20 @@ impl ClipboardApp {
                         .clicked()
                             && !is_active
                         {
+                            let from_history = self.active_view == ActiveView::History;
                             self.active_view = view;
                             if view == ActiveView::History {
                                 self.focus_search_input = true;
+                            } else if view == ActiveView::Workbench
+                                && (from_history || !self.workbench.can_reset())
+                            {
+                                if let Some(item) = self.selected_history_item() {
+                                    if self.workbench.source.item_id() != Some(item.id)
+                                        || !self.workbench.can_reset()
+                                    {
+                                        self.workbench.load_item(&item, false);
+                                    }
+                                }
                             }
                         }
                     }

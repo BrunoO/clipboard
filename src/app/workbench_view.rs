@@ -305,8 +305,9 @@ impl ClipboardApp {
         ctx: &egui::Context,
         is_dark: bool,
     ) {
-        let can_finalize =
-            !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
+        let can_finalize = (!self.workbench.is_ocr_pending()
+            && !self.workbench.current_text().is_empty())
+            || (self.workbench.is_ocr_pending() && self.workbench.staged_image.is_some());
         self.render_workbench_finalize_controls(ui, ctx, is_dark, can_finalize);
         ui.add_space(4.0);
         self.render_workbench_reset_controls(ui, is_dark);
@@ -651,7 +652,7 @@ impl ClipboardApp {
             match action_to_run {
                 Some(CatalogAction::ImageScript(image_id, filename)) => {
                     let ctx = ui.ctx().clone();
-                    self.run_image_script(image_id, &filename, &ctx);
+                    self.run_workbench_image_script(image_id, &filename, &ctx);
                 }
                 Some(CatalogAction::Builtin(transform)) => {
                     let _ = self.workbench.apply_builtin(transform);
@@ -735,9 +736,9 @@ impl ClipboardApp {
             let job = catalog_button_job(Some(icons::IMAGE), &name, raw_query, applies, is_dark);
             let hover_tooltip = if applies {
                 if tooltip.is_empty() {
-                    wb.image_script_tooltip.clone()
+                    wb.image_script_preview_tooltip.clone()
                 } else {
-                    format!("{tooltip}\n{}", wb.image_script_copies)
+                    format!("{tooltip}\n{}", wb.image_script_preview_tooltip)
                 }
             } else if tooltip.is_empty() {
                 wb.not_auto_image.clone()
@@ -1267,15 +1268,17 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::same(8));
 
         frame.show(ui, |ui| {
-            self.render_workbench_output_toolbar(ui, is_dark);
-            ui.add_space(6.0);
-
             if self.workbench.is_ocr_pending() {
                 self.render_workbench_ocr_stage(ui, ctx, is_dark);
-            } else if self.workbench.is_secret && !self.workbench.reveal_secret {
-                Self::render_workbench_secret_mask(ui, is_dark);
             } else {
-                self.render_workbench_output_editor(ui, is_dark);
+                self.render_workbench_output_toolbar(ui, is_dark);
+                ui.add_space(6.0);
+
+                if self.workbench.is_secret && !self.workbench.reveal_secret {
+                    Self::render_workbench_secret_mask(ui, is_dark);
+                } else {
+                    self.render_workbench_output_editor(ui, is_dark);
+                }
             }
 
             ui.add_space(6.0);
@@ -1396,7 +1399,7 @@ impl ClipboardApp {
             });
     }
 
-    fn render_workbench_ocr_stage(
+    pub(super) fn render_workbench_ocr_stage(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
@@ -1407,71 +1410,162 @@ impl ClipboardApp {
         };
         let is_running = matches!(self.workbench.status, WorkbenchStatus::OcrRunning);
         let wb = &crate::i18n::current().workbench;
+        let dims = match (width, height) {
+            (Some(w), Some(h)) => crate::i18n::fmt2(&wb.ocr_dims, w, h),
+            _ => wb.ocr_dims_unknown.clone(),
+        };
 
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} {}",
+                    icons::IMAGE,
+                    crate::i18n::fmt2(&wb.ocr_image_title, id, &dims)
+                ))
+                .strong()
+                .size(12.0)
+                .color(crate::theme::text_primary(is_dark)),
+            );
+
+            if !crate::platform::supports_image_ocr() {
+                ui.label(
+                    egui::RichText::new(format!("{} {}", icons::WARNING, wb.ocr_unavailable))
+                        .size(11.0)
+                        .color(crate::theme::warning_color(is_dark)),
+                );
+            } else if is_running {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {}",
+                        icons::ARROWS_CLOCKWISE,
+                        wb.ocr_extracting
+                    ))
+                    .size(11.0)
+                    .color(crate::theme::accent_color(is_dark)),
+                );
+            } else if ui
+                .button(icons::button_label_job(
+                    ui,
+                    icons::FILE_TEXT,
+                    &wb.ocr_extract_button,
+                ))
+                .clicked()
+            {
+                self.workbench.status = WorkbenchStatus::OcrRunning;
+                self.start_image_ocr_to(
+                    id,
+                    OcrDestination::Workbench {
+                        session_id: self.workbench.session_id,
+                    },
+                    ctx,
+                );
+            }
+        });
+
+        let mut clear_staged = false;
+        if let Some(staged) = self.workbench.staged_image.as_mut() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let badge = crate::i18n::fmt3(
+                    &wb.image_preview_transformed,
+                    &staged.script_name,
+                    staged.width,
+                    staged.height,
+                );
+                ui.label(
+                    egui::RichText::new(badge)
+                        .size(11.0)
+                        .strong()
+                        .color(crate::theme::accent_color(is_dark)),
+                );
+                if ui
+                    .selectable_label(!staged.show_original, &wb.image_preview_show_transformed)
+                    .clicked()
+                {
+                    staged.show_original = false;
+                }
+                if ui
+                    .selectable_label(staged.show_original, &wb.image_preview_show_original)
+                    .clicked()
+                {
+                    staged.show_original = true;
+                }
+                if ui.small_button(&wb.image_preview_clear).clicked() {
+                    clear_staged = true;
+                }
+            });
+        } else {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(&wb.ocr_stage_hint)
+                    .size(11.0)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+        }
+        if clear_staged {
+            self.workbench.clear_staged_image();
+        }
+
+        ui.add_space(6.0);
+        self.render_workbench_image_canvas(ui, ctx, id, is_dark);
+    }
+
+    fn render_workbench_image_canvas(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: i64,
+        is_dark: bool,
+    ) {
+        let preview_h = (ui.available_height() - 24.0).max(160.0);
+        let staged_tex = self
+            .workbench
+            .staged_image
+            .as_ref()
+            .filter(|s| !s.show_original)
+            .and_then(|s| s.texture.clone());
+
+        let frame_fill = if is_dark {
+            egui::Color32::from_rgb(20, 20, 24)
+        } else {
+            egui::Color32::from_rgb(238, 240, 245)
+        };
         egui::Frame::new()
-            .fill(crate::theme::panel_background(is_dark))
+            .fill(frame_fill)
             .stroke(crate::theme::card_stroke(is_dark, false))
             .corner_radius(6)
-            .inner_margin(egui::Margin::same(16))
+            .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    let dims = match (width, height) {
-                        (Some(w), Some(h)) => crate::i18n::fmt2(&wb.ocr_dims, w, h),
-                        _ => wb.ocr_dims_unknown.clone(),
-                    };
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} {}",
-                            icons::IMAGE,
-                            crate::i18n::fmt2(&wb.ocr_image_title, id, dims)
-                        ))
-                        .strong()
-                        .color(crate::theme::text_primary(is_dark)),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(&wb.ocr_stage_hint)
-                            .size(11.0)
+                ui.set_min_height(preview_h);
+                ui.set_max_height(preview_h);
+                let avail = ui.available_size();
+                let source_tex = if staged_tex.is_none() {
+                    self.texture_cache.get_or_load(id, &self.db, ctx).cloned()
+                } else {
+                    None
+                };
+                if let Some(tex) = staged_tex.or(source_tex) {
+                    let natural = tex.resolution_vec2();
+                    let max_w = avail.x.max(64.0);
+                    let max_h = avail.y.max(64.0);
+                    let scale = (max_w / natural.x.max(1.0))
+                        .min(max_h / natural.y.max(1.0))
+                        .min(1.0);
+                    let display_size = natural * scale;
+                    ui.centered_and_justified(|ui| {
+                        ui.add(egui::Image::new((tex.id(), display_size)).corner_radius(4.0));
+                    });
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                &crate::i18n::current().workbench.image_preview_unavailable,
+                            )
+                            .size(11.5)
                             .color(crate::theme::text_secondary(is_dark)),
-                    );
-                    ui.add_space(8.0);
-                    if !crate::platform::supports_image_ocr() {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} {}",
-                                icons::WARNING,
-                                wb.ocr_unavailable
-                            ))
-                            .size(11.0)
-                            .color(crate::theme::warning_color(is_dark)),
                         );
-                    } else if is_running {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} {}",
-                                icons::ARROWS_CLOCKWISE,
-                                wb.ocr_extracting
-                            ))
-                            .color(crate::theme::accent_color(is_dark)),
-                        );
-                    } else if ui
-                        .button(icons::button_label_job(
-                            ui,
-                            icons::FILE_TEXT,
-                            &wb.ocr_extract_button,
-                        ))
-                        .clicked()
-                    {
-                        self.workbench.status = WorkbenchStatus::OcrRunning;
-                        self.start_image_ocr_to(
-                            id,
-                            OcrDestination::Workbench {
-                                session_id: self.workbench.session_id,
-                            },
-                            ctx,
-                        );
-                    }
-                });
+                    });
+                }
             });
     }
 
@@ -1545,6 +1639,22 @@ impl ClipboardApp {
     }
 
     fn finalize_workbench_copy(&mut self, ctx: &egui::Context, close_after: bool) {
+        if self.workbench.is_ocr_pending() {
+            let Some(staged) = self.workbench.staged_image.clone() else {
+                return;
+            };
+            self.copy_rgba_to_clipboard(
+                staged.width,
+                staged.height,
+                &staged.rgba,
+                &staged.toast_success,
+                ctx,
+            );
+            if close_after {
+                self.active_view = ActiveView::History;
+            }
+            return;
+        }
         self.workbench.commit_draft();
         let text = zeroize::Zeroizing::new(self.workbench.current_text().to_string());
         if text.is_empty() {
@@ -1576,7 +1686,40 @@ impl ClipboardApp {
         }
     }
 
-    fn save_workbench_as_new_entry(&mut self) {
+    pub(super) fn save_workbench_as_new_entry(&mut self) {
+        if self.workbench.is_ocr_pending() {
+            let Some(staged) = self.workbench.staged_image.clone() else {
+                return;
+            };
+            let png_bytes =
+                match crate::media::rgba_to_png(staged.width, staged.height, &staged.rgba) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        self.show_warning_toast(&format!("{} {err}", icons::WARNING));
+                        return;
+                    }
+                };
+            let (Ok(w_u32), Ok(h_u32)) =
+                (u32::try_from(staged.width), u32::try_from(staged.height))
+            else {
+                return;
+            };
+            match self.db.insert_image_source(w_u32, h_u32, &png_bytes, None) {
+                Ok(_) => {
+                    self.refresh_items();
+                    let msg = format!(
+                        "{} {}",
+                        icons::CHECK,
+                        crate::i18n::current().workbench.saved_image_entry
+                    );
+                    self.show_toast(&msg);
+                }
+                Err(err) => {
+                    self.report_db_write_failure("save workbench image", &err);
+                }
+            }
+            return;
+        }
         self.workbench.commit_draft();
         let text = zeroize::Zeroizing::new(self.workbench.current_text().to_string());
         if text.is_empty() {

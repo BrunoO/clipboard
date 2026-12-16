@@ -176,6 +176,30 @@ pub(crate) enum WorkbenchStatus {
     Error(String),
 }
 
+/// Transformed image staged inside the Workbench for before/after preview before copying.
+#[derive(Clone)]
+pub(crate) struct StagedWorkbenchImage {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) rgba: Vec<u8>,
+    pub(crate) script_name: String,
+    pub(crate) toast_success: String,
+    pub(crate) show_original: bool,
+    pub(crate) texture: Option<eframe::egui::TextureHandle>,
+}
+
+impl std::fmt::Debug for StagedWorkbenchImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedWorkbenchImage")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("rgba_len", &self.rgba.len())
+            .field("script_name", &self.script_name)
+            .field("show_original", &self.show_original)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Destination for async background OCR jobs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OcrDestination {
@@ -204,6 +228,7 @@ pub(crate) struct WorkbenchState {
     pub(crate) cursor: usize,
     pub(crate) draft_buffer: Option<Zeroizing<String>>,
     pub(crate) status: WorkbenchStatus,
+    pub(crate) staged_image: Option<StagedWorkbenchImage>,
     pub(crate) confirm_reset: bool,
     buffer_rev: u64,
     applicability_cache: Option<ApplicabilityCache>,
@@ -237,6 +262,7 @@ impl Default for WorkbenchState {
             cursor: 0,
             draft_buffer: None,
             status: WorkbenchStatus::Idle,
+            staged_image: None,
             confirm_reset: false,
             buffer_rev: 1,
             applicability_cache: None,
@@ -267,6 +293,7 @@ impl WorkbenchState {
         let wb = &crate::i18n::current().workbench;
         self.session_id = self.session_id.wrapping_add(1);
         self.draft_buffer = None;
+        self.staged_image = None;
         self.editor_buffer = Zeroizing::new(String::new());
         self.editor_buffer_rev = 0;
         self.confirm_reset = false;
@@ -319,6 +346,7 @@ impl WorkbenchState {
         self.is_secret = false;
         self.reveal_secret = false;
         self.draft_buffer = None;
+        self.staged_image = None;
         self.editor_buffer = Zeroizing::new(String::new());
         self.editor_buffer_rev = 0;
         self.confirm_reset = false;
@@ -618,7 +646,53 @@ impl WorkbenchState {
 
     #[must_use]
     pub(crate) fn can_reset(&self) -> bool {
-        self.steps.len() > 1 || self.has_uncommitted_edit()
+        self.steps.len() > 1 || self.has_uncommitted_edit() || self.staged_image.is_some()
+    }
+
+    /// Stages a transformed RGBA image result for in-Workbench preview before copying.
+    pub(crate) fn set_staged_image(
+        &mut self,
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+        script_name: String,
+        toast_success: String,
+        ctx: &eframe::egui::Context,
+    ) {
+        let max_texture_side = ctx.input(|i| i.max_texture_side).clamp(256, 2048);
+        let (pw, ph, preview_rgba) =
+            crate::media::downscale_rgba_for_texture(width, height, rgba.clone(), max_texture_side);
+        let color_image = eframe::egui::ColorImage::from_rgba_unmultiplied([pw, ph], &preview_rgba);
+        let texture = ctx.load_texture(
+            format!("wb_staged_img_{}", self.session_id),
+            color_image,
+            eframe::egui::TextureOptions::LINEAR,
+        );
+        self.status = WorkbenchStatus::Info(crate::i18n::fmt3(
+            &crate::i18n::current().workbench.status_image_preview,
+            &script_name,
+            width,
+            height,
+        ));
+        self.staged_image = Some(StagedWorkbenchImage {
+            width,
+            height,
+            rgba,
+            script_name,
+            toast_success,
+            show_original: false,
+            texture: Some(texture),
+        });
+        self.confirm_reset = false;
+    }
+
+    pub(crate) fn clear_staged_image(&mut self) {
+        self.staged_image = None;
+        self.confirm_reset = false;
+        if matches!(self.source, WorkbenchSource::ImageOcr { .. }) {
+            self.status =
+                WorkbenchStatus::Info(crate::i18n::current().workbench.status_image_loaded.clone());
+        }
     }
 
     pub(crate) fn undo(&mut self) -> bool {
@@ -677,6 +751,7 @@ impl WorkbenchState {
 
     pub(crate) fn reset_to_source(&mut self) {
         self.draft_buffer = None;
+        self.staged_image = None;
         self.steps.truncate(1);
         self.cursor = 0;
         self.confirm_reset = false;
@@ -1337,5 +1412,45 @@ mod tests {
         assert!(!wb.find.open);
         assert!(wb.find.find_query.is_empty());
         assert!(wb.find.replace_with.is_empty());
+    }
+
+    #[test]
+    fn staged_image_lifecycle_and_reset() {
+        let mut wb = WorkbenchState::default();
+        let mut img = sample_item(42, ItemKind::Image, "");
+        img.width = Some(2);
+        img.height = Some(2);
+        wb.load_item(&img, false);
+        assert!(wb.is_ocr_pending());
+        assert!(wb.staged_image.is_none());
+        assert!(!wb.can_reset());
+
+        let ctx = eframe::egui::Context::default();
+        wb.set_staged_image(
+            2,
+            2,
+            vec![255; 16],
+            "Black & White".to_string(),
+            "Copied B&W".to_string(),
+            &ctx,
+        );
+        assert!(wb.staged_image.is_some());
+        assert!(wb.can_reset());
+        assert!(!wb.staged_image.as_ref().unwrap().show_original);
+
+        wb.clear_staged_image();
+        assert!(wb.staged_image.is_none());
+        assert!(!wb.can_reset());
+
+        wb.set_staged_image(
+            2,
+            2,
+            vec![128; 16],
+            "Invert".to_string(),
+            "Copied Invert".to_string(),
+            &ctx,
+        );
+        wb.reset_to_source();
+        assert!(wb.staged_image.is_none());
     }
 }

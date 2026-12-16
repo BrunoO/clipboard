@@ -135,7 +135,7 @@ impl QuickLookState {
 }
 
 impl ClipboardApp {
-    fn selected_history_item(&self) -> Option<ClipboardItem> {
+    pub(super) fn selected_history_item(&self) -> Option<ClipboardItem> {
         let filtered = self.get_filtered_indices();
         let &idx = filtered.get(self.selected_index)?;
         self.items.get(idx).cloned()
