@@ -365,26 +365,19 @@ impl ClipboardApp {
         ui.horizontal(|ui| {
             ui.add_space(crate::theme::header_left_padding());
 
-            let title_resp = if visibility.show_full_title {
+            if visibility.show_full_title {
                 let ch = &crate::i18n::current().chrome;
-                ui.heading(
+                let title_resp = ui.heading(
                     egui::RichText::new(format!("{} {}", icons::LOCK_KEY, ch.app_title))
                         .color(crate::theme::text_primary(is_dark))
                         .strong(),
-                )
-            } else {
-                ui.label(
-                    egui::RichText::new(icons::LOCK_KEY.to_string())
-                        .color(crate::theme::text_secondary(is_dark))
-                        .size(14.0_f32),
-                )
-            };
-            if title_resp.interact(egui::Sense::drag()).drag_started() {
-                self.window_state.last_drag_or_move_instant = Some(Instant::now());
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                );
+                if title_resp.interact(egui::Sense::drag()).drag_started() {
+                    self.window_state.last_drag_or_move_instant = Some(Instant::now());
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                ui.add_space(4.0_f32);
             }
-
-            ui.add_space(4.0_f32);
             self.render_nav_tabs(ui, is_dark, visibility.show_nav_labels);
 
             if visibility.show_paste_chip {
