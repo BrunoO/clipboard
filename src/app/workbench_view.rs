@@ -1517,7 +1517,9 @@ impl ClipboardApp {
         id: i64,
         is_dark: bool,
     ) {
-        let preview_h = (ui.available_height() - 24.0).max(160.0);
+        // Reserve space for the Frame's vertical margin (16 px), spacing (6 px),
+        // and up to 2 wrapped lines in `render_workbench_status_bar` (~36 px).
+        let preview_h = (ui.available_height() - 58.0).max(80.0);
         let staged_tex = self
             .workbench
             .staged_image
