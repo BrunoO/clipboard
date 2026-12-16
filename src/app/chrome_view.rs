@@ -661,37 +661,8 @@ impl ClipboardApp {
         )
     }
 
-    fn render_search_esc_badge(ui: &mut egui::Ui, is_dark: bool) {
-        let ch = &crate::i18n::current().chrome;
-        let fill = if is_dark {
-            egui::Color32::from_white_alpha(14)
-        } else {
-            egui::Color32::from_black_alpha(10)
-        };
-        let stroke = if is_dark {
-            egui::Color32::from_white_alpha(22)
-        } else {
-            egui::Color32::from_black_alpha(18)
-        };
-        egui::Frame::new()
-            .corner_radius(crate::theme::pill_rounding())
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .inner_margin(egui::Margin::symmetric(5, 2))
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new("ESC")
-                        .size(10.0_f32)
-                        .color(crate::theme::text_secondary(is_dark))
-                        .strong(),
-                )
-                .on_hover_text(&ch.esc_dismiss_tooltip);
-            });
-    }
-
     fn render_search_trailing(&mut self, ui: &mut egui::Ui, is_dark: bool, has_query: bool) {
         if self.search_query.is_empty() {
-            Self::render_search_esc_badge(ui, is_dark);
             return;
         }
         if has_query {
@@ -732,7 +703,13 @@ impl ClipboardApp {
                             .size(13.0_f32),
                     );
                     let has_query = !self.search_query.trim().is_empty();
-                    let trailing_width = if has_query { 96.0_f32 } else { 38.0_f32 };
+                    let trailing_width = if self.search_query.is_empty() {
+                        4.0_f32
+                    } else if has_query {
+                        96.0_f32
+                    } else {
+                        28.0_f32
+                    };
                     let edit_width = (ui.available_width() - trailing_width).max(60.0);
                     let search_box = ui.add(
                         egui::TextEdit::singleline(&mut self.search_query)

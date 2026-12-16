@@ -294,7 +294,6 @@ impl ClipboardApp {
                                 &h.tip_paste,
                                 is_dark,
                             );
-                            Self::render_tip_chip(ui, "ESC", &h.tip_dismiss, is_dark);
                         });
                     });
                 });

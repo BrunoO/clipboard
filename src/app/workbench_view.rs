@@ -527,10 +527,14 @@ impl ClipboardApp {
             self.render_workbench_reload_button(ui, item_id);
         }
 
-        if ui
-            .small_button(&wb.new_empty)
-            .on_hover_text(&wb.new_empty_tooltip)
-            .clicked()
+        let has_content_to_clear = !matches!(self.workbench.source, WorkbenchSource::AdHoc)
+            || !self.workbench.current_text().is_empty()
+            || self.workbench.can_reset();
+        if has_content_to_clear
+            && ui
+                .small_button(&wb.new_empty)
+                .on_hover_text(&wb.new_empty_tooltip)
+                .clicked()
         {
             self.workbench.load_empty(false);
         }
@@ -1405,28 +1409,13 @@ impl ClipboardApp {
         ctx: &egui::Context,
         is_dark: bool,
     ) {
-        let WorkbenchSource::ImageOcr { id, width, height } = self.workbench.source else {
+        let WorkbenchSource::ImageOcr { id, .. } = self.workbench.source else {
             return;
         };
         let is_running = matches!(self.workbench.status, WorkbenchStatus::OcrRunning);
         let wb = &crate::i18n::current().workbench;
-        let dims = match (width, height) {
-            (Some(w), Some(h)) => crate::i18n::fmt2(&wb.ocr_dims, w, h),
-            _ => wb.ocr_dims_unknown.clone(),
-        };
 
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} {}",
-                    icons::IMAGE,
-                    crate::i18n::fmt2(&wb.ocr_image_title, id, &dims)
-                ))
-                .strong()
-                .size(12.0)
-                .color(crate::theme::text_primary(is_dark)),
-            );
-
             if !crate::platform::supports_image_ocr() {
                 ui.label(
                     egui::RichText::new(format!("{} {}", icons::WARNING, wb.ocr_unavailable))
@@ -1494,13 +1483,6 @@ impl ClipboardApp {
                     clear_staged = true;
                 }
             });
-        } else {
-            ui.add_space(2.0);
-            ui.label(
-                egui::RichText::new(&wb.ocr_stage_hint)
-                    .size(11.0)
-                    .color(crate::theme::text_secondary(is_dark)),
-            );
         }
         if clear_staged {
             self.workbench.clear_staged_image();
