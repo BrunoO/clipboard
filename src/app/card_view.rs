@@ -3833,4 +3833,85 @@ mod tests {
         assert!((hovered.width() - unhovered.width()).abs() < 0.5);
         assert!((hovered.height() - unhovered.height()).abs() < 0.5);
     }
+
+    #[test]
+    fn test_copy_action_breakpoint_edges_fit_at_min_default_and_max_zoom() {
+        fn collect_text(
+            clipped: &[egui::epaint::ClippedShape],
+            out: &mut Vec<(String, egui::Rect)>,
+        ) {
+            for cs in clipped {
+                match &cs.shape {
+                    egui::Shape::Text(text) => {
+                        out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+                    }
+                    egui::Shape::Vec(children) => {
+                        for shape in children {
+                            if let egui::Shape::Text(text) = shape {
+                                out.push((
+                                    text.galley.text().to_owned(),
+                                    text.visual_bounding_rect(),
+                                ));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let item = ClipboardItem {
+            id: 1,
+            kind: ItemKind::Url,
+            content: "https://example.com/a-long-url-for-header-width-testing".to_string(),
+            created_at: "2026-12-15 10:00:00".to_string(),
+            ..Default::default()
+        };
+        let now = jiff::civil::date(2026, 12, 15).at(10, 3, 0, 0);
+
+        for zoom_percent in [
+            crate::settings::MIN_UI_ZOOM_PERCENT,
+            crate::settings::DEFAULT_UI_ZOOM_PERCENT,
+            crate::settings::MAX_UI_ZOOM_PERCENT,
+        ] {
+            let zoom_factor = f32::from(zoom_percent) / 100.0;
+            for width in [
+                COMPACT_COPY_BUTTON_MAX_WIDTH - 1.0,
+                COMPACT_COPY_BUTTON_MAX_WIDTH,
+                COMPACT_COPY_BUTTON_MAX_WIDTH + 1.0,
+            ] {
+                let ctx = egui::Context::default();
+                ctx.set_zoom_factor(zoom_factor);
+                let viewport_width = width * zoom_factor;
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(viewport_width, 240.0 * zoom_factor),
+                    )),
+                    ..Default::default()
+                };
+                let mut header_rect = egui::Rect::NOTHING;
+                let mut output = ctx.run_ui(raw, |ui| {
+                    ClipboardApp::render_item_header(ui, &item, Some(1), true, false, true, now);
+                    header_rect = ui.min_rect();
+                });
+                let mut shapes = Vec::new();
+                collect_text(&output.shapes, &mut shapes);
+                let content_rect = ctx.content_rect();
+                output.textures_delta.clear();
+
+                let shows_copy_label = shapes.iter().any(|(text, _)| text.contains("Copy"));
+                assert_eq!(
+                    shows_copy_label,
+                    width >= COMPACT_COPY_BUTTON_MAX_WIDTH,
+                    "Copy label mode at width {width}, zoom {zoom_percent}%: {shapes:?}"
+                );
+                assert!(
+                    header_rect.min.x >= content_rect.min.x - 0.5
+                        && header_rect.max.x <= content_rect.max.x + 0.5,
+                    "Card header overflowed at design width {width}, viewport {viewport_width}, content rect {content_rect:?}, zoom {zoom_percent}%: {header_rect:?}"
+                );
+            }
+        }
+    }
 }

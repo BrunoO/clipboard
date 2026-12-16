@@ -9,6 +9,8 @@ use crate::transform::{TextTransform, TransformCategory};
 use eframe::egui;
 use std::ops::Range;
 
+const COMPACT_FIND_BAR_WIDTH: f32 = 480.0;
+
 const WORKBENCH_CATEGORIES: &[TransformCategory] = &[
     TransformCategory::AiPrompt,
     TransformCategory::Cleanup,
@@ -965,8 +967,6 @@ impl ClipboardApp {
     }
 
     fn render_workbench_find_replace_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        const COMPACT_FIND_BAR_WIDTH: f32 = 480.0;
-
         let match_state: Result<usize, String> = match self.workbench.refresh_find_matches() {
             Ok(ranges) => Ok(ranges.len()),
             Err(err) => Err(err.to_string()),
@@ -1811,6 +1811,94 @@ mod tests {
                 close_rect.min.x > width * 0.65 && close_rect.max.x <= width + 0.5,
                 "Close button ({close_rect:?}) must stay pinned on the right edge at width {width}"
             );
+        }
+    }
+
+    #[test]
+    fn test_find_replace_breakpoint_edges_fit_at_min_default_and_max_zoom() {
+        fn collect(clipped: &[egui::epaint::ClippedShape], out: &mut Vec<(String, egui::Rect)>) {
+            for cs in clipped {
+                match &cs.shape {
+                    egui::Shape::Text(t) => {
+                        out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                    }
+                    egui::Shape::Vec(v) => {
+                        for shape in v {
+                            if let egui::Shape::Text(t) = shape {
+                                out.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let (mut app, _notify_tx, _dir) = crate::app::tests::test_app_with_channels();
+        let item = crate::db::ClipboardItem {
+            id: 1,
+            kind: crate::db::ItemKind::Text,
+            content: "alpha beta alpha".to_string(),
+            ..Default::default()
+        };
+        app.workbench.load_item(&item, false);
+        app.workbench.open_find_replace();
+        *app.workbench.find.find_query = "alpha".to_string();
+
+        for zoom_percent in [
+            crate::settings::MIN_UI_ZOOM_PERCENT,
+            crate::settings::DEFAULT_UI_ZOOM_PERCENT,
+            crate::settings::MAX_UI_ZOOM_PERCENT,
+        ] {
+            let zoom_factor = f32::from(zoom_percent) / 100.0;
+            let ctx = egui::Context::default();
+            ctx.set_zoom_factor(zoom_factor);
+
+            for (inner_width, delta) in [
+                (COMPACT_FIND_BAR_WIDTH - 1.0, -1.0),
+                (COMPACT_FIND_BAR_WIDTH, 0.0),
+                (COMPACT_FIND_BAR_WIDTH + 1.0, 1.0),
+            ] {
+                // The find bar's frame has 8pt horizontal margins on each side.
+                let viewport_width = (inner_width + 16.0) * zoom_factor;
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(viewport_width, 320.0 * zoom_factor),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    app.render_workbench_find_replace_bar(ui, false);
+                });
+                let mut shapes = Vec::new();
+                collect(&output.shapes, &mut shapes);
+                let content_rect = ctx.content_rect();
+                output.textures_delta.clear();
+
+                let close_rect = shapes
+                    .iter()
+                    .find(|(text, _)| text.contains(crate::icons::X))
+                    .map(|(_, rect)| *rect)
+                    .expect("Find/Replace close control should remain visible");
+                let swap_rect = shapes
+                    .iter()
+                    .find(|(text, _)| text.contains('⇅'))
+                    .map(|(_, rect)| *rect)
+                    .expect("Find/Replace swap control should remain visible");
+
+                assert!(
+                    close_rect.max.y <= swap_rect.min.y,
+                    "Close must stay above Replace controls at inner width {inner_width}, zoom {zoom_percent}%: close={close_rect:?}, swap={swap_rect:?}"
+                );
+                assert!(
+                    close_rect.max.x <= content_rect.max.x + 0.5
+                        && close_rect.min.x >= content_rect.min.x - 0.5
+                        && swap_rect.max.x <= content_rect.max.x + 0.5
+                        && swap_rect.min.x >= content_rect.min.x - 0.5,
+                    "Find/Replace controls overflowed at inner width {inner_width} ({delta:+}), viewport {viewport_width}, content rect {content_rect:?}, zoom {zoom_percent}%: close={close_rect:?}, swap={swap_rect:?}"
+                );
+            }
         }
     }
 }

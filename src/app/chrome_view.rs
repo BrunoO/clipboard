@@ -8,6 +8,35 @@ use crate::icons;
 use eframe::egui;
 use std::time::{Duration, Instant};
 
+const HEADER_PASTE_CHIP_COMPACT_MIN_WIDTH: f32 = 440.0;
+const HEADER_NAV_LABELS_MIN_WIDTH: f32 = 580.0;
+const HEADER_PASTE_CHIP_FULL_MIN_WIDTH: f32 = 680.0;
+const HEADER_FULL_TITLE_MIN_WIDTH: f32 = 760.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct HeaderVisibility {
+    pub(super) show_nav_labels: bool,
+    pub(super) show_full_title: bool,
+    pub(super) show_paste_chip: bool,
+}
+
+pub(super) const fn header_visibility(
+    total_width: f32,
+    is_history: bool,
+    has_paste_next_hotkey: bool,
+    compact_title: bool,
+) -> HeaderVisibility {
+    let show_nav_labels = total_width >= HEADER_NAV_LABELS_MIN_WIDTH;
+    HeaderVisibility {
+        show_nav_labels,
+        show_full_title: !compact_title && total_width >= HEADER_FULL_TITLE_MIN_WIDTH,
+        show_paste_chip: is_history
+            && has_paste_next_hotkey
+            && (total_width >= HEADER_PASTE_CHIP_FULL_MIN_WIDTH
+                || (!show_nav_labels && total_width >= HEADER_PASTE_CHIP_COMPACT_MIN_WIDTH)),
+    }
+}
+
 impl ClipboardApp {
     pub(super) fn render_top_panel(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let ctx = ui.ctx().clone();
@@ -326,17 +355,17 @@ impl ClipboardApp {
         ctx: &egui::Context,
         is_dark: bool,
     ) {
-        let total_width = ui.available_width();
-        let show_nav_labels = total_width >= 580.0;
-        let show_full_title = !crate::theme::use_compact_header_icon() && total_width >= 760.0;
-        let show_paste_chip = self.active_view == ActiveView::History
-            && self.settings.active_paste_next_hotkey().is_some()
-            && (total_width >= 680.0 || (!show_nav_labels && total_width >= 440.0));
+        let visibility = header_visibility(
+            ui.available_width(),
+            self.active_view == ActiveView::History,
+            self.settings.active_paste_next_hotkey().is_some(),
+            crate::theme::use_compact_header_icon(),
+        );
 
         ui.horizontal(|ui| {
             ui.add_space(crate::theme::header_left_padding());
 
-            let title_resp = if show_full_title {
+            let title_resp = if visibility.show_full_title {
                 let ch = &crate::i18n::current().chrome;
                 ui.heading(
                     egui::RichText::new(format!("{} {}", icons::LOCK_KEY, ch.app_title))
@@ -356,9 +385,9 @@ impl ClipboardApp {
             }
 
             ui.add_space(4.0_f32);
-            self.render_nav_tabs(ui, is_dark, show_nav_labels);
+            self.render_nav_tabs(ui, is_dark, visibility.show_nav_labels);
 
-            if show_paste_chip {
+            if visibility.show_paste_chip {
                 self.render_paste_stack_mode_chip(ui, is_dark);
             }
 

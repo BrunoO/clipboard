@@ -901,24 +901,66 @@ fn test_settings_section_quick_filter_matches_topics() {
 fn test_quick_look_responsive_split_and_overlay_state() {
     use super::quick_look_view::{QuickLookState, SPLIT_PREVIEW_MIN_WIDTH};
 
-    let mut ql = QuickLookState::default();
-    // Auto mode: closed on narrow windows, split on wide windows (>= 720px), closed in Minimal mode.
-    assert!(!ql.is_open(660.0, false));
-    assert!(!ql.is_overlay_mode(660.0, false));
-    assert!(ql.is_split_mode(SPLIT_PREVIEW_MIN_WIDTH, false));
-    assert!(!ql.is_open(SPLIT_PREVIEW_MIN_WIDTH, true));
+    for zoom_percent in [
+        crate::settings::MIN_UI_ZOOM_PERCENT,
+        crate::settings::DEFAULT_UI_ZOOM_PERCENT,
+        crate::settings::MAX_UI_ZOOM_PERCENT,
+    ] {
+        let zoom_factor = f32::from(zoom_percent) / 100.0;
+        let mut ql = QuickLookState::default();
 
-    // Pressing Space on a narrow window opens the overlay; pressing Space again closes it.
-    ql.toggle(660.0, false);
-    assert!(ql.is_overlay_mode(660.0, false));
-    ql.toggle(660.0, false);
-    assert!(!ql.is_open(660.0, false));
+        for (design_width, expected_open, expected_split) in [
+            (SPLIT_PREVIEW_MIN_WIDTH - 1.0, false, false),
+            (SPLIT_PREVIEW_MIN_WIDTH, true, true),
+            (SPLIT_PREVIEW_MIN_WIDTH + 1.0, true, true),
+        ] {
+            let ctx = egui::Context::default();
+            ctx.set_zoom_factor(zoom_factor);
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(design_width * zoom_factor, 400.0 * zoom_factor),
+                )),
+                ..Default::default()
+            };
+            let mut viewport_width = 0.0;
+            let mut output = ctx.run_ui(raw, |ui| {
+                viewport_width = ui.ctx().content_rect().width();
+            });
+            output.textures_delta.clear();
+            assert!(
+                (viewport_width - design_width).abs() < 0.5,
+                "egui viewport width should represent {design_width} design points at {zoom_percent}% zoom, got {viewport_width}"
+            );
 
-    // Pressing Space on a wide window collapses the split pane; pressing again re-opens it.
-    ql.toggle(800.0, false);
-    assert!(!ql.is_open(800.0, false));
-    ql.toggle(800.0, false);
-    assert!(ql.is_split_mode(800.0, false));
+            assert_eq!(
+                ql.is_open(viewport_width, false),
+                expected_open,
+                "Auto Quick Look open state at width {viewport_width}, zoom {zoom_percent}%"
+            );
+            assert_eq!(
+                ql.is_split_mode(viewport_width, false),
+                expected_split,
+                "Auto Quick Look split state at width {viewport_width}, zoom {zoom_percent}%"
+            );
+            assert!(
+                !ql.is_open(viewport_width, true),
+                "Minimal mode stays closed"
+            );
+        }
+
+        // Explicitly opening below the breakpoint selects overlay mode at every zoom.
+        ql.toggle(SPLIT_PREVIEW_MIN_WIDTH - 1.0, false);
+        assert!(ql.is_overlay_mode(SPLIT_PREVIEW_MIN_WIDTH - 1.0, false));
+        ql.toggle(SPLIT_PREVIEW_MIN_WIDTH - 1.0, false);
+        assert!(!ql.is_open(SPLIT_PREVIEW_MIN_WIDTH - 1.0, false));
+
+        // Explicitly closing/reopening above the breakpoint controls the split pane.
+        ql.toggle(SPLIT_PREVIEW_MIN_WIDTH + 1.0, false);
+        assert!(!ql.is_open(SPLIT_PREVIEW_MIN_WIDTH + 1.0, false));
+        ql.toggle(SPLIT_PREVIEW_MIN_WIDTH + 1.0, false);
+        assert!(ql.is_split_mode(SPLIT_PREVIEW_MIN_WIDTH + 1.0, false));
+    }
 }
 
 #[test]
@@ -1028,6 +1070,102 @@ fn test_header_row_fits_within_viewport_en_and_fr() {
             "Nav tab bar too wide ({nav_width:.1}px) in {locale:?} to coexist with right actions at 660px"
         );
     }
+}
+
+#[test]
+fn test_header_breakpoint_edges_fit_at_min_default_and_max_zoom() {
+    let widths = [
+        439.0_f32, 440.0, 441.0, // compact paste-stack chip
+        579.0, 580.0, 581.0, // navigation labels
+        679.0, 680.0, 681.0, // full-width paste-stack chip
+        759.0, 760.0, 761.0, // full title (except compact-title platforms)
+    ];
+
+    for zoom_percent in [
+        crate::settings::MIN_UI_ZOOM_PERCENT,
+        crate::settings::DEFAULT_UI_ZOOM_PERCENT,
+        crate::settings::MAX_UI_ZOOM_PERCENT,
+    ] {
+        let zoom_factor = f32::from(zoom_percent) / 100.0;
+        let (mut app, _notify_tx, _dir) = test_app_with_channels();
+        let ctx = egui::Context::default();
+        ctx.set_zoom_factor(zoom_factor);
+
+        for width in widths {
+            let viewport_width = width * zoom_factor;
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(viewport_width, 180.0 * zoom_factor),
+                )),
+                ..Default::default()
+            };
+            let mut row_rect = egui::Rect::NOTHING;
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                app.render_header_row(ui, &ctx, true);
+                row_rect = ui.min_rect();
+            });
+            let content_rect = ctx.content_rect();
+            output.textures_delta.clear();
+
+            assert!(
+                row_rect.min.x >= content_rect.min.x - 0.5
+                    && row_rect.max.x <= content_rect.max.x + 0.5,
+                "Header overflowed at design width {width}, viewport {viewport_width}, content rect {content_rect:?}, zoom {zoom_percent}%: {row_rect:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_header_visibility_breakpoints_switch_at_expected_widths() {
+    use super::chrome_view::{header_visibility, HeaderVisibility};
+
+    for (width, show_paste_chip) in [(439.0, false), (440.0, true), (441.0, true)] {
+        assert_eq!(
+            header_visibility(width, true, true, false).show_paste_chip,
+            show_paste_chip,
+            "compact paste-stack chip at {width}px"
+        );
+    }
+
+    for (width, show_nav_labels) in [(579.0, false), (580.0, true), (581.0, true)] {
+        assert_eq!(
+            header_visibility(width, true, true, false).show_nav_labels,
+            show_nav_labels,
+            "navigation labels at {width}px"
+        );
+    }
+
+    for (width, show_paste_chip) in [(679.0, false), (680.0, true), (681.0, true)] {
+        assert_eq!(
+            header_visibility(width, true, true, false).show_paste_chip,
+            show_paste_chip,
+            "full-width paste-stack chip at {width}px"
+        );
+    }
+
+    for (width, show_full_title) in [(759.0, false), (760.0, true), (761.0, true)] {
+        assert_eq!(
+            header_visibility(width, true, true, false).show_full_title,
+            show_full_title,
+            "full title at {width}px"
+        );
+        assert!(
+            !header_visibility(width, true, true, true).show_full_title,
+            "compact-title platforms keep the icon title at {width}px"
+        );
+    }
+
+    assert_eq!(
+        header_visibility(800.0, false, true, false),
+        HeaderVisibility {
+            show_nav_labels: true,
+            show_full_title: true,
+            show_paste_chip: false,
+        }
+    );
+    assert!(!header_visibility(800.0, true, false, false).show_paste_chip);
 }
 
 #[test]
