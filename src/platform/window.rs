@@ -302,7 +302,7 @@ pub(crate) fn hide_window_viewport(
     {
         if super::should_minimize_on_hide(has_live_tray, minimize_to_taskbar) {
             if !has_live_tray && !minimize_to_taskbar {
-                log_message(
+                crate::logging::log_message(
                     "WARN",
                     "No live tray icon; minimizing to taskbar instead of hiding",
                 );
@@ -352,7 +352,7 @@ pub(crate) fn auto_paste_blocked_warning() -> Option<&'static str> {
     #[cfg(target_os = "windows")]
     {
         if super::windows::target_is_elevated() {
-            log_message(
+            crate::logging::log_message(
                 "WARN",
                 "Auto-paste blocked: target app runs as Administrator",
             );
