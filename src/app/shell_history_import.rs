@@ -576,10 +576,7 @@ fn render_search_bar(ui: &mut egui::Ui, state: &mut ShellHistoryImportState, is_
     let search_id = ui.make_persistent_id("shell_history_search_input");
     let is_focused = ui.memory(|mem| mem.has_focus(search_id));
 
-    egui::Frame::new()
-        .corner_radius(crate::theme::search_rounding())
-        .fill(crate::theme::search_bg(is_dark))
-        .stroke(crate::theme::search_stroke(is_dark, is_focused))
+    crate::theme::search_frame(is_dark, is_focused)
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             render_search_bar_contents(ui, state, is_dark, search_id, focus_requested);
@@ -733,10 +730,7 @@ fn render_empty_state(
 ) {
     ui.vertical_centered(|ui| {
         ui.add_space(48.0);
-        egui::Frame::new()
-            .corner_radius(crate::theme::card_rounding())
-            .fill(crate::theme::card_fill(is_dark, false))
-            .stroke(crate::theme::card_stroke(is_dark, false))
+        crate::theme::card_frame(is_dark)
             .inner_margin(egui::Margin::symmetric(24, 20))
             .show(ui, |ui| {
                 ui.set_max_width(360.0);

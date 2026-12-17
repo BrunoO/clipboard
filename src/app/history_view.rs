@@ -223,16 +223,9 @@ impl ClipboardApp {
             ui.add_space(20.0);
             let (empty_icon, empty_title, empty_hint) = Self::empty_state_copy(filter);
 
-            let card_fill = crate::theme::card_fill(is_dark, false);
-            let card_stroke = crate::theme::card_stroke(is_dark, false);
-            let card_shadow = crate::theme::card_shadow(is_dark, false);
-
             let mut open_shell_import = false;
-            egui::Frame::group(ui.style())
+            crate::theme::card_frame(is_dark)
                 .corner_radius(12)
-                .fill(card_fill)
-                .stroke(card_stroke)
-                .shadow(card_shadow)
                 .inner_margin(egui::Margin::symmetric(24, 20))
                 .show(ui, |ui| {
                     ui.set_max_width(320.0);

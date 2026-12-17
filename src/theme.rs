@@ -389,6 +389,15 @@ pub(crate) const fn card_shadow(is_dark: bool, is_selected: bool) -> Shadow {
     }
 }
 
+/// Unselected card container frame using the shared surface, border, shadow, and rounding tokens.
+pub(crate) fn card_frame(is_dark: bool) -> egui::Frame {
+    egui::Frame::new()
+        .corner_radius(card_rounding())
+        .fill(card_fill(is_dark, false))
+        .stroke(card_stroke(is_dark, false))
+        .shadow(card_shadow(is_dark, false))
+}
+
 /// Luminous brand accent color stops (Electric Cyan -> Electric Indigo -> Soft Violet).
 #[must_use]
 pub(crate) const fn brand_accent_stops(is_dark: bool) -> [Color32; 3] {
@@ -622,6 +631,14 @@ pub(crate) fn search_stroke(is_dark: bool, is_focused: bool) -> Stroke {
     } else {
         Stroke::new(1.0_f32, Color32::from_rgb(195, 195, 205))
     }
+}
+
+/// Shared search box container frame (callers supply their own inner margin).
+pub(crate) fn search_frame(is_dark: bool, is_focused: bool) -> egui::Frame {
+    egui::Frame::new()
+        .corner_radius(search_rounding())
+        .fill(search_bg(is_dark))
+        .stroke(search_stroke(is_dark, is_focused))
 }
 
 /// Button background when inactive.

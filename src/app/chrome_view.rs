@@ -690,10 +690,7 @@ impl ClipboardApp {
         let ch = &crate::i18n::current().chrome;
         let search_id = ui.make_persistent_id("main_history_search_input");
         let is_focused = self.focus_search_input || ui.memory(|mem| mem.has_focus(search_id));
-        egui::Frame::new()
-            .fill(crate::theme::search_bg(is_dark))
-            .stroke(crate::theme::search_stroke(is_dark, is_focused))
-            .corner_radius(crate::theme::search_rounding())
+        crate::theme::search_frame(is_dark, is_focused)
             .inner_margin(egui::Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {

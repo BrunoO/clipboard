@@ -957,6 +957,7 @@ define_transform_strings!(TransformTooltipStrings {
 
 define_transform_strings!(TransformToastStrings {
     copied_template,
+    copied_summary_template,
     quote_path_for_shell,
 });
 

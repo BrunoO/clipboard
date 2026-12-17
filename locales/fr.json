@@ -796,6 +796,7 @@
   },
   "transform_toasts": {
     "copied_template": "Copié dans le presse-papiers ({0}) !",
+    "copied_summary_template": "Copié dans le presse-papiers : {0} ({1}) !",
     "remove_empty_lines": "Texte copié sans les lignes vides !",
     "prepare_code_for_ai": "bloc de code IA",
     "prepare_log_for_ai": "journal IA",

@@ -104,6 +104,15 @@ pub(crate) struct TransformOutput {
     pub(crate) summary: Option<String>,
 }
 
+impl TransformOutput {
+    const fn text(text: String) -> Self {
+        Self {
+            text,
+            summary: None,
+        }
+    }
+}
+
 /// Errors that can occur during text transformation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TransformError {
@@ -424,13 +433,9 @@ impl TextTransform {
         }
     }
 
-    /// Confirmation toast message on successful copy.
-    #[must_use]
-    pub(crate) fn toast_success(self) -> String {
+    /// Localized toast subject for this transform, or `None` for transforms with a bespoke toast.
+    fn toast_subject(self) -> Option<&'static str> {
         let toasts = &crate::i18n::current().transform_toasts;
-        if self == Self::RemoveEmptyLines {
-            return format!("{} {}", icons::CHECK, toasts.remove_empty_lines);
-        }
         let subject = match self {
             Self::PrepareCodeForAi => &toasts.prepare_code_for_ai,
             Self::PrepareLogForAi => &toasts.prepare_log_for_ai,
@@ -460,7 +465,7 @@ impl TextTransform {
             Self::KebabCase => &toasts.kebab_case,
             Self::SortLinesAsc => &toasts.sort_lines_asc,
             Self::DeduplicateLines => &toasts.deduplicate_lines,
-            Self::RemoveEmptyLines => unreachable!(),
+            Self::RemoveEmptyLines => return None,
             Self::JoinWithComma => &toasts.join_with_comma,
             Self::JoinWithSemicolon => &toasts.join_with_semicolon,
             Self::JsonPrettify => &toasts.json_prettify,
@@ -469,6 +474,16 @@ impl TextTransform {
             Self::Base64Decode => &toasts.base64_decode,
             Self::QuotePathForShell => &toasts.quote_path_for_shell,
             Self::StripTrackingParams => &toasts.strip_tracking_params,
+        };
+        Some(subject)
+    }
+
+    /// Confirmation toast message on successful copy.
+    #[must_use]
+    pub(crate) fn toast_success(self) -> String {
+        let toasts = &crate::i18n::current().transform_toasts;
+        let Some(subject) = self.toast_subject() else {
+            return format!("{} {}", icons::CHECK, toasts.remove_empty_lines);
         };
         format!(
             "{} {}",
@@ -541,69 +556,15 @@ impl TextTransform {
         let Some(summary) = summary.filter(|s| !s.is_empty()) else {
             return self.toast_success();
         };
-        match self {
-            Self::PrepareCodeForAi => {
-                format!("{} Copied AI-ready code block ({summary})", icons::CHECK)
-            }
-            Self::PrepareLogForAi => {
-                format!("{} Copied AI-ready log block ({summary})", icons::CHECK)
-            }
-            Self::PrepareTableForAi => {
-                format!("{} Copied Markdown table ({summary})", icons::CHECK)
-            }
-            Self::AddLineNumbers => {
-                format!("{} Copied numbered lines ({summary})", icons::CHECK)
-            }
-            Self::ExcelTranspose => {
-                format!("{} Copied transposed Excel cells ({summary})", icons::CHECK)
-            }
-            Self::ExcelTrimCleanCells => {
-                format!("{} Copied cleaned Excel cells ({summary})", icons::CHECK)
-            }
-            Self::ExcelDeduplicateRows => {
-                format!(
-                    "{} Copied deduplicated Excel rows ({summary})",
-                    icons::CHECK
-                )
-            }
-            Self::ListToExcelColumn => {
-                format!("{} Copied Excel column ({summary})", icons::CHECK)
-            }
-            Self::ListToExcelRow => {
-                format!("{} Copied Excel row ({summary})", icons::CHECK)
-            }
-            Self::MarkdownTableToExcel => {
-                format!("{} Copied Excel table ({summary})", icons::CHECK)
-            }
-            Self::ExcelToPowerQueryTable => {
-                format!("{} Copied Power Query #table ({summary})", icons::CHECK)
-            }
-            Self::DaxPrettify => {
-                format!("{} Copied formatted DAX ({summary})", icons::CHECK)
-            }
-            Self::DaxExtractRefs => {
-                format!("{} Copied DAX references ({summary})", icons::CHECK)
-            }
-            Self::DaxWrapDefineEvaluate => {
-                format!("{} Copied DAX EVALUATE query ({summary})", icons::CHECK)
-            }
-            Self::PowerQueryPrettify => {
-                format!("{} Copied formatted Power Query ({summary})", icons::CHECK)
-            }
-            Self::PowerQuerySanitizeSources => {
-                format!("{} Copied sanitized Power Query ({summary})", icons::CHECK)
-            }
-            Self::PowerQueryStepOutline => {
-                format!(
-                    "{} Copied Power Query step outline ({summary})",
-                    icons::CHECK
-                )
-            }
-            Self::QuotePathForShell => {
-                format!("{} Copied shell-quoted path ({summary})", icons::CHECK)
-            }
-            _ => self.toast_success(),
-        }
+        let Some(subject) = self.toast_subject() else {
+            return self.toast_success();
+        };
+        let toasts = &crate::i18n::current().transform_toasts;
+        format!(
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::fmt2(&toasts.copied_summary_template, subject, summary)
+        )
     }
 
     /// Executes the transformation and returns both the output text and an optional action summary.
@@ -630,66 +591,39 @@ impl TextTransform {
                 input,
                 crate::platform::DEFAULT_SHELL_PATH_STYLE,
             )),
-            other => Ok(TransformOutput {
-                text: other.apply(input)?,
-                summary: None,
-            }),
+            Self::StripFormatting => Ok(TransformOutput::text(strip_source_formatting(input))),
+            Self::UnwrapLines => Ok(TransformOutput::text(unwrap_lines(input))),
+            Self::CollapseWhitespace => Ok(TransformOutput::text(collapse_whitespace(input))),
+            Self::Uppercase => Ok(TransformOutput::text(input.to_uppercase())),
+            Self::Lowercase => Ok(TransformOutput::text(input.to_lowercase())),
+            Self::TitleCase => Ok(TransformOutput::text(to_title_case(input))),
+            Self::CamelCase => Ok(TransformOutput::text(to_camel_case(input))),
+            Self::SnakeCase => Ok(TransformOutput::text(to_snake_case(input))),
+            Self::KebabCase => Ok(TransformOutput::text(to_kebab_case(input))),
+            Self::SortLinesAsc => Ok(TransformOutput::text(sort_lines_asc(input))),
+            Self::DeduplicateLines => Ok(TransformOutput::text(deduplicate_lines(input))),
+            Self::RemoveEmptyLines => Ok(TransformOutput::text(remove_empty_lines(input))),
+            Self::JoinWithComma => Ok(TransformOutput::text(join_with_comma(input))),
+            Self::JoinWithSemicolon => Ok(TransformOutput::text(join_with_semicolon(input))),
+            Self::JsonPrettify => crate::code::format_json(input)
+                .ok_or(TransformError::InvalidJson)
+                .map(TransformOutput::text),
+            Self::JsonMinify => json_minify(input).map(TransformOutput::text),
+            Self::Base64Encode => Ok(TransformOutput::text(base64_encode(input.as_bytes()))),
+            Self::Base64Decode => {
+                let bytes = base64_decode(input.trim())?;
+                String::from_utf8(bytes)
+                    .map(TransformOutput::text)
+                    .map_err(|_| TransformError::InvalidUtf8)
+            }
+            Self::StripTrackingParams => {
+                strip_url_tracking_params(input).map(TransformOutput::text)
+            }
         }
     }
 
     /// Executes the transformation on the provided input text.
     pub(crate) fn apply(self, input: &str) -> Result<String, TransformError> {
-        match self {
-            Self::PrepareCodeForAi => Ok(prepare_code_for_ai_detailed(input).text),
-            Self::PrepareLogForAi => Ok(prepare_log_for_ai_detailed(input).text),
-            Self::PrepareTableForAi => prepare_table_for_ai_detailed(input).map(|o| o.text),
-            Self::AddLineNumbers => Ok(add_line_numbers_detailed(input).text),
-            Self::ExcelTranspose => excel_transpose_detailed(input).map(|o| o.text),
-            Self::ExcelTrimCleanCells => excel_trim_clean_cells_detailed(input).map(|o| o.text),
-            Self::ExcelDeduplicateRows => excel_deduplicate_rows_detailed(input).map(|o| o.text),
-            Self::ListToExcelColumn => list_to_excel_column_detailed(input).map(|o| o.text),
-            Self::ListToExcelRow => list_to_excel_row_detailed(input).map(|o| o.text),
-            Self::MarkdownTableToExcel => markdown_table_to_excel_detailed(input).map(|o| o.text),
-            Self::ExcelToPowerQueryTable => {
-                excel_to_power_query_table_detailed(input).map(|o| o.text)
-            }
-            Self::DaxPrettify => Ok(dax_prettify_detailed(input).text),
-            Self::DaxExtractRefs => dax_extract_refs_detailed(input).map(|o| o.text),
-            Self::DaxWrapDefineEvaluate => dax_wrap_define_evaluate_detailed(input).map(|o| o.text),
-            Self::PowerQueryPrettify => Ok(power_query_prettify_detailed(input).text),
-            Self::PowerQuerySanitizeSources => {
-                Ok(power_query_sanitize_sources_detailed(input).text)
-            }
-            Self::PowerQueryStepOutline => power_query_step_outline_detailed(input).map(|o| o.text),
-            Self::StripFormatting => Ok(strip_source_formatting(input)),
-            Self::UnwrapLines => Ok(unwrap_lines(input)),
-            Self::CollapseWhitespace => Ok(collapse_whitespace(input)),
-            Self::Uppercase => Ok(input.to_uppercase()),
-            Self::Lowercase => Ok(input.to_lowercase()),
-            Self::TitleCase => Ok(to_title_case(input)),
-            Self::CamelCase => Ok(to_camel_case(input)),
-            Self::SnakeCase => Ok(to_snake_case(input)),
-            Self::KebabCase => Ok(to_kebab_case(input)),
-            Self::SortLinesAsc => Ok(sort_lines_asc(input)),
-            Self::DeduplicateLines => Ok(deduplicate_lines(input)),
-            Self::RemoveEmptyLines => Ok(remove_empty_lines(input)),
-            Self::JoinWithComma => Ok(join_with_comma(input)),
-            Self::JoinWithSemicolon => Ok(join_with_semicolon(input)),
-            Self::JsonPrettify => {
-                crate::code::format_json(input).ok_or(TransformError::InvalidJson)
-            }
-            Self::JsonMinify => json_minify(input),
-            Self::Base64Encode => Ok(base64_encode(input.as_bytes())),
-            Self::Base64Decode => {
-                let bytes = base64_decode(input.trim())?;
-                String::from_utf8(bytes).map_err(|_| TransformError::InvalidUtf8)
-            }
-            Self::QuotePathForShell => Ok(quote_paths_for_shell_detailed(
-                input,
-                crate::platform::DEFAULT_SHELL_PATH_STYLE,
-            )
-            .text),
-            Self::StripTrackingParams => strip_url_tracking_params(input),
-        }
+        self.apply_with_summary(input).map(|output| output.text)
     }
 }

@@ -796,6 +796,7 @@
   },
   "transform_toasts": {
     "copied_template": "Copied {0} to clipboard!",
+    "copied_summary_template": "Copied {0} ({1})",
     "remove_empty_lines": "Copied text without empty lines!",
     "prepare_code_for_ai": "AI-ready code block",
     "prepare_log_for_ai": "AI-ready log block",

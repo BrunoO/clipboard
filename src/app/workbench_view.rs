@@ -442,9 +442,7 @@ impl ClipboardApp {
         }
     }
     fn render_workbench_source_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let frame = egui::Frame::new()
-            .fill(crate::theme::card_fill(is_dark, false))
-            .stroke(crate::theme::card_stroke(is_dark, false))
+        let frame = crate::theme::card_frame(is_dark)
             .corner_radius(6)
             .inner_margin(egui::Margin::symmetric(8, 5));
 
@@ -572,9 +570,7 @@ impl ClipboardApp {
     fn render_workbench_catalog(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         self.workbench.refresh_applicability(&self.script_registry);
 
-        let frame = egui::Frame::new()
-            .fill(crate::theme::card_fill(is_dark, false))
-            .stroke(crate::theme::card_stroke(is_dark, false))
+        let frame = crate::theme::card_frame(is_dark)
             .corner_radius(8)
             .inner_margin(egui::Margin::same(8));
 
@@ -1265,9 +1261,7 @@ impl ClipboardApp {
     }
 
     fn render_workbench_output(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
-        let frame = egui::Frame::new()
-            .fill(crate::theme::card_fill(is_dark, false))
-            .stroke(crate::theme::card_stroke(is_dark, false))
+        let frame = crate::theme::card_frame(is_dark)
             .corner_radius(8)
             .inner_margin(egui::Margin::same(8));
 
@@ -1574,9 +1568,7 @@ impl ClipboardApp {
     }
 
     fn render_workbench_steps(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let frame = egui::Frame::new()
-            .fill(crate::theme::card_fill(is_dark, false))
-            .stroke(crate::theme::card_stroke(is_dark, false))
+        let frame = crate::theme::card_frame(is_dark)
             .corner_radius(8)
             .inner_margin(egui::Margin::same(8));
 

@@ -8,15 +8,7 @@ impl ClipboardApp {
         is_dark: bool,
         add_contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> R {
-        let fill = crate::theme::card_fill(is_dark, false);
-        let stroke = crate::theme::card_stroke(is_dark, false);
-        let shadow = crate::theme::card_shadow(is_dark, false);
-
-        egui::Frame::group(ui.style())
-            .corner_radius(crate::theme::card_rounding())
-            .fill(fill)
-            .stroke(stroke)
-            .shadow(shadow)
+        crate::theme::card_frame(is_dark)
             .inner_margin(12)
             .show(ui, add_contents)
             .inner
