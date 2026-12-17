@@ -1356,36 +1356,14 @@ mod tests {
     fn make_text_item(content: &str) -> ClipboardItem {
         ClipboardItem {
             id: 1,
-            kind: ItemKind::Text,
-            content: content.to_string(),
-            width: None,
-            height: None,
-            created_at: "2026-01-01".to_string(),
-            embedded_colors: vec![],
-            file_refs: Vec::new(),
-            label: None,
-            notes: None,
-            is_pinned: false,
-            is_excel: false,
-            ..Default::default()
+            ..crate::test_support::text_item(content)
         }
     }
 
     fn make_image_item(width: u32, height: u32) -> ClipboardItem {
         ClipboardItem {
             id: 2,
-            kind: ItemKind::Image,
-            content: format!("[Image {width}x{height}]"),
-            width: Some(width),
-            height: Some(height),
-            created_at: "2026-01-01".to_string(),
-            embedded_colors: vec![],
-            file_refs: Vec::new(),
-            label: None,
-            notes: None,
-            is_pinned: false,
-            is_excel: false,
-            ..Default::default()
+            ..crate::test_support::image_item(width, height)
         }
     }
 

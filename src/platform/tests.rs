@@ -347,18 +347,8 @@ fn test_discover_windows_shell_history_sources() {
 fn test_item(kind: crate::db::ItemKind, content: &str) -> crate::db::ClipboardItem {
     crate::db::ClipboardItem {
         id: 1,
-        kind,
-        content: content.to_string(),
-        width: None,
-        height: None,
         created_at: "2026-12-01 20:45:00".to_string(),
-        embedded_colors: Vec::new(),
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
+        ..crate::test_support::item(kind, content)
     }
 }
 

@@ -3413,22 +3413,12 @@ mod tests {
     ) -> ClipboardItem {
         ClipboardItem {
             id: 1,
-            kind: ItemKind::Image,
             content: String::new(),
-            width: Some(100),
-            height: Some(100),
             created_at: String::new(),
-            embedded_colors: Vec::new(),
-            file_refs: Vec::new(),
-            label: None,
-            notes: None,
-            is_pinned: false,
-            is_excel: false,
             ocr_text: ocr_text.map(str::to_string),
             ocr_looks_secret,
             qr_payloads,
-            source_app: None,
-            source_app_id: None,
+            ..crate::test_support::image_item(100, 100)
         }
     }
 
@@ -3586,36 +3576,34 @@ mod tests {
         let items = [
             ClipboardItem {
                 id: 1,
-                kind: ItemKind::Url,
-                content: "https://example.com/very/long/path/with/query?foo=bar&baz=qux"
-                    .to_string(),
                 notes: Some("Bookmark note".to_string()),
-                ..Default::default()
+                ..crate::test_support::item(
+                    ItemKind::Url,
+                    "https://example.com/very/long/path/with/query?foo=bar&baz=qux",
+                )
             },
             ClipboardItem {
                 id: 2,
-                kind: ItemKind::Color,
-                content: "#3B82F6".to_string(),
-                ..Default::default()
+                ..crate::test_support::item(ItemKind::Color, "#3B82F6")
             },
             ClipboardItem {
                 id: 3,
-                kind: ItemKind::Secret,
-                content: "super-secret-api-token-12345".to_string(),
-                ..Default::default()
+                ..crate::test_support::item(ItemKind::Secret, "super-secret-api-token-12345")
             },
             ClipboardItem {
                 id: 4,
-                kind: ItemKind::Code,
-                content: "{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6}".to_string(),
-                ..Default::default()
+                ..crate::test_support::item(
+                    ItemKind::Code,
+                    "{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6}",
+                )
             },
             ClipboardItem {
                 id: 5,
-                kind: ItemKind::Text,
-                content: "Line 1 #ff0000\nLine 2 #00ff00\nLine 3 #0000ff\nLine 4".to_string(),
                 notes: Some("Extra note line".to_string()),
-                ..Default::default()
+                ..crate::test_support::item(
+                    ItemKind::Text,
+                    "Line 1 #ff0000\nLine 2 #00ff00\nLine 3 #0000ff\nLine 4",
+                )
             },
         ];
 
@@ -3637,11 +3625,9 @@ mod tests {
         let db = crate::db::Database::open(&db_path, "test_key_0123456789abcdef").unwrap();
         let item = ClipboardItem {
             id: 42,
-            kind: ItemKind::Url,
-            content: "https://example.com/some/path?x=1".to_string(),
             is_pinned: true,
             label: Some("Docs".to_string()),
-            ..Default::default()
+            ..crate::test_support::item(ItemKind::Url, "https://example.com/some/path?x=1")
         };
 
         let measure_card = |is_selected: bool| -> f32 {
@@ -3729,13 +3715,10 @@ mod tests {
                 .expect("test db");
         let item = ClipboardItem {
             id: 42,
-            kind: ItemKind::Image,
             created_at: "2026-12-15T10:00:00".to_string(),
-            width: Some(282),
-            height: Some(185),
             ocr_text: Some("General OG OpenLab Grenoble Teams and channels".to_string()),
             source_app: Some("SnippingTool.exe".to_string()),
-            ..Default::default()
+            ..crate::test_support::image_item(282, 185)
         };
 
         let measure = |show_action_bar: bool| -> egui::Rect {
@@ -3846,10 +3829,11 @@ mod tests {
 
         let item = ClipboardItem {
             id: 1,
-            kind: ItemKind::Url,
-            content: "https://example.com/a-long-url-for-header-width-testing".to_string(),
             created_at: "2026-12-15 10:00:00".to_string(),
-            ..Default::default()
+            ..crate::test_support::item(
+                ItemKind::Url,
+                "https://example.com/a-long-url-for-header-width-testing",
+            )
         };
         let now = jiff::civil::date(2026, 12, 15).at(10, 3, 0, 0);
 

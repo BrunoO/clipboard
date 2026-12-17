@@ -1792,12 +1792,10 @@ fn test_clear_forget_and_reset_image_index() {
 fn test_clipboard_item_debug_redacts_secret_and_derived_text() {
     let secret = ClipboardItem {
         id: 1,
-        kind: ItemKind::Secret,
-        content: "super-secret-password-value".to_string(),
         ocr_text: Some("sensitive ocr text".to_string()),
         ocr_looks_secret: true,
         qr_payloads: vec!["https://private.example/token".to_string()],
-        ..Default::default()
+        ..crate::test_support::item(ItemKind::Secret, "super-secret-password-value")
     };
     let rendered = format!("{secret:?}");
     assert!(!rendered.contains("super-secret-password-value"));

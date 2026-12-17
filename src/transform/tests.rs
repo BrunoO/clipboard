@@ -150,21 +150,7 @@ fn test_strip_url_tracking_params() {
 
 #[test]
 fn test_text_transform_execution() {
-    let json_item = ClipboardItem {
-        id: 5,
-        kind: ItemKind::Code,
-        content: "{\"name\":\"alice\",\"age\":30}".to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let json_item = crate::test_support::item(ItemKind::Code, "{\"name\":\"alice\",\"age\":30}");
 
     assert!(TextTransform::JsonPrettify.applies_to(&json_item));
     let pretty = TextTransform::JsonPrettify
@@ -178,72 +164,16 @@ fn test_text_transform_execution() {
 
 #[test]
 fn test_has_strippable_formatting_detection() {
-    let clean_item = ClipboardItem {
-        id: 1,
-        kind: ItemKind::Text,
-        content: "Plain unformatted text".to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let clean_item = crate::test_support::text_item("Plain unformatted text");
     assert!(!has_strippable_formatting(&clean_item));
 
-    let ansi_item = ClipboardItem {
-        id: 2,
-        kind: ItemKind::Text,
-        content: "\x1b[32mOK\x1b[0m".to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let ansi_item = crate::test_support::text_item("\x1b[32mOK\x1b[0m");
     assert!(has_strippable_formatting(&ansi_item));
 
-    let html_item = ClipboardItem {
-        id: 3,
-        kind: ItemKind::Text,
-        content: "<p>Hello</p>".to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let html_item = crate::test_support::text_item("<p>Hello</p>");
     assert!(has_strippable_formatting(&html_item));
 
-    let image_item = ClipboardItem {
-        id: 4,
-        kind: ItemKind::Image,
-        content: String::new(),
-        width: Some(100),
-        height: Some(100),
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let image_item = crate::test_support::image_item(100, 100);
     assert!(!has_strippable_formatting(&image_item));
 }
 
@@ -364,21 +294,7 @@ fn test_prepare_table_for_ai_tsv_csv_semicolon_and_invalid() {
 
 #[test]
 fn test_ai_presets_applicability() {
-    let make_item = |kind: ItemKind, content: &str| ClipboardItem {
-        id: 10,
-        kind,
-        content: content.to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let make_item = crate::test_support::item;
 
     let single_line = make_item(ItemKind::Text, "hello world");
     assert!(TextTransform::PrepareCodeForAi.applies_to(&single_line));
@@ -484,21 +400,7 @@ fn test_quote_path_for_shell_posix_and_windows() {
 
 #[test]
 fn test_quote_path_for_shell_applicability() {
-    let make_item = |content: &str| ClipboardItem {
-        id: 20,
-        kind: ItemKind::Text,
-        content: content.to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let make_item = crate::test_support::text_item;
 
     assert!(TextTransform::QuotePathForShell.applies_to(&make_item("/Users/alice/my file.txt")));
     assert!(TextTransform::QuotePathForShell.applies_to(&make_item("~/Documents/notes.md")));
@@ -534,21 +436,7 @@ fn test_add_line_numbers_alignment_empty_lines_and_applicability() {
     assert!(ten_out.starts_with(" 1: line 1\n 2: line 2\n"));
     assert!(ten_out.ends_with("\n10: line 10"));
 
-    let single_item = ClipboardItem {
-        id: 30,
-        kind: ItemKind::Text,
-        content: "single line".to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let single_item = crate::test_support::text_item("single line");
     assert!(!TextTransform::AddLineNumbers.applies_to(&single_item));
 
     let multi_item = ClipboardItem {
@@ -623,21 +511,7 @@ fn test_list_and_markdown_table_to_excel() {
 
 #[test]
 fn test_excel_single_column_applicability_uses_is_excel_flag() {
-    let make_item = |content: &str, is_excel: bool| ClipboardItem {
-        id: 40,
-        kind: ItemKind::Text,
-        content: content.to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel,
-        ..Default::default()
-    };
+    let make_item = crate::test_support::excel_item;
 
     let plain_col = make_item("100\n200\n300", false);
     assert!(!TextTransform::ExcelTranspose.applies_to(&plain_col));
@@ -661,19 +535,8 @@ fn test_excel_single_column_applicability_uses_is_excel_flag() {
 #[test]
 fn test_extract_form_mode_preserves_empty_values_across_sources() {
     let make_item = |kind: ItemKind, content: &str, is_excel: bool| ClipboardItem {
-        id: 41,
-        kind,
-        content: content.to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
         is_excel,
-        ..Default::default()
+        ..crate::test_support::item(kind, content)
     };
 
     // 6-column Excel row with an empty cell in column 4
@@ -740,21 +603,7 @@ fn test_extract_form_mode_preserves_empty_values_across_sources() {
 
 #[test]
 fn test_list_to_excel_rejects_prose_code_and_urls() {
-    let make_item = |kind: ItemKind, content: &str| ClipboardItem {
-        id: 42,
-        kind,
-        content: content.to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-01-01".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    };
+    let make_item = crate::test_support::item;
 
     // Ordinary prose with a comma should not trigger List -> Excel
     let prose_comma = make_item(ItemKind::Text, "Hello, how are you doing today?");
@@ -851,21 +700,7 @@ fn test_dax_extract_refs_separates_columns_and_measures() {
 }
 
 fn make_powerbi_item(content: &str) -> ClipboardItem {
-    ClipboardItem {
-        id: 42,
-        kind: ItemKind::Text,
-        content: content.to_string(),
-        width: None,
-        height: None,
-        created_at: "2026-12-10".to_string(),
-        embedded_colors: vec![],
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ..Default::default()
-    }
+    crate::test_support::text_item(content)
 }
 
 #[test]

@@ -732,22 +732,8 @@ fn test_quick_transform_payload_respects_entry_types_and_bypasses_applies_to() {
     // 3. File reference entries are rejected cleanly.
     let files_item = crate::db::ClipboardItem {
         id: 999,
-        kind: crate::db::ItemKind::Files,
-        content: "[]".to_string(),
-        width: None,
-        height: None,
         created_at: String::new(),
-        embedded_colors: Vec::new(),
-        file_refs: Vec::new(),
-        label: None,
-        notes: None,
-        is_pinned: false,
-        is_excel: false,
-        ocr_text: None,
-        ocr_looks_secret: false,
-        qr_payloads: Vec::new(),
-        source_app: None,
-        source_app_id: None,
+        ..crate::test_support::item(crate::db::ItemKind::Files, "[]")
     };
     assert!(app.build_quick_transform_payload(&files_item).is_err());
 

@@ -1171,18 +1171,8 @@ mod tests {
     fn sample_item(id: i64, kind: ItemKind, content: &str) -> ClipboardItem {
         ClipboardItem {
             id,
-            kind,
-            content: content.to_string(),
-            width: None,
-            height: None,
             created_at: "2026-12-02 12:00:00".to_string(),
-            embedded_colors: Vec::new(),
-            file_refs: Vec::new(),
-            label: None,
-            notes: None,
-            is_pinned: false,
-            is_excel: false,
-            ..Default::default()
+            ..crate::test_support::item(kind, content)
         }
     }
 

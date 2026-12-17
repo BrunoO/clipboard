@@ -21,6 +21,8 @@ mod script;
 mod secret;
 mod settings;
 mod shell_history;
+#[cfg(test)]
+mod test_support;
 mod theme;
 mod transform;
 mod tray;

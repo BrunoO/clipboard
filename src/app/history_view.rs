@@ -983,18 +983,11 @@ mod tests {
 
         let item = crate::db::ClipboardItem {
             id: 1,
-            kind: crate::db::ItemKind::Url,
-            content: "https://github.com/BrunoO/clipboard".to_string(),
-            width: None,
-            height: None,
             created_at: "2026-11-27 00:35:34".to_string(),
-            embedded_colors: Vec::new(),
-            file_refs: Vec::new(),
-            label: None,
-            notes: None,
-            is_pinned: false,
-            is_excel: false,
-            ..Default::default()
+            ..crate::test_support::item(
+                crate::db::ItemKind::Url,
+                "https://github.com/BrunoO/clipboard",
+            )
         };
 
         let render_at_width = |width: f32, is_selected: bool| {

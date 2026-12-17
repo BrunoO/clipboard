@@ -1876,9 +1876,7 @@ mod tests {
         let (mut app, _notify_tx, _dir) = crate::app::tests::test_app_with_channels();
         let item = crate::db::ClipboardItem {
             id: 1,
-            kind: crate::db::ItemKind::Text,
-            content: "alpha beta alpha".to_string(),
-            ..Default::default()
+            ..crate::test_support::text_item("alpha beta alpha")
         };
         app.workbench.load_item(&item, false);
         app.workbench.open_find_replace();
@@ -1948,9 +1946,7 @@ mod tests {
         let (mut app, _notify_tx, _dir) = crate::app::tests::test_app_with_channels();
         let item = crate::db::ClipboardItem {
             id: 1,
-            kind: crate::db::ItemKind::Text,
-            content: "alpha beta alpha".to_string(),
-            ..Default::default()
+            ..crate::test_support::text_item("alpha beta alpha")
         };
         app.workbench.load_item(&item, false);
         app.workbench.open_find_replace();
