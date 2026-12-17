@@ -160,7 +160,7 @@ impl ClipboardApp {
                     sw: 0,
                     se: r_radius,
                 },
-                egui::Color32::from_gray(245),
+                crate::theme::color_swatch_checker_base(),
             );
 
             let cell = (rect.height() / 4.0).clamp(3.0, 6.0);
@@ -169,8 +169,8 @@ impl ClipboardApp {
                 right_rect.min + egui::vec2(cell, cell),
                 egui::vec2(cell, cell),
             );
-            painter.rect_filled(q_top_left, 0, egui::Color32::from_gray(190));
-            painter.rect_filled(q_mid, 0, egui::Color32::from_gray(190));
+            painter.rect_filled(q_top_left, 0, crate::theme::color_swatch_checker_cell());
+            painter.rect_filled(q_mid, 0, crate::theme::color_swatch_checker_cell());
 
             // Alpha overlay on right half
             painter.rect_filled(

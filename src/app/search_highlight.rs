@@ -818,18 +818,11 @@ struct InvisiblePalette {
 
 impl InvisiblePalette {
     const fn for_theme(is_dark: bool) -> Self {
-        if is_dark {
-            Self {
-                subtle_fg: egui::Color32::from_rgb(138, 152, 174),
-                warn_text: egui::Color32::from_rgb(255, 196, 92),
-                warn_fill: egui::Color32::from_rgb(66, 48, 18),
-            }
-        } else {
-            Self {
-                subtle_fg: egui::Color32::from_rgb(96, 108, 126),
-                warn_text: egui::Color32::from_rgb(148, 66, 0),
-                warn_fill: egui::Color32::from_rgb(255, 238, 204),
-            }
+        let (subtle_fg, warn_text, warn_fill) = crate::theme::invisible_chars_palette(is_dark);
+        Self {
+            subtle_fg,
+            warn_text,
+            warn_fill,
         }
     }
 }

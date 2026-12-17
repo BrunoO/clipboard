@@ -537,11 +537,7 @@ impl ClipboardApp {
             return;
         };
         let wrap = self.quick_look.wrap_code;
-        let code_bg = if is_dark {
-            egui::Color32::from_rgb(24, 25, 32)
-        } else {
-            egui::Color32::from_rgb(244, 244, 248)
-        };
+        let code_bg = crate::theme::quick_look_code_bg(is_dark);
         let display_text = cached.formatted_text.as_deref().unwrap_or(&item.content);
 
         egui::Frame::new()
@@ -904,16 +900,8 @@ impl ClipboardApp {
         let total_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
         let shown_rows = total_rows.min(MAX_PREVIEW_TABLE_ROWS);
         let shown_cols = total_cols.min(MAX_PREVIEW_TABLE_COLS);
-        let header_bg = if is_dark {
-            egui::Color32::from_rgb(34, 42, 54)
-        } else {
-            egui::Color32::from_rgb(232, 238, 248)
-        };
-        let table_bg = if is_dark {
-            egui::Color32::from_rgb(26, 27, 32)
-        } else {
-            egui::Color32::WHITE
-        };
+        let header_bg = crate::theme::quick_look_table_header_bg(is_dark);
+        let table_bg = crate::theme::quick_look_table_bg(is_dark);
 
         egui::Frame::new()
             .corner_radius(6)
@@ -1026,11 +1014,7 @@ impl ClipboardApp {
         let texture = self.texture_cache.get_or_load(item.id, &self.db, ctx);
         egui::Frame::new()
             .corner_radius(6)
-            .fill(if is_dark {
-                egui::Color32::from_rgb(20, 20, 24)
-            } else {
-                egui::Color32::from_rgb(238, 240, 245)
-            })
+            .fill(crate::theme::preview_stage_fill(is_dark))
             .stroke(crate::theme::card_stroke(is_dark, false))
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {

@@ -109,17 +109,17 @@ impl ClipboardApp {
             p.circle_filled(
                 egui::pos2(dot_rect.min.x + 4.0, cy),
                 r,
-                egui::Color32::from_rgb(255, 95, 86),
+                crate::theme::window_control_close_color(),
             );
             p.circle_filled(
                 egui::pos2(dot_rect.min.x + 15.0, cy),
                 r,
-                egui::Color32::from_rgb(255, 189, 46),
+                crate::theme::window_control_minimize_color(),
             );
             p.circle_filled(
                 egui::pos2(dot_rect.min.x + 26.0, cy),
                 r,
-                egui::Color32::from_rgb(39, 201, 63),
+                crate::theme::window_control_zoom_color(),
             );
 
             ui.add_space(4.0);
@@ -191,16 +191,11 @@ impl ClipboardApp {
         let mut action = ItemAction::None;
 
         let canvas_fill = crate::theme::code_card_fill(is_dark);
-        let canvas_stroke = if is_dark {
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(45, 48, 58))
-        } else {
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(218, 220, 228))
-        };
 
         egui::Frame::canvas(ui.style())
             .corner_radius(6)
             .fill(canvas_fill)
-            .stroke(canvas_stroke)
+            .stroke(crate::theme::code_card_stroke(is_dark))
             .inner_margin(egui::Margin {
                 left: 8,
                 right: 8,
@@ -211,11 +206,7 @@ impl ClipboardApp {
                 action = Self::render_code_header_bar(ui, item, lang, is_dark);
 
                 ui.add_space(3.0);
-                let sep_color = if is_dark {
-                    egui::Color32::from_rgb(38, 40, 48)
-                } else {
-                    egui::Color32::from_rgb(228, 230, 236)
-                };
+                let sep_color = crate::theme::code_card_separator_color(is_dark);
                 let (sep_rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 1.0),
                     egui::Sense::hover(),

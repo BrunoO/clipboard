@@ -836,6 +836,108 @@ pub(crate) const fn code_canvas_bg(is_dark: bool) -> Color32 {
     }
 }
 
+/// Border stroke for the code card canvas.
+#[must_use]
+pub(crate) fn code_card_stroke(is_dark: bool) -> Stroke {
+    Stroke::new(
+        1.0_f32,
+        if is_dark {
+            Color32::from_rgb(45, 48, 58)
+        } else {
+            Color32::from_rgb(218, 220, 228)
+        },
+    )
+}
+
+/// Divider color between a code card header and its content.
+#[must_use]
+pub(crate) const fn code_card_separator_color(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(38, 40, 48)
+    } else {
+        Color32::from_rgb(228, 230, 236)
+    }
+}
+
+/// Decorative window-control dot color: close.
+#[must_use]
+pub(crate) const fn window_control_close_color() -> Color32 {
+    Color32::from_rgb(255, 95, 86)
+}
+
+/// Decorative window-control dot color: minimize.
+#[must_use]
+pub(crate) const fn window_control_minimize_color() -> Color32 {
+    Color32::from_rgb(255, 189, 46)
+}
+
+/// Decorative window-control dot color: zoom.
+#[must_use]
+pub(crate) const fn window_control_zoom_color() -> Color32 {
+    Color32::from_rgb(39, 201, 63)
+}
+
+/// Background for the Quick Look code preview.
+#[must_use]
+pub(crate) const fn quick_look_code_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(24, 25, 32)
+    } else {
+        Color32::from_rgb(244, 244, 248)
+    }
+}
+
+/// Header row background for the Quick Look table preview.
+#[must_use]
+pub(crate) const fn quick_look_table_header_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(34, 42, 54)
+    } else {
+        Color32::from_rgb(232, 238, 248)
+    }
+}
+
+/// Body background for the Quick Look table preview.
+#[must_use]
+pub(crate) const fn quick_look_table_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(26, 27, 32)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Foreground/background palette for invisible-character markers in previews.
+/// Returns `(subtle_fg, warn_text, warn_fill)`.
+#[must_use]
+pub(crate) const fn invisible_chars_palette(is_dark: bool) -> (Color32, Color32, Color32) {
+    if is_dark {
+        (
+            Color32::from_rgb(138, 152, 174),
+            Color32::from_rgb(255, 196, 92),
+            Color32::from_rgb(66, 48, 18),
+        )
+    } else {
+        (
+            Color32::from_rgb(96, 108, 126),
+            Color32::from_rgb(148, 66, 0),
+            Color32::from_rgb(255, 238, 204),
+        )
+    }
+}
+
+/// Base fill for the color-swatch transparency checkerboard.
+#[must_use]
+pub(crate) const fn color_swatch_checker_base() -> Color32 {
+    Color32::from_gray(245)
+}
+
+/// Cell accent for the color-swatch transparency checkerboard.
+#[must_use]
+pub(crate) const fn color_swatch_checker_cell() -> Color32 {
+    Color32::from_gray(190)
+}
+
 /// Fill for the empty-state icon halo.
 #[must_use]
 pub(crate) const fn empty_state_halo_fill(is_dark: bool) -> Color32 {
