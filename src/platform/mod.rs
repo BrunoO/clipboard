@@ -295,22 +295,136 @@ pub(crate) const fn is_primary_shortcut_modifier(modifiers: eframe::egui::Modifi
 
 // Re-export moved platform capabilities at the module root so callers keep using `platform::*`.
 
-#[allow(clippy::wildcard_imports)]
-pub(crate) use autostart::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use clipboard_ops::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use drag::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use fonts::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use hotkey_layout::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use paste::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use paths::*;
-#[allow(clippy::wildcard_imports)]
-pub(crate) use window::*;
+#[allow(unused_imports)]
+pub(crate) use autostart::{
+    autostart_path_warning, autostart_status, detect_temporary_exe_warning,
+    format_linux_autostart_desktop, format_macos_launch_agent_plist, format_windows_run_command,
+    is_windows_startup_approved_disabled, set_autostart, write_file_atomically, AutostartStatus,
+    AUTOSTART_ARG,
+};
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::extract_exe_basename;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::is_clipboard_concealed;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::is_windows_rdp_client_exe;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::uipi_should_skip_paste;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::windows_concealed_decision;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::windows_concealed_detected;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::WindowsConcealedMarkers;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::WINDOWS_CONCEALED_DETECT_FORMATS;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::WINDOWS_CONCEALED_EMIT_FORMATS;
+#[cfg(target_os = "windows")]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::WINDOWS_EXCEL_DETECT_FORMATS;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::WINDOWS_RDP_CLIENT_EXES;
+#[allow(unused_imports)]
+pub(crate) use clipboard_ops::{
+    check_clipboard_concealed, clear_clipboard, clipboard_change_token,
+    concealed_marker_limitation, concealed_marker_support, in_self_clipboard_write_settle_window,
+    is_clipboard_excel, log_clipboard_unhandled_diagnostics, mark_clipboard_concealed,
+    rdp_concealed_exemption_supported, read_clipboard_files, read_clipboard_text,
+    record_self_clipboard_write, write_clipboard_files, write_clipboard_image,
+    write_clipboard_text, ClipboardFilesRead, ClipboardTextRead, ConcealedCheck,
+    ConcealedMarkerSupport,
+};
+#[allow(unused_imports)]
+pub(crate) use drag::{
+    build_drag_payload, build_macos_webloc, build_windows_url_shortcut, is_item_draggable,
+    is_native_drag_active, native_drag_supported, rgba_to_cf_dib, rgba_to_cf_dibv5,
+    start_native_drag, suggested_drag_filename, take_native_drag_ended, DragError, DragOutcome,
+    DragPayload, DragPayloadKind,
+};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use fonts::windows_font_candidates;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use fonts::windows_font_candidates_for_weight;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use fonts::windows_mono_font_candidates;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use fonts::windows_symbol_font_candidates;
+#[allow(unused_imports)]
+pub(crate) use fonts::{
+    has_tahoma_font, prefer_pixel_snapped_text, should_auto_semibold,
+    system_font_candidates_for_weight, system_font_scale, system_mono_font_candidates,
+    system_symbol_font_candidates, system_tahoma_font_candidates,
+};
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use hotkey_layout::code_to_windows_oem_vk;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use hotkey_layout::decode_windows_vk_key_scan;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use hotkey_layout::decode_windows_vk_to_char;
+#[cfg(not(target_os = "linux"))]
+#[allow(unused_imports)]
+pub(crate) use hotkey_layout::QuoteHotkeyFallback;
+#[allow(unused_imports)]
+pub(crate) use hotkey_layout::{
+    layout_keycap_label, layout_scancode_keycap_label, quote_key_is_ugrave,
+    resolve_punctuation_key, PunctuationKeyResolution,
+};
+#[allow(unused_imports)]
+pub(crate) use paste::{
+    restore_focus_and_paste, shutdown_paste_worker, submit_paste_next, try_recv_paste_next_outcome,
+    PasteNextJob, PasteNextOutcome, PasteNextPayload,
+};
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use paths::remap_msix_local_app_data_path;
+#[cfg(target_os = "windows")]
+#[allow(unused_imports)]
+pub(crate) use paths::DEFAULT_SHELL_PATH_STYLE;
+#[cfg(not(target_os = "windows"))]
+#[allow(unused_imports)]
+pub(crate) use paths::DEFAULT_SHELL_PATH_STYLE;
+#[allow(unused_imports)]
+pub(crate) use paths::{
+    discover_windows_shell_history_sources, ditto_default_dir, open_directory,
+    resolve_user_visible_path, shell_history_description, shell_history_import_supported,
+    shell_history_sources, ShellPathStyle,
+};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use window::is_app_active;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use window::parse_dwm_accent_abgr;
+#[cfg(any(target_os = "windows", test))]
+#[allow(unused_imports)]
+pub(crate) use window::rgb_to_win32_colorref;
+#[allow(unused_imports)]
+pub(crate) use window::{
+    activate_existing_instance, auto_paste_blocked_warning, capture_active_window,
+    configure_viewport_chrome, configure_wgpu_options, hide_application, hide_window_viewport,
+    is_app_active_state, order_front_main_window, preserve_surface_on_hide, register_main_window,
+    set_repaint_context, set_title_bar_dark_mode, setup_reopen_observer, show_panic_error_dialog,
+    show_startup_error_dialog, system_accent_color, take_reopen_requested,
+    teardown_reopen_observer, wake_hidden_window_for_hotkey, SystemTrayBackend,
+};
 
 #[cfg(test)]
 mod tests;

@@ -1,3 +1,7 @@
+use super::paste::{
+    paste_next_worker_loop, paste_worker_loop, PasteNextExecutor, PasteRequest, PasteWorker,
+};
+use super::window::format_panic_error_dialog_message;
 use super::*;
 
 #[test]
@@ -263,7 +267,7 @@ fn test_should_minimize_on_hide_decision() {
 
 #[test]
 fn test_configure_wgpu_options_defaults() {
-    let backends = super::default_wgpu_backends();
+    let backends = super::window::default_wgpu_backends();
     #[cfg(target_os = "windows")]
     assert_eq!(backends, eframe::wgpu::Backends::DX12);
     #[cfg(not(target_os = "windows"))]

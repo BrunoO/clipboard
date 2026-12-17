@@ -7,10 +7,10 @@ use crate::logging::log_message;
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
-pub(crate) struct PasteRequest {
-    pub(crate) restore_focus: bool,
-    pub(crate) auto_paste: bool,
-    pub(crate) auto_paste_delay_ms: u64,
+pub(super) struct PasteRequest {
+    pub(super) restore_focus: bool,
+    pub(super) auto_paste: bool,
+    pub(super) auto_paste_delay_ms: u64,
 }
 
 fn restore_focus_platform() {
@@ -74,7 +74,7 @@ fn simulate_paste_foreground(
 
 // The sender lives only in `PasteWorker`; shutdown drops it so both the `recv`
 // and `recv_timeout` Disconnected arms below become reachable.
-pub(crate) fn paste_worker_loop(rx: &std::sync::mpsc::Receiver<PasteRequest>) {
+pub(super) fn paste_worker_loop(rx: &std::sync::mpsc::Receiver<PasteRequest>) {
     let mut pending: Option<PasteRequest> = None;
     loop {
         let mut req = if let Some(r) = pending.take() {
@@ -134,13 +134,13 @@ pub(crate) fn paste_worker_loop(rx: &std::sync::mpsc::Receiver<PasteRequest>) {
 /// Owned paste-worker state. Dropping the sender lets the worker exit through
 /// its existing `Disconnected` break path; the join handle is taken exactly once.
 #[derive(Debug)]
-pub(crate) struct PasteWorker {
-    pub(crate) sender: std::sync::Mutex<Option<std::sync::mpsc::Sender<PasteRequest>>>,
-    pub(crate) handle: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+pub(super) struct PasteWorker {
+    pub(super) sender: std::sync::Mutex<Option<std::sync::mpsc::Sender<PasteRequest>>>,
+    pub(super) handle: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl PasteWorker {
-    pub(crate) fn send(&self, request: PasteRequest) {
+    pub(super) fn send(&self, request: PasteRequest) {
         let sender = self
             .sender
             .lock()
@@ -151,7 +151,7 @@ impl PasteWorker {
     }
 
     /// Drops the only sender, then joins the worker so in-flight OS side effects complete.
-    pub(crate) fn shutdown(&self) {
+    pub(super) fn shutdown(&self) {
         let sender = self
             .sender
             .lock()
@@ -263,7 +263,7 @@ impl Drop for PasteNextInFlightGuard {
     }
 }
 
-pub(crate) trait PasteNextExecutor {
+pub(super) trait PasteNextExecutor {
     fn execute_job(&mut self, job: PasteNextJob) -> PasteNextOutcome;
 }
 
@@ -368,7 +368,7 @@ impl PasteNextExecutor for OsPasteNextExecutor {
     }
 }
 
-pub(crate) fn paste_next_worker_loop<E: PasteNextExecutor>(
+pub(super) fn paste_next_worker_loop<E: PasteNextExecutor>(
     rx: &std::sync::mpsc::Receiver<PasteNextJob>,
     outcome_tx: &crossbeam_channel::Sender<PasteNextOutcome>,
     executor: &mut E,

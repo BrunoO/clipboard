@@ -184,7 +184,7 @@ pub(crate) fn show_startup_error_dialog(message: &str) {
     not(any(all(target_os = "windows", not(debug_assertions)), test)),
     allow(dead_code)
 )]
-pub(crate) fn format_panic_error_dialog_message(
+pub(super) fn format_panic_error_dialog_message(
     summary: &str,
     log_path: Option<&std::path::Path>,
 ) -> String {
@@ -246,7 +246,7 @@ pub(crate) fn configure_viewport_chrome(
 /// mouse movement). Defaulting to `DX12` on Windows avoids Vulkan swapchain flicker while
 /// still allowing `WGPU_BACKEND` overrides.
 #[must_use]
-pub(crate) const fn default_wgpu_backends() -> eframe::wgpu::Backends {
+pub(super) const fn default_wgpu_backends() -> eframe::wgpu::Backends {
     #[cfg(target_os = "windows")]
     {
         eframe::wgpu::Backends::DX12
