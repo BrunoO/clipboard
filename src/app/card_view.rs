@@ -120,22 +120,10 @@ impl ClipboardApp {
         is_dark: bool,
     ) -> ItemAction {
         let card = &crate::i18n::current().card;
-        let pill_fill = if is_dark {
-            egui::Color32::from_rgba_unmultiplied(16, 185, 129, 24)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(5, 150, 105, 18)
-        };
-        let pill_stroke = if is_dark {
-            egui::Color32::from_rgba_unmultiplied(52, 211, 153, 60)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(5, 150, 105, 55)
-        };
+        let pill_fill = crate::theme::stat_pill_fill(is_dark);
+        let pill_stroke = crate::theme::stat_pill_stroke(is_dark);
         let label_color = crate::theme::text_secondary(is_dark);
-        let value_color = if is_dark {
-            egui::Color32::from_rgb(110, 231, 183)
-        } else {
-            egui::Color32::from_rgb(4, 120, 87)
-        };
+        let value_color = crate::theme::stat_pill_value_color(is_dark);
 
         let mut job = egui::text::LayoutJob::default();
         job.append(
@@ -1745,11 +1733,7 @@ impl ClipboardApp {
 
         let mut action = ItemAction::None;
 
-        let canvas_fill = if is_dark {
-            egui::Color32::from_rgb(20, 21, 26)
-        } else {
-            egui::Color32::from_rgb(243, 244, 248)
-        };
+        let canvas_fill = crate::theme::code_card_fill(is_dark);
         let canvas_stroke = if is_dark {
             egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(45, 48, 58))
         } else {

@@ -270,11 +270,7 @@ impl ClipboardApp {
         if ui.is_rect_visible(rect) {
             let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
             let radius = rect.height() * 0.5;
-            let off_fill = if is_dark {
-                egui::Color32::from_rgb(66, 66, 72)
-            } else {
-                egui::Color32::from_rgb(198, 198, 206)
-            };
+            let off_fill = crate::theme::toggle_off_fill(is_dark);
             let on_fill = crate::theme::accent_color(is_dark);
             let bg_fill = off_fill.lerp_to_gamma(on_fill, how_on);
 
@@ -490,11 +486,7 @@ impl ClipboardApp {
     }
 
     fn render_settings_sidebar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
-        let sidebar_bg = if is_dark {
-            egui::Color32::from_rgb(26, 26, 29)
-        } else {
-            egui::Color32::from_rgb(235, 235, 242)
-        };
+        let sidebar_bg = crate::theme::sidebar_background(is_dark);
         egui::Panel::left("settings_sidebar")
             .exact_size(SIDEBAR_WIDTH)
             .resizable(false)
@@ -1448,10 +1440,8 @@ impl ClipboardApp {
         let accent = crate::theme::accent_color(is_dark);
         let fill = if accented {
             accent.gamma_multiply(if is_dark { 0.22 } else { 0.12 })
-        } else if is_dark {
-            egui::Color32::from_rgb(56, 56, 62)
         } else {
-            egui::Color32::from_rgb(236, 236, 241)
+            crate::theme::keycap_fill(is_dark)
         };
         let stroke = if accented {
             egui::Stroke::new(1.0, accent.gamma_multiply(0.65))

@@ -288,7 +288,7 @@ impl ClipboardApp {
                         egui::Color32::WHITE,
                     );
                     let confirm_btn =
-                        egui::Button::new(confirm_label).fill(egui::Color32::from_rgb(220, 53, 69));
+                        egui::Button::new(confirm_label).fill(crate::theme::danger_button_fill());
 
                     if ui.add_sized([btn_width, btn_height], confirm_btn).clicked() {
                         confirmed = true;

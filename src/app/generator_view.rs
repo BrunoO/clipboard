@@ -93,11 +93,7 @@ impl ClipboardApp {
             };
 
             egui::Frame::new()
-                .fill(if is_dark {
-                    egui::Color32::from_rgb(20, 21, 26)
-                } else {
-                    egui::Color32::from_rgb(243, 244, 248)
-                })
+                .fill(crate::theme::code_card_fill(is_dark))
                 .stroke(crate::theme::card_stroke(is_dark, true))
                 .corner_radius(6)
                 .inner_margin(egui::Margin::symmetric(12, 10))
@@ -215,10 +211,10 @@ impl ClipboardApp {
         let level = classify_strength(bits);
         let fraction = ((bits / 128.0) as f32).clamp(0.05, 1.0);
         let bar_color = match level {
-            StrengthLevel::Weak => egui::Color32::from_rgb(220, 68, 55),
-            StrengthLevel::Fair => egui::Color32::from_rgb(230, 159, 0),
-            StrengthLevel::Strong => egui::Color32::from_rgb(46, 160, 67),
-            StrengthLevel::VeryStrong => egui::Color32::from_rgb(16, 185, 129),
+            StrengthLevel::Weak => crate::theme::strength_weak_color(),
+            StrengthLevel::Fair => crate::theme::strength_fair_color(),
+            StrengthLevel::Strong => crate::theme::strength_strong_color(),
+            StrengthLevel::VeryStrong => crate::theme::strength_very_strong_color(),
         };
 
         ui.horizontal(|ui| {

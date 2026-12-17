@@ -231,15 +231,9 @@ impl ClipboardApp {
                     ui.set_max_width(320.0);
                     ui.vertical_centered(|ui| {
                         let accent = crate::theme::accent_color(is_dark);
-                        let halo_fill = if is_dark {
-                            egui::Color32::from_rgba_premultiplied(35, 45, 65, 120)
-                        } else {
-                            egui::Color32::from_rgba_premultiplied(225, 238, 255, 200)
-                        };
-
                         egui::Frame::new()
                             .corner_radius(22)
-                            .fill(halo_fill)
+                            .fill(crate::theme::empty_state_halo_fill(is_dark))
                             .stroke(egui::Stroke::new(1.0, accent))
                             .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {

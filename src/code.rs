@@ -1603,11 +1603,7 @@ pub(crate) fn highlight_code(
             )
         }
     };
-    let canvas_bg = if style.visuals.dark_mode {
-        egui::Color32::from_rgb(26, 27, 34)
-    } else {
-        egui::Color32::from_rgb(244, 244, 247)
-    };
+    let canvas_bg = crate::theme::code_canvas_bg(style.visuals.dark_mode);
     for sec in &mut job.sections {
         sec.format.color = crate::theme::ensure_contrast(sec.format.color, canvas_bg, 4.5_f32);
     }
@@ -1626,26 +1622,15 @@ enum PowerBiTokenKind {
 }
 
 const fn powerbi_token_color(kind: PowerBiTokenKind, dark_mode: bool) -> egui::Color32 {
-    if dark_mode {
-        match kind {
-            PowerBiTokenKind::Plain => egui::Color32::from_rgb(220, 224, 234),
-            PowerBiTokenKind::Comment => egui::Color32::from_rgb(132, 144, 162),
-            PowerBiTokenKind::String => egui::Color32::from_rgb(152, 209, 128),
-            PowerBiTokenKind::Keyword => egui::Color32::from_rgb(198, 134, 232),
-            PowerBiTokenKind::Function => egui::Color32::from_rgb(112, 184, 255),
-            PowerBiTokenKind::Reference => egui::Color32::from_rgb(240, 198, 116),
-            PowerBiTokenKind::Number => egui::Color32::from_rgb(242, 160, 110),
-        }
-    } else {
-        match kind {
-            PowerBiTokenKind::Plain => egui::Color32::from_rgb(36, 41, 47),
-            PowerBiTokenKind::Comment => egui::Color32::from_rgb(92, 102, 114),
-            PowerBiTokenKind::String => egui::Color32::from_rgb(18, 112, 54),
-            PowerBiTokenKind::Keyword => egui::Color32::from_rgb(138, 42, 178),
-            PowerBiTokenKind::Function => egui::Color32::from_rgb(10, 92, 186),
-            PowerBiTokenKind::Reference => egui::Color32::from_rgb(156, 86, 8),
-            PowerBiTokenKind::Number => egui::Color32::from_rgb(174, 72, 18),
-        }
+    let palette = crate::theme::powerbi_syntax_colors(dark_mode);
+    match kind {
+        PowerBiTokenKind::Plain => palette.plain,
+        PowerBiTokenKind::Comment => palette.comment,
+        PowerBiTokenKind::String => palette.string,
+        PowerBiTokenKind::Keyword => palette.keyword,
+        PowerBiTokenKind::Function => palette.function,
+        PowerBiTokenKind::Reference => palette.reference,
+        PowerBiTokenKind::Number => palette.number,
     }
 }
 

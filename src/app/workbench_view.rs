@@ -102,11 +102,7 @@ fn build_highlighted_editor_job(
         ..Default::default()
     };
     let active_fill = crate::theme::accent_color(is_dark);
-    let active_text = if is_dark {
-        egui::Color32::from_rgb(12, 16, 22)
-    } else {
-        egui::Color32::WHITE
-    };
+    let active_text = crate::theme::on_accent_text(is_dark);
     let active_format = egui::TextFormat {
         font_id,
         color: active_text,
@@ -1503,11 +1499,7 @@ impl ClipboardApp {
             .filter(|s| !s.show_original)
             .and_then(|s| s.texture.clone());
 
-        let frame_fill = if is_dark {
-            egui::Color32::from_rgb(20, 20, 24)
-        } else {
-            egui::Color32::from_rgb(238, 240, 245)
-        };
+        let frame_fill = crate::theme::preview_stage_fill(is_dark);
         egui::Frame::new()
             .fill(frame_fill)
             .stroke(crate::theme::card_stroke(is_dark, false))

@@ -62,12 +62,8 @@ pub(crate) fn setup_theme(ctx: &egui::Context, is_dark: bool) {
     // High-contrast semantic indicators
     visuals.hyperlink_color = link_color(is_dark);
     visuals.warn_fg_color = warning_color(is_dark);
-    visuals.error_fg_color = Color32::from_rgb(220, 53, 69);
-    visuals.code.bg_color = if is_dark {
-        Color32::from_rgb(26, 27, 34)
-    } else {
-        Color32::from_rgb(244, 244, 247)
-    };
+    visuals.error_fg_color = danger_button_fill();
+    visuals.code.bg_color = code_canvas_bg(is_dark);
 
     // Tune glyph rasterization for crisp stems on standard-DPI (96-DPI / 1440p) monitors:
     // - Keep TrueType hinting enabled
@@ -727,6 +723,214 @@ pub(crate) const fn error_color(is_dark: bool) -> Color32 {
         Color32::from_rgb(255, 110, 110)
     } else {
         Color32::from_rgb(180, 25, 25)
+    }
+}
+
+/// Destructive/danger button fill color.
+#[must_use]
+pub(crate) const fn danger_button_fill() -> Color32 {
+    Color32::from_rgb(220, 53, 69)
+}
+
+/// Success toast background color.
+#[must_use]
+pub(crate) const fn toast_success_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_premultiplied(18, 48, 28, 180)
+    } else {
+        Color32::from_rgba_premultiplied(235, 250, 240, 230)
+    }
+}
+
+/// Warning toast background color.
+#[must_use]
+pub(crate) const fn toast_warning_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_premultiplied(48, 38, 18, 180)
+    } else {
+        Color32::from_rgba_premultiplied(254, 248, 235, 230)
+    }
+}
+
+/// Error toast background color.
+#[must_use]
+pub(crate) const fn toast_error_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_premultiplied(48, 18, 20, 180)
+    } else {
+        Color32::from_rgba_premultiplied(254, 235, 238, 230)
+    }
+}
+
+/// Password strength indicator: weak.
+#[must_use]
+pub(crate) const fn strength_weak_color() -> Color32 {
+    Color32::from_rgb(220, 68, 55)
+}
+
+/// Password strength indicator: fair.
+#[must_use]
+pub(crate) const fn strength_fair_color() -> Color32 {
+    Color32::from_rgb(230, 159, 0)
+}
+
+/// Password strength indicator: strong.
+#[must_use]
+pub(crate) const fn strength_strong_color() -> Color32 {
+    Color32::from_rgb(46, 160, 67)
+}
+
+/// Password strength indicator: very strong.
+#[must_use]
+pub(crate) const fn strength_very_strong_color() -> Color32 {
+    Color32::from_rgb(16, 185, 129)
+}
+
+/// Fill for the stat copy pill.
+#[must_use]
+pub(crate) fn stat_pill_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_unmultiplied(16, 185, 129, 24)
+    } else {
+        Color32::from_rgba_unmultiplied(5, 150, 105, 18)
+    }
+}
+
+/// Border color for the stat copy pill.
+#[must_use]
+pub(crate) fn stat_pill_stroke(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_unmultiplied(52, 211, 153, 60)
+    } else {
+        Color32::from_rgba_unmultiplied(5, 150, 105, 55)
+    }
+}
+
+/// Value text color for the stat copy pill.
+#[must_use]
+pub(crate) const fn stat_pill_value_color(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(110, 231, 183)
+    } else {
+        Color32::from_rgb(4, 120, 87)
+    }
+}
+
+/// Sunken canvas fill for code snippets and monospace output cards.
+#[must_use]
+pub(crate) const fn code_card_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(20, 21, 26)
+    } else {
+        Color32::from_rgb(243, 244, 248)
+    }
+}
+
+/// Syntax-highlighting canvas background used for contrast clamping.
+#[must_use]
+pub(crate) const fn code_canvas_bg(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(26, 27, 34)
+    } else {
+        Color32::from_rgb(244, 244, 247)
+    }
+}
+
+/// Fill for the empty-state icon halo.
+#[must_use]
+pub(crate) const fn empty_state_halo_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_premultiplied(35, 45, 65, 120)
+    } else {
+        Color32::from_rgba_premultiplied(225, 238, 255, 200)
+    }
+}
+
+/// Background fill for the settings sidebar.
+#[must_use]
+pub(crate) const fn sidebar_background(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(26, 26, 29)
+    } else {
+        Color32::from_rgb(235, 235, 242)
+    }
+}
+
+/// Off-state fill for toggle switches.
+#[must_use]
+pub(crate) const fn toggle_off_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(66, 66, 72)
+    } else {
+        Color32::from_rgb(198, 198, 206)
+    }
+}
+
+/// Fill for keyboard shortcut keycap pills.
+#[must_use]
+pub(crate) const fn keycap_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(56, 56, 62)
+    } else {
+        Color32::from_rgb(236, 236, 241)
+    }
+}
+
+/// Foreground text color drawn on top of the brand accent fill.
+#[must_use]
+pub(crate) const fn on_accent_text(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(12, 16, 22)
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Sunken background fill for the workbench image preview stage.
+#[must_use]
+pub(crate) const fn preview_stage_fill(is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgb(20, 20, 24)
+    } else {
+        Color32::from_rgb(238, 240, 245)
+    }
+}
+
+/// Syntax palette for in-tree DAX / Power Query highlighting.
+#[derive(Clone, Copy)]
+pub(crate) struct PowerBiSyntaxColors {
+    pub(crate) plain: Color32,
+    pub(crate) comment: Color32,
+    pub(crate) string: Color32,
+    pub(crate) keyword: Color32,
+    pub(crate) function: Color32,
+    pub(crate) reference: Color32,
+    pub(crate) number: Color32,
+}
+
+/// Returns the DAX / Power Query syntax palette for the active theme.
+#[must_use]
+pub(crate) const fn powerbi_syntax_colors(is_dark: bool) -> PowerBiSyntaxColors {
+    if is_dark {
+        PowerBiSyntaxColors {
+            plain: Color32::from_rgb(220, 224, 234),
+            comment: Color32::from_rgb(132, 144, 162),
+            string: Color32::from_rgb(152, 209, 128),
+            keyword: Color32::from_rgb(198, 134, 232),
+            function: Color32::from_rgb(112, 184, 255),
+            reference: Color32::from_rgb(240, 198, 116),
+            number: Color32::from_rgb(242, 160, 110),
+        }
+    } else {
+        PowerBiSyntaxColors {
+            plain: Color32::from_rgb(36, 41, 47),
+            comment: Color32::from_rgb(92, 102, 114),
+            string: Color32::from_rgb(18, 112, 54),
+            keyword: Color32::from_rgb(138, 42, 178),
+            function: Color32::from_rgb(10, 92, 186),
+            reference: Color32::from_rgb(156, 86, 8),
+            number: Color32::from_rgb(174, 72, 18),
+        }
     }
 }
 

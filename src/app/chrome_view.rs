@@ -847,27 +847,15 @@ impl ClipboardApp {
     ) -> (egui::Color32, egui::Color32, egui::Color32) {
         let (background, accent) = match severity {
             ToastSeverity::Success => (
-                if is_dark {
-                    egui::Color32::from_rgba_premultiplied(18, 48, 28, 180)
-                } else {
-                    egui::Color32::from_rgba_premultiplied(235, 250, 240, 230)
-                },
+                crate::theme::toast_success_bg(is_dark),
                 crate::theme::success_color(is_dark),
             ),
             ToastSeverity::Warning => (
-                if is_dark {
-                    egui::Color32::from_rgba_premultiplied(48, 38, 18, 180)
-                } else {
-                    egui::Color32::from_rgba_premultiplied(254, 248, 235, 230)
-                },
+                crate::theme::toast_warning_bg(is_dark),
                 crate::theme::warning_color(is_dark),
             ),
             ToastSeverity::Error => (
-                if is_dark {
-                    egui::Color32::from_rgba_premultiplied(48, 18, 20, 180)
-                } else {
-                    egui::Color32::from_rgba_premultiplied(254, 235, 238, 230)
-                },
+                crate::theme::toast_error_bg(is_dark),
                 crate::theme::error_color(is_dark),
             ),
         };
