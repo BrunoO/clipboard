@@ -139,345 +139,137 @@ impl std::fmt::Display for TransformError {
 
 impl std::error::Error for TransformError {}
 
-/// Unified descriptor for pure text transformations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TextTransform {
-    // AI & Prompt
-    PrepareCodeForAi,
-    PrepareLogForAi,
-    PrepareTableForAi,
-    AddLineNumbers,
+macro_rules! define_text_transforms {
+    (
+        $(
+            $variant:ident : $id:literal, $category:ident,
+            label($label:ident), tooltip($tooltip:ident), toast($toast:ident)
+        ),* $(,)?
+    ) => {
+        /// Unified descriptor for pure text transformations.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum TextTransform {
+            $( $variant, )*
+        }
 
-    // Excel / Table
-    ExcelTranspose,
-    ExcelTrimCleanCells,
-    ExcelDeduplicateRows,
-    ListToExcelColumn,
-    ListToExcelRow,
-    MarkdownTableToExcel,
-    ExcelToPowerQueryTable,
+        impl TextTransform {
+            /// Complete catalog of all transformations.
+            pub(crate) const ALL: &[Self] = &[ $( Self::$variant, )* ];
 
-    // Power BI (DAX & Power Query)
-    DaxPrettify,
-    DaxExtractRefs,
-    DaxWrapDefineEvaluate,
-    PowerQueryPrettify,
-    PowerQuerySanitizeSources,
-    PowerQueryStepOutline,
+            /// Unique machine identifier for this transform (never localized).
+            #[must_use]
+            pub(crate) const fn id(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $id, )*
+                }
+            }
 
-    // Cleanup
-    StripFormatting,
-    UnwrapLines,
-    CollapseWhitespace,
+            /// Resolves a built-in transform from its stable machine identifier.
+            #[must_use]
+            pub(crate) fn from_id(id: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|t| t.id() == id)
+            }
 
-    // Case
-    Uppercase,
-    Lowercase,
-    TitleCase,
-    CamelCase,
-    SnakeCase,
-    KebabCase,
+            /// User-facing label for this transform.
+            #[must_use]
+            pub(crate) fn label(self) -> &'static str {
+                let tr = &crate::i18n::current().transforms;
+                match self {
+                    $( Self::$variant => &tr.$label, )*
+                }
+            }
 
-    // Lines
-    SortLinesAsc,
-    DeduplicateLines,
-    RemoveEmptyLines,
-    JoinWithComma,
-    JoinWithSemicolon,
+            /// Category for organizing in menus.
+            #[must_use]
+            pub(crate) const fn category(self) -> TransformCategory {
+                match self {
+                    $( Self::$variant => TransformCategory::$category, )*
+                }
+            }
 
-    // Developer & Encode
-    JsonPrettify,
-    JsonMinify,
-    Base64Encode,
-    Base64Decode,
-    QuotePathForShell,
+            /// User-facing tooltip explaining what this transform does.
+            #[must_use]
+            pub(crate) fn tooltip(self) -> &'static str {
+                let tt = &crate::i18n::current().transform_tooltips;
+                if self == Self::QuotePathForShell {
+                    return match crate::platform::DEFAULT_SHELL_PATH_STYLE {
+                        crate::platform::ShellPathStyle::Posix => {
+                            &tt.quote_path_for_shell_posix
+                        }
+                        crate::platform::ShellPathStyle::Windows => {
+                            &tt.quote_path_for_shell_windows
+                        }
+                    };
+                }
+                match self {
+                    $( Self::$variant => &tt.$tooltip, )*
+                }
+            }
 
-    // URL
-    StripTrackingParams,
+            /// Localized toast subject for this transform, or `None` for transforms with a bespoke toast.
+            fn toast_subject(self) -> Option<&'static str> {
+                if self == Self::RemoveEmptyLines {
+                    return None;
+                }
+                let toasts = &crate::i18n::current().transform_toasts;
+                let subject = match self {
+                    $( Self::$variant => &toasts.$toast, )*
+                };
+                Some(subject)
+            }
+        }
+    };
 }
 
-impl TextTransform {
-    /// Complete catalog of all transformations.
-    pub(crate) const ALL: &[Self] = &[
+define_text_transforms!(
         // AI & Prompt
-        Self::PrepareCodeForAi,
-        Self::PrepareLogForAi,
-        Self::PrepareTableForAi,
-        Self::AddLineNumbers,
+        PrepareCodeForAi: "prepare_code_for_ai", AiPrompt, label(prepare_code_for_ai), tooltip(prepare_code_for_ai), toast(prepare_code_for_ai),
+        PrepareLogForAi: "prepare_log_for_ai", AiPrompt, label(prepare_log_for_ai), tooltip(prepare_log_for_ai), toast(prepare_log_for_ai),
+        PrepareTableForAi: "prepare_table_for_ai", AiPrompt, label(prepare_table_for_ai), tooltip(prepare_table_for_ai), toast(prepare_table_for_ai),
+        AddLineNumbers: "add_line_numbers", AiPrompt, label(add_line_numbers), tooltip(add_line_numbers), toast(add_line_numbers),
         // Excel / Table
-        Self::ExcelTranspose,
-        Self::ExcelTrimCleanCells,
-        Self::ExcelDeduplicateRows,
-        Self::ListToExcelColumn,
-        Self::ListToExcelRow,
-        Self::MarkdownTableToExcel,
-        Self::ExcelToPowerQueryTable,
-        // Power BI
-        Self::DaxPrettify,
-        Self::DaxExtractRefs,
-        Self::DaxWrapDefineEvaluate,
-        Self::PowerQueryPrettify,
-        Self::PowerQuerySanitizeSources,
-        Self::PowerQueryStepOutline,
+        ExcelTranspose: "excel_transpose", Excel, label(excel_transpose), tooltip(excel_transpose), toast(excel_transpose),
+        ExcelTrimCleanCells: "excel_trim_clean_cells", Excel, label(excel_trim_clean_cells), tooltip(excel_trim_clean_cells), toast(excel_trim_clean_cells),
+        ExcelDeduplicateRows: "excel_deduplicate_rows", Excel, label(excel_deduplicate_rows), tooltip(excel_deduplicate_rows), toast(excel_deduplicate_rows),
+        ListToExcelColumn: "list_to_excel_column", Excel, label(list_to_excel_column), tooltip(list_to_excel_column), toast(list_to_excel_column),
+        ListToExcelRow: "list_to_excel_row", Excel, label(list_to_excel_row), tooltip(list_to_excel_row), toast(list_to_excel_row),
+        MarkdownTableToExcel: "markdown_table_to_excel", Excel, label(markdown_table_to_excel), tooltip(markdown_table_to_excel), toast(markdown_table_to_excel),
+        ExcelToPowerQueryTable: "excel_to_power_query_table", Excel, label(excel_to_power_query_table), tooltip(excel_to_power_query_table), toast(excel_to_power_query_table),
+        // Power BI (DAX & Power Query)
+        DaxPrettify: "dax_prettify", PowerBi, label(dax_prettify), tooltip(dax_prettify), toast(dax_prettify),
+        DaxExtractRefs: "dax_extract_refs", PowerBi, label(dax_extract_refs), tooltip(dax_extract_refs), toast(dax_extract_refs),
+        DaxWrapDefineEvaluate: "dax_wrap_define_evaluate", PowerBi, label(dax_wrap_define_evaluate), tooltip(dax_wrap_define_evaluate), toast(dax_wrap_define_evaluate),
+        PowerQueryPrettify: "power_query_prettify", PowerBi, label(power_query_prettify), tooltip(power_query_prettify), toast(power_query_prettify),
+        PowerQuerySanitizeSources: "power_query_sanitize_sources", PowerBi, label(power_query_sanitize_sources), tooltip(power_query_sanitize_sources), toast(power_query_sanitize_sources),
+        PowerQueryStepOutline: "power_query_step_outline", PowerBi, label(power_query_step_outline), tooltip(power_query_step_outline), toast(power_query_step_outline),
         // Cleanup
-        Self::StripFormatting,
-        Self::UnwrapLines,
-        Self::CollapseWhitespace,
+        StripFormatting: "strip_formatting", Cleanup, label(strip_formatting), tooltip(strip_formatting), toast(strip_formatting),
+        UnwrapLines: "unwrap_lines", Cleanup, label(unwrap_lines), tooltip(unwrap_lines), toast(unwrap_lines),
+        CollapseWhitespace: "collapse_whitespace", Cleanup, label(collapse_whitespace), tooltip(collapse_whitespace), toast(collapse_whitespace),
         // Case
-        Self::Uppercase,
-        Self::Lowercase,
-        Self::TitleCase,
-        Self::CamelCase,
-        Self::SnakeCase,
-        Self::KebabCase,
+        Uppercase: "uppercase", Case, label(uppercase), tooltip(uppercase), toast(uppercase),
+        Lowercase: "lowercase", Case, label(lowercase), tooltip(lowercase), toast(lowercase),
+        TitleCase: "title_case", Case, label(title_case), tooltip(title_case), toast(title_case),
+        CamelCase: "camel_case", Case, label(camel_case), tooltip(camel_case), toast(camel_case),
+        SnakeCase: "snake_case", Case, label(snake_case), tooltip(snake_case), toast(snake_case),
+        KebabCase: "kebab_case", Case, label(kebab_case), tooltip(kebab_case), toast(kebab_case),
         // Lines
-        Self::SortLinesAsc,
-        Self::DeduplicateLines,
-        Self::RemoveEmptyLines,
-        Self::JoinWithComma,
-        Self::JoinWithSemicolon,
+        SortLinesAsc: "sort_lines_asc", Lines, label(sort_lines_asc), tooltip(sort_lines_asc), toast(sort_lines_asc),
+        DeduplicateLines: "deduplicate_lines", Lines, label(deduplicate_lines), tooltip(deduplicate_lines), toast(deduplicate_lines),
+        RemoveEmptyLines: "remove_empty_lines", Lines, label(remove_empty_lines), tooltip(remove_empty_lines), toast(remove_empty_lines),
+        JoinWithComma: "join_with_comma", Lines, label(join_with_comma), tooltip(join_with_comma), toast(join_with_comma),
+        JoinWithSemicolon: "join_with_semicolon", Lines, label(join_with_semicolon), tooltip(join_with_semicolon), toast(join_with_semicolon),
         // Developer & Encode
-        Self::JsonPrettify,
-        Self::JsonMinify,
-        Self::Base64Encode,
-        Self::Base64Decode,
-        Self::QuotePathForShell,
+        JsonPrettify: "json_prettify", Developer, label(json_prettify), tooltip(json_prettify), toast(json_prettify),
+        JsonMinify: "json_minify", Developer, label(json_minify), tooltip(json_minify), toast(json_minify),
+        Base64Encode: "base64_encode", Developer, label(base64_encode), tooltip(base64_encode), toast(base64_encode),
+        Base64Decode: "base64_decode", Developer, label(base64_decode), tooltip(base64_decode), toast(base64_decode),
+        QuotePathForShell: "quote_path_for_shell", Developer, label(quote_path_for_shell), tooltip(quote_path_for_shell_posix), toast(quote_path_for_shell),
         // URL
-        Self::StripTrackingParams,
-    ];
+        StripTrackingParams: "strip_tracking_params", Url, label(strip_tracking_params), tooltip(strip_tracking_params), toast(strip_tracking_params),
+);
 
-    /// Unique machine identifier for this transform (never localized).
-    #[must_use]
-    pub(crate) const fn id(self) -> &'static str {
-        match self {
-            Self::PrepareCodeForAi => "prepare_code_for_ai",
-            Self::PrepareLogForAi => "prepare_log_for_ai",
-            Self::PrepareTableForAi => "prepare_table_for_ai",
-            Self::AddLineNumbers => "add_line_numbers",
-            Self::ExcelTranspose => "excel_transpose",
-            Self::ExcelTrimCleanCells => "excel_trim_clean_cells",
-            Self::ExcelDeduplicateRows => "excel_deduplicate_rows",
-            Self::ListToExcelColumn => "list_to_excel_column",
-            Self::ListToExcelRow => "list_to_excel_row",
-            Self::MarkdownTableToExcel => "markdown_table_to_excel",
-            Self::ExcelToPowerQueryTable => "excel_to_power_query_table",
-            Self::DaxPrettify => "dax_prettify",
-            Self::DaxExtractRefs => "dax_extract_refs",
-            Self::DaxWrapDefineEvaluate => "dax_wrap_define_evaluate",
-            Self::PowerQueryPrettify => "power_query_prettify",
-            Self::PowerQuerySanitizeSources => "power_query_sanitize_sources",
-            Self::PowerQueryStepOutline => "power_query_step_outline",
-            Self::StripFormatting => "strip_formatting",
-            Self::UnwrapLines => "unwrap_lines",
-            Self::CollapseWhitespace => "collapse_whitespace",
-            Self::Uppercase => "uppercase",
-            Self::Lowercase => "lowercase",
-            Self::TitleCase => "title_case",
-            Self::CamelCase => "camel_case",
-            Self::SnakeCase => "snake_case",
-            Self::KebabCase => "kebab_case",
-            Self::SortLinesAsc => "sort_lines_asc",
-            Self::DeduplicateLines => "deduplicate_lines",
-            Self::RemoveEmptyLines => "remove_empty_lines",
-            Self::JoinWithComma => "join_with_comma",
-            Self::JoinWithSemicolon => "join_with_semicolon",
-            Self::JsonPrettify => "json_prettify",
-            Self::JsonMinify => "json_minify",
-            Self::Base64Encode => "base64_encode",
-            Self::Base64Decode => "base64_decode",
-            Self::QuotePathForShell => "quote_path_for_shell",
-            Self::StripTrackingParams => "strip_tracking_params",
-        }
-    }
-
-    /// Resolves a built-in transform from its stable machine identifier.
-    #[must_use]
-    pub(crate) fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|t| t.id() == id)
-    }
-
-    /// User-facing label for this transform.
-    #[must_use]
-    pub(crate) fn label(self) -> &'static str {
-        let tr = &crate::i18n::current().transforms;
-        match self {
-            Self::PrepareCodeForAi => &tr.prepare_code_for_ai,
-            Self::PrepareLogForAi => &tr.prepare_log_for_ai,
-            Self::PrepareTableForAi => &tr.prepare_table_for_ai,
-            Self::AddLineNumbers => &tr.add_line_numbers,
-            Self::ExcelTranspose => &tr.excel_transpose,
-            Self::ExcelTrimCleanCells => &tr.excel_trim_clean_cells,
-            Self::ExcelDeduplicateRows => &tr.excel_deduplicate_rows,
-            Self::ListToExcelColumn => &tr.list_to_excel_column,
-            Self::ListToExcelRow => &tr.list_to_excel_row,
-            Self::MarkdownTableToExcel => &tr.markdown_table_to_excel,
-            Self::ExcelToPowerQueryTable => &tr.excel_to_power_query_table,
-            Self::DaxPrettify => &tr.dax_prettify,
-            Self::DaxExtractRefs => &tr.dax_extract_refs,
-            Self::DaxWrapDefineEvaluate => &tr.dax_wrap_define_evaluate,
-            Self::PowerQueryPrettify => &tr.power_query_prettify,
-            Self::PowerQuerySanitizeSources => &tr.power_query_sanitize_sources,
-            Self::PowerQueryStepOutline => &tr.power_query_step_outline,
-            Self::StripFormatting => &tr.strip_formatting,
-            Self::UnwrapLines => &tr.unwrap_lines,
-            Self::CollapseWhitespace => &tr.collapse_whitespace,
-            Self::Uppercase => &tr.uppercase,
-            Self::Lowercase => &tr.lowercase,
-            Self::TitleCase => &tr.title_case,
-            Self::CamelCase => &tr.camel_case,
-            Self::SnakeCase => &tr.snake_case,
-            Self::KebabCase => &tr.kebab_case,
-            Self::SortLinesAsc => &tr.sort_lines_asc,
-            Self::DeduplicateLines => &tr.deduplicate_lines,
-            Self::RemoveEmptyLines => &tr.remove_empty_lines,
-            Self::JoinWithComma => &tr.join_with_comma,
-            Self::JoinWithSemicolon => &tr.join_with_semicolon,
-            Self::JsonPrettify => &tr.json_prettify,
-            Self::JsonMinify => &tr.json_minify,
-            Self::Base64Encode => &tr.base64_encode,
-            Self::Base64Decode => &tr.base64_decode,
-            Self::QuotePathForShell => &tr.quote_path_for_shell,
-            Self::StripTrackingParams => &tr.strip_tracking_params,
-        }
-    }
-
-    /// Category for organizing in menus.
-    #[must_use]
-    pub(crate) const fn category(self) -> TransformCategory {
-        match self {
-            Self::PrepareCodeForAi
-            | Self::PrepareLogForAi
-            | Self::PrepareTableForAi
-            | Self::AddLineNumbers => TransformCategory::AiPrompt,
-            Self::ExcelTranspose
-            | Self::ExcelTrimCleanCells
-            | Self::ExcelDeduplicateRows
-            | Self::ListToExcelColumn
-            | Self::ListToExcelRow
-            | Self::MarkdownTableToExcel
-            | Self::ExcelToPowerQueryTable => TransformCategory::Excel,
-            Self::DaxPrettify
-            | Self::DaxExtractRefs
-            | Self::DaxWrapDefineEvaluate
-            | Self::PowerQueryPrettify
-            | Self::PowerQuerySanitizeSources
-            | Self::PowerQueryStepOutline => TransformCategory::PowerBi,
-            Self::StripFormatting | Self::UnwrapLines | Self::CollapseWhitespace => {
-                TransformCategory::Cleanup
-            }
-            Self::Uppercase
-            | Self::Lowercase
-            | Self::TitleCase
-            | Self::CamelCase
-            | Self::SnakeCase
-            | Self::KebabCase => TransformCategory::Case,
-            Self::SortLinesAsc
-            | Self::DeduplicateLines
-            | Self::RemoveEmptyLines
-            | Self::JoinWithComma
-            | Self::JoinWithSemicolon => TransformCategory::Lines,
-            Self::JsonPrettify
-            | Self::JsonMinify
-            | Self::Base64Encode
-            | Self::Base64Decode
-            | Self::QuotePathForShell => TransformCategory::Developer,
-            Self::StripTrackingParams => TransformCategory::Url,
-        }
-    }
-
-    /// User-facing tooltip explaining what this transform does.
-    #[must_use]
-    pub(crate) fn tooltip(self) -> &'static str {
-        let tt = &crate::i18n::current().transform_tooltips;
-        match self {
-            Self::PrepareCodeForAi => &tt.prepare_code_for_ai,
-            Self::PrepareLogForAi => &tt.prepare_log_for_ai,
-            Self::PrepareTableForAi => &tt.prepare_table_for_ai,
-            Self::AddLineNumbers => &tt.add_line_numbers,
-            Self::ExcelTranspose => &tt.excel_transpose,
-            Self::ExcelTrimCleanCells => &tt.excel_trim_clean_cells,
-            Self::ExcelDeduplicateRows => &tt.excel_deduplicate_rows,
-            Self::ListToExcelColumn => &tt.list_to_excel_column,
-            Self::ListToExcelRow => &tt.list_to_excel_row,
-            Self::MarkdownTableToExcel => &tt.markdown_table_to_excel,
-            Self::ExcelToPowerQueryTable => &tt.excel_to_power_query_table,
-            Self::DaxPrettify => &tt.dax_prettify,
-            Self::DaxExtractRefs => &tt.dax_extract_refs,
-            Self::DaxWrapDefineEvaluate => &tt.dax_wrap_define_evaluate,
-            Self::PowerQueryPrettify => &tt.power_query_prettify,
-            Self::PowerQuerySanitizeSources => &tt.power_query_sanitize_sources,
-            Self::PowerQueryStepOutline => &tt.power_query_step_outline,
-            Self::StripFormatting => &tt.strip_formatting,
-            Self::UnwrapLines => &tt.unwrap_lines,
-            Self::CollapseWhitespace => &tt.collapse_whitespace,
-            Self::Uppercase => &tt.uppercase,
-            Self::Lowercase => &tt.lowercase,
-            Self::TitleCase => &tt.title_case,
-            Self::CamelCase => &tt.camel_case,
-            Self::SnakeCase => &tt.snake_case,
-            Self::KebabCase => &tt.kebab_case,
-            Self::SortLinesAsc => &tt.sort_lines_asc,
-            Self::DeduplicateLines => &tt.deduplicate_lines,
-            Self::RemoveEmptyLines => &tt.remove_empty_lines,
-            Self::JoinWithComma => &tt.join_with_comma,
-            Self::JoinWithSemicolon => &tt.join_with_semicolon,
-            Self::JsonPrettify => &tt.json_prettify,
-            Self::JsonMinify => &tt.json_minify,
-            Self::Base64Encode => &tt.base64_encode,
-            Self::Base64Decode => &tt.base64_decode,
-            Self::QuotePathForShell => match crate::platform::DEFAULT_SHELL_PATH_STYLE {
-                crate::platform::ShellPathStyle::Posix => &tt.quote_path_for_shell_posix,
-                crate::platform::ShellPathStyle::Windows => &tt.quote_path_for_shell_windows,
-            },
-            Self::StripTrackingParams => &tt.strip_tracking_params,
-        }
-    }
-
-    /// Localized toast subject for this transform, or `None` for transforms with a bespoke toast.
-    fn toast_subject(self) -> Option<&'static str> {
-        let toasts = &crate::i18n::current().transform_toasts;
-        let subject = match self {
-            Self::PrepareCodeForAi => &toasts.prepare_code_for_ai,
-            Self::PrepareLogForAi => &toasts.prepare_log_for_ai,
-            Self::PrepareTableForAi => &toasts.prepare_table_for_ai,
-            Self::AddLineNumbers => &toasts.add_line_numbers,
-            Self::ExcelTranspose => &toasts.excel_transpose,
-            Self::ExcelTrimCleanCells => &toasts.excel_trim_clean_cells,
-            Self::ExcelDeduplicateRows => &toasts.excel_deduplicate_rows,
-            Self::ListToExcelColumn => &toasts.list_to_excel_column,
-            Self::ListToExcelRow => &toasts.list_to_excel_row,
-            Self::MarkdownTableToExcel => &toasts.markdown_table_to_excel,
-            Self::ExcelToPowerQueryTable => &toasts.excel_to_power_query_table,
-            Self::DaxPrettify => &toasts.dax_prettify,
-            Self::DaxExtractRefs => &toasts.dax_extract_refs,
-            Self::DaxWrapDefineEvaluate => &toasts.dax_wrap_define_evaluate,
-            Self::PowerQueryPrettify => &toasts.power_query_prettify,
-            Self::PowerQuerySanitizeSources => &toasts.power_query_sanitize_sources,
-            Self::PowerQueryStepOutline => &toasts.power_query_step_outline,
-            Self::StripFormatting => &toasts.strip_formatting,
-            Self::UnwrapLines => &toasts.unwrap_lines,
-            Self::CollapseWhitespace => &toasts.collapse_whitespace,
-            Self::Uppercase => &toasts.uppercase,
-            Self::Lowercase => &toasts.lowercase,
-            Self::TitleCase => &toasts.title_case,
-            Self::CamelCase => &toasts.camel_case,
-            Self::SnakeCase => &toasts.snake_case,
-            Self::KebabCase => &toasts.kebab_case,
-            Self::SortLinesAsc => &toasts.sort_lines_asc,
-            Self::DeduplicateLines => &toasts.deduplicate_lines,
-            Self::RemoveEmptyLines => return None,
-            Self::JoinWithComma => &toasts.join_with_comma,
-            Self::JoinWithSemicolon => &toasts.join_with_semicolon,
-            Self::JsonPrettify => &toasts.json_prettify,
-            Self::JsonMinify => &toasts.json_minify,
-            Self::Base64Encode => &toasts.base64_encode,
-            Self::Base64Decode => &toasts.base64_decode,
-            Self::QuotePathForShell => &toasts.quote_path_for_shell,
-            Self::StripTrackingParams => &toasts.strip_tracking_params,
-        };
-        Some(subject)
-    }
-
+impl TextTransform {
     /// Confirmation toast message on successful copy.
     #[must_use]
     pub(crate) fn toast_success(self) -> String {

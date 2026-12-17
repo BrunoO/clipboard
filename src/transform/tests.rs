@@ -820,3 +820,15 @@ fn test_tabular_dimensions_for_table_badge() {
         None
     );
 }
+
+#[test]
+fn test_text_transform_metadata_ids_and_labels_are_consistent() {
+    let mut seen = std::collections::HashSet::new();
+    for &t in TextTransform::ALL {
+        assert!(seen.insert(t.id()), "duplicate transform id: {}", t.id());
+        assert_eq!(TextTransform::from_id(t.id()), Some(t));
+        assert!(!t.label().is_empty(), "empty label for {}", t.id());
+        assert!(!t.tooltip().is_empty(), "empty tooltip for {}", t.id());
+        assert!(t.toast_success().contains(icons::CHECK));
+    }
+}
