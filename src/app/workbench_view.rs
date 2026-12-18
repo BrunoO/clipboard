@@ -4,6 +4,7 @@ use super::workbench::{OcrDestination, WorkbenchSource, WorkbenchState, Workbenc
 use super::workbench_find::SpecialCharKind;
 use super::{ActiveView, ClipboardApp};
 use crate::icons;
+use crate::image_transform::{ImageTransform, ImageTransformCategory};
 use crate::script::ScriptTarget;
 use crate::transform::{TextTransform, TransformCategory};
 use eframe::egui;
@@ -24,6 +25,7 @@ const WORKBENCH_CATEGORIES: &[TransformCategory] = &[
 
 enum CatalogAction {
     ImageScript(i64, String),
+    ImageTransform(i64, ImageTransform),
     Builtin(TextTransform),
     TextScript(usize),
 }
@@ -563,6 +565,10 @@ impl ClipboardApp {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "catalog renders built-in, image, script, and empty-state sections"
+    )]
     fn render_workbench_catalog(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         self.workbench.refresh_applicability(&self.script_registry);
 
@@ -606,6 +612,15 @@ impl ClipboardApp {
                 .max_height(scroll_max_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let shown_image_transforms = self.render_catalog_image_transforms(
+                        ui,
+                        is_dark,
+                        &raw_query,
+                        &terms_lower,
+                        show_all,
+                        &mut clicked_action,
+                        &mut first_match,
+                    );
                     let shown_image_scripts = self.render_catalog_image_scripts(
                         ui,
                         is_dark,
@@ -634,7 +649,11 @@ impl ClipboardApp {
                         &mut first_match,
                     );
 
-                    if !shown_image_scripts && !shown_builtins && !shown_scripts {
+                    if !shown_image_transforms
+                        && !shown_image_scripts
+                        && !shown_builtins
+                        && !shown_scripts
+                    {
                         ui.label(
                             egui::RichText::new(&wb.no_matching_transforms)
                                 .size(11.0)
@@ -649,6 +668,10 @@ impl ClipboardApp {
                 Some(CatalogAction::ImageScript(image_id, filename)) => {
                     let ctx = ui.ctx().clone();
                     self.run_workbench_image_script(image_id, &filename, &ctx);
+                }
+                Some(CatalogAction::ImageTransform(image_id, transform)) => {
+                    let ctx = ui.ctx().clone();
+                    self.run_workbench_image_transform(image_id, transform, &ctx);
                 }
                 Some(CatalogAction::Builtin(transform)) => {
                     let _ = self.workbench.apply_builtin(transform);
@@ -672,6 +695,100 @@ impl ClipboardApp {
         } else {
             format!("{tooltip}\n{note}")
         }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "catalog section renderer shares query, terms, and action out-params"
+    )]
+    fn render_catalog_image_transforms(
+        &self,
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        raw_query: &str,
+        terms_lower: &[String],
+        show_all: bool,
+        clicked_action: &mut Option<CatalogAction>,
+        first_match: &mut Option<CatalogAction>,
+    ) -> bool {
+        let WorkbenchSource::ImageOcr { id: image_id, .. } = self.workbench.source else {
+            return false;
+        };
+
+        let mut shown_any = false;
+        for category in ImageTransformCategory::ALL {
+            let matching: Vec<(ImageTransform, bool)> = ImageTransform::ALL
+                .iter()
+                .copied()
+                .filter(|t| *t != ImageTransform::CopyBase64DataUri && t.category() == category)
+                .filter_map(|t| {
+                    let applies = self.workbench.is_image_transform_applicable(t);
+                    if !show_all && !applies {
+                        return None;
+                    }
+                    if !catalog_entry_matches(terms_lower, t.label(), category.label()) {
+                        return None;
+                    }
+                    Some((t, applies))
+                })
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            if !shown_any {
+                let wb = &crate::i18n::current().workbench;
+                ui.label(
+                    egui::RichText::new(&wb.image_transforms_heading)
+                        .strong()
+                        .size(11.0)
+                        .color(crate::theme::text_secondary(is_dark)),
+                );
+                shown_any = true;
+            }
+            ui.label(
+                egui::RichText::new(category.label())
+                    .strong()
+                    .size(10.5)
+                    .color(crate::theme::text_secondary(is_dark)),
+            );
+            for (transform, applies) in matching {
+                if first_match.is_none() {
+                    *first_match = Some(CatalogAction::ImageTransform(image_id, transform));
+                }
+                let job = catalog_button_job(
+                    Some(icons::IMAGE),
+                    transform.label(),
+                    raw_query,
+                    applies,
+                    is_dark,
+                );
+                let hover_tooltip = if applies {
+                    format!(
+                        "{}\n{}",
+                        transform.tooltip(),
+                        crate::i18n::current()
+                            .workbench
+                            .image_script_preview_tooltip
+                    )
+                } else if transform.tooltip().is_empty() {
+                    crate::i18n::current().workbench.not_auto_image.clone()
+                } else {
+                    format!(
+                        "{}\n{}",
+                        transform.tooltip(),
+                        crate::i18n::current().workbench.not_auto_image
+                    )
+                };
+                let resp = ui
+                    .add_sized([ui.available_width(), 22.0], egui::Button::new(job))
+                    .on_hover_text(hover_tooltip);
+                if resp.clicked() {
+                    *clicked_action = Some(CatalogAction::ImageTransform(image_id, transform));
+                }
+            }
+            ui.add_space(4.0);
+        }
+        shown_any
     }
 
     #[allow(

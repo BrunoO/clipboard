@@ -2094,6 +2094,39 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn run_workbench_image_transform(
+        &mut self,
+        id: i64,
+        transform: crate::image_transform::ImageTransform,
+        ctx: &egui::Context,
+    ) {
+        let Some(png_bytes) = self.load_image_bytes_or_toast(id) else {
+            return;
+        };
+        match transform.apply(&png_bytes) {
+            Ok(crate::image_transform::ImageTransformOutput::Image {
+                width,
+                height,
+                rgba,
+            }) => {
+                let name = transform.label().to_string();
+                let toast = transform.toast_success();
+                self.workbench
+                    .set_staged_image(width, height, rgba, name, toast, ctx);
+            }
+            Ok(crate::image_transform::ImageTransformOutput::Text(text)) => {
+                let toast = transform.toast_success();
+                let dismiss = self.settings.hide_on_copy;
+                self.copy_transformed_to_clipboard(&text, &toast, false, dismiss, ctx);
+            }
+            Err(err) => self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt1(&crate::i18n::current().card.transform_failed, &err)
+            )),
+        }
+    }
+
     pub(super) fn run_workbench_image_script(
         &mut self,
         id: i64,

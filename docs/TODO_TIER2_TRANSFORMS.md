@@ -34,23 +34,23 @@ Follow-up batch of high-utility text and image transformations (zero new crate d
 
 Expose a built-in `ImageTransform` catalog in the image card `⋯` / context menu (reusing the pixel/geometry primitives already implemented in `src/script.rs`, bounded by `MAX_IMAGE_PIXELS` and keeping the stored original unchanged).
 
-- [ ] **Resize & Optimize**
-  - [ ] **Downscale Retina (50%)** — halves 2× HiDPI captures with light `sharpen()` so UI text stays crisp *(only shown when `width >= 1200` or `height >= 1200`)*.
-  - [ ] **Fit to Max 1280px (PR / Docs)** — proportionally downscales wide captures for tickets, PRs, and documentation *(only shown when `width > 1280` or `height > 1280`)*.
-  - [ ] **Fit to Max 800px (Chat / Email)** — compact downscale for messaging and email *(only shown when `width > 800` or `height > 800`)*.
-- [ ] **Cleanup & Framing**
-  - [ ] **Auto-Trim Uniform Borders** — strips uniform solid-color margins around cropped UI elements (`auto_crop`).
-  - [ ] **Presentation Frame (Pad + Rounded Corners)** — adds clean padding and rounded corners in 1 click (`pad` + `round_corners`).
-  - [ ] **Flatten onto White / Dark Background** — composites transparent PNGs onto an opaque background so they render cleanly in slides, Word, or chat (`flatten`).
-- [ ] **Orientation**
-  - [ ] **Rotate 90° CW / CCW** (`rotate90` / `rotate270`).
-  - [ ] **Flip Horizontal** (`flip_horizontal`, e.g., un-mirroring webcam snapshots).
-- [ ] **Readability & Accessibility** *(see also `docs/FEATURE_IMAGE_TRANSFORMATIONS.md`)*
-  - [ ] **Grayscale** & **Whiteboard / Print B&W** (`contrast` + `threshold`).
-  - [ ] **Invert Colors** — quick light ↔ dark adaptation for slides and docs.
-  - [ ] **Color-Blindness Preview & Daltonization Presets** (`color_matrix` for Deuteranopia / Protanopia / Tritanopia).
-- [ ] **Developer Export**
-  - [ ] **Copy as Base64 Data URI** — copies `data:image/png;base64,...` to the text clipboard for HTML/CSS/Markdown/email embeds.
+- [x] **Resize & Optimize**
+  - [x] **Downscale Retina (50%)** — halves 2× HiDPI captures with light `sharpen()` so UI text stays crisp *(only shown when `width >= 1200` or `height >= 1200`)*.
+  - [x] **Fit to Max 1280px (PR / Docs)** — proportionally downscales wide captures for tickets, PRs, and documentation *(only shown when `width > 1280` or `height > 1280`)*.
+  - [x] **Fit to Max 800px (Chat / Email)** — compact downscale for messaging and email *(only shown when `width > 800` or `height > 800`)*.
+- [x] **Cleanup & Framing**
+  - [x] **Auto-Trim Uniform Borders** — strips uniform solid-color margins around cropped UI elements (`auto_crop`).
+  - [x] **Presentation Frame (Pad + Rounded Corners)** — adds clean padding and rounded corners in 1 click (`pad` + `round_corners`).
+  - [x] **Flatten onto White / Dark Background** — composites transparent PNGs onto an opaque background so they render cleanly in slides, Word, or chat (`flatten`).
+- [x] **Orientation**
+  - [x] **Rotate 90° CW / CCW** (`rotate90` / `rotate270`).
+  - [x] **Flip Horizontal** (`flip_horizontal`, e.g., un-mirroring webcam snapshots).
+- [x] **Readability & Accessibility** *(see also `docs/FEATURE_IMAGE_TRANSFORMATIONS.md`)*
+  - [x] **Grayscale** & **Whiteboard / Print B&W** (`contrast` + `threshold`).
+  - [x] **Invert Colors** — quick light ↔ dark adaptation for slides and docs.
+  - [x] **Color-Blindness Preview & Daltonization Presets** (`color_matrix` for Deuteranopia / Protanopia / Tritanopia).
+- [x] **Developer Export**
+  - [x] **Copy as Base64 Data URI** — copies `data:image/png;base64,...` to the text clipboard for HTML/CSS/Markdown/email embeds.
 
 ## Image Transformations — Tier B (Interactive Redact & Crop in Quick Look)
 
@@ -67,10 +67,10 @@ Focused interactive tools inside the Quick Look image preview (or an Image Workb
 
 ## Integration Checklist
 
-- [ ] Implement pure text functions and applicability helpers in `src/transform/text.rs` (Tier 2)
-- [ ] Extract shared image pixel/geometry helpers from `src/script.rs` into a shared image transform module (Tier A/B)
-- [ ] Register variants, applicability, and menu/Quick Look UI wiring
-- [ ] Add English & French labels, tooltips, and toasts in `src/i18n.rs`, `locales/en.json`, and `locales/fr.json`
-- [ ] Add unit tests (conversion + applicability positive/negative cases + bounds checks)
-- [ ] Update the transform reference in `README.md`
-- [ ] Verify `cargo fmt -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets`
+- [x] Implement pure text functions and applicability helpers in `src/transform/text.rs` (Tier 2)
+- [x] Extract shared image pixel/geometry helpers from `src/script.rs` into a shared image transform module (Tier A/B)
+- [x] Register variants, applicability, and menu/Quick Look UI wiring
+- [x] Add English & French labels, tooltips, and toasts in `src/i18n.rs`, `locales/en.json`, and `locales/fr.json`
+- [x] Add unit tests (conversion + applicability positive/negative cases + bounds checks)
+- [x] Update the transform reference in `README.md`
+- [x] Verify `cargo fmt -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test --all-targets`

@@ -654,6 +654,7 @@
     "status_image_preview": "Aperçu de {0} ({1}×{2}) — cliquez sur Copier pour copier.",
     "saved_image_entry": "Image transformée enregistrée comme nouvelle entrée d'historique.",
     "image_scripts_heading": "Scripts d'image (Rhai)",
+    "image_transforms_heading": "Actions d’image (intégrées)",
     "custom_scripts_heading": "Scripts personnalisés (Rhai)",
     "reloaded_toast": "Contenu d'origine rechargé.",
     "original_unavailable": "L'entrée d'historique d'origine n'est plus disponible.",

@@ -654,6 +654,7 @@
     "status_image_preview": "Previewing {0} ({1}×{2}) — click Copy to copy to clipboard.",
     "saved_image_entry": "Saved transformed image as new history entry.",
     "image_scripts_heading": "Image Scripts (Rhai)",
+    "image_transforms_heading": "Image Actions (Built-in)",
     "custom_scripts_heading": "Custom Scripts (Rhai)",
     "reloaded_toast": "Reloaded original snapshot.",
     "original_unavailable": "Original history entry is no longer available.",

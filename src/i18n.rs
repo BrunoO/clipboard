@@ -851,6 +851,7 @@ pub(crate) struct WorkbenchStrings {
     pub(crate) status_image_preview: String,
     pub(crate) saved_image_entry: String,
     pub(crate) image_scripts_heading: String,
+    pub(crate) image_transforms_heading: String,
     pub(crate) custom_scripts_heading: String,
     pub(crate) reloaded_toast: String,
     pub(crate) original_unavailable: String,

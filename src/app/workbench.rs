@@ -8,6 +8,7 @@ use super::workbench_find::{
     DetectedSpecialChar, SpecialCharKind,
 };
 use crate::db::{ClipboardItem, ItemKind};
+use crate::image_transform::ImageTransform;
 use crate::script::{CustomScript, ScriptRegistry, ScriptTarget};
 use crate::transform::TextTransform;
 use std::ops::Range;
@@ -17,6 +18,7 @@ use zeroize::{Zeroize, Zeroizing};
 struct ApplicabilityCache {
     rev: u64,
     builtins: Vec<TextTransform>,
+    image_transforms: Vec<ImageTransform>,
     script_filenames: Vec<String>,
 }
 
@@ -772,7 +774,7 @@ impl WorkbenchState {
             return;
         }
 
-        let image_script_filenames: Vec<String> =
+        let (image_script_filenames, image_transforms): (Vec<String>, Vec<ImageTransform>) =
             if let WorkbenchSource::ImageOcr { id, width, height } = self.source {
                 let synthetic_img = ClipboardItem {
                     id,
@@ -789,7 +791,7 @@ impl WorkbenchState {
                     is_excel: false,
                     ..Default::default()
                 };
-                scripts
+                let image_script_filenames = scripts
                     .scripts()
                     .iter()
                     .filter(|s| {
@@ -797,15 +799,25 @@ impl WorkbenchState {
                             && scripts.applies_to(s, &synthetic_img, true)
                     })
                     .map(|s| s.filename.clone())
-                    .collect()
+                    .collect();
+                let image_transforms = ImageTransform::ALL
+                    .iter()
+                    .copied()
+                    .filter(|t| {
+                        !matches!(t, ImageTransform::CopyBase64DataUri)
+                            && t.applies_to(&synthetic_img)
+                    })
+                    .collect();
+                (image_script_filenames, image_transforms)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
 
         if self.is_ocr_pending() {
             self.applicability_cache = Some(ApplicabilityCache {
                 rev: self.buffer_rev,
                 builtins: Vec::new(),
+                image_transforms,
                 script_filenames: image_script_filenames,
             });
             return;
@@ -838,6 +850,7 @@ impl WorkbenchState {
         self.applicability_cache = Some(ApplicabilityCache {
             rev: self.buffer_rev,
             builtins,
+            image_transforms,
             script_filenames,
         });
     }
@@ -847,6 +860,13 @@ impl WorkbenchState {
         self.applicability_cache
             .as_ref()
             .is_some_and(|c| c.builtins.contains(&transform))
+    }
+
+    #[must_use]
+    pub(crate) fn is_image_transform_applicable(&self, transform: ImageTransform) -> bool {
+        self.applicability_cache
+            .as_ref()
+            .is_some_and(|c| c.image_transforms.contains(&transform))
     }
 
     #[must_use]
@@ -1166,6 +1186,30 @@ impl WorkbenchState {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn test_workbench_image_transform_applicability_cache_tracks_dimensions() {
+        let scripts = ScriptRegistry::empty_for_tests();
+        let mut wb = WorkbenchState::default();
+        let item = ClipboardItem {
+            id: 7,
+            width: Some(1200),
+            height: Some(800),
+            ..crate::test_support::image_item(1200, 800)
+        };
+        wb.load_item(&item, false);
+        wb.refresh_applicability(&scripts);
+        assert!(wb.is_image_transform_applicable(
+            crate::image_transform::ImageTransform::DownscaleRetina50
+        ));
+        assert!(wb.is_image_transform_applicable(crate::image_transform::ImageTransform::FitMax800));
+        assert!(
+            !wb.is_image_transform_applicable(crate::image_transform::ImageTransform::FitMax1280)
+        );
+        assert!(!wb.is_image_transform_applicable(
+            crate::image_transform::ImageTransform::CopyBase64DataUri
+        ));
+    }
     use super::*;
 
     fn sample_item(id: i64, kind: ItemKind, content: &str) -> ClipboardItem {
