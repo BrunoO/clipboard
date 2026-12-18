@@ -352,10 +352,6 @@ fn poll_clipboard_text(
         return PollOutcome::Handled;
     }
 
-    state.last_copied_text = Some(Zeroizing::new(text.clone()));
-    state.last_copied_image_hash = None;
-    state.last_copied_files = None;
-
     if db.take_if_skipped(&SkipCaptureCandidate::Text(&text)) {
         return PollOutcome::Handled;
     }
@@ -380,6 +376,11 @@ fn poll_clipboard_text(
             );
         }
     }
+
+    // Move text into state instead of cloning - text is no longer borrowed after DB insert
+    state.last_copied_text = Some(Zeroizing::new(text));
+    state.last_copied_image_hash = None;
+    state.last_copied_files = None;
     PollOutcome::Handled
 }
 

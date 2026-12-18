@@ -591,10 +591,11 @@ pub(super) fn append_highlighted_segment(
     hl_format.color = text_color;
     hl_format.background = bg_color;
 
+    let plain_fmt = base_format.clone();
     let mut cursor = 0;
     for (start, end) in ranges {
         if start > cursor {
-            job.append(&text[cursor..start], 0.0, base_format.clone());
+            job.append(&text[cursor..start], 0.0, plain_fmt.clone());
         }
         job.append(&text[start..end], 0.0, hl_format.clone());
         cursor = end;
