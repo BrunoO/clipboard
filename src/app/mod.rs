@@ -536,7 +536,10 @@ fn build_startup_toast(
 }
 
 impl ClipboardApp {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "app constructor initializes many related subsystems (DB, clipboard, monitor, hotkey, tray) in one place"
+    )]
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         db: Database,

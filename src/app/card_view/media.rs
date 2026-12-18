@@ -33,7 +33,11 @@ impl ClipboardApp {
         side_by_side: bool,
     ) -> usize {
         let chars_per_line = (pane_width.max(120.0) / 6.2).floor();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "casts from f32 to usize are bounded by pane dimensions and clamped to valid ranges"
+        )]
         if side_by_side {
             let lines = (max_height.max(48.0) / 15.0).floor().clamp(3.0, 8.0);
             let raw = (chars_per_line * lines * 0.88) as usize;

@@ -1493,7 +1493,7 @@ impl Database {
 
     /// Inserts an image entry, optionally recording the source application.
     ///
-    /// Behaves like [`Self::insert_image`]; when `source` is `Some` it wins over any
+    /// Behaves like `Self::insert_image`; when `source` is `Some` it wins over any
     /// carried-over value from an identical earlier image ("latest source wins").
     ///
     /// # Errors

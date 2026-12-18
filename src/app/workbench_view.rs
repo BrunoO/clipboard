@@ -152,7 +152,10 @@ fn output_toolbar_fits_single_row(
     metrics_len: usize,
 ) -> bool {
     let left_width = if has_uncommitted_edit { 215.0 } else { 100.0 };
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "metrics_len * 7.0 is bounded by reasonable text lengths, fits in f32 without precision loss"
+    )]
     let metrics_width = (metrics_len as f32) * 7.0;
     // Find button + Wrap checkbox + Mono checkbox + spacing + metrics + safety gap
     let right_width = 185.0 + metrics_width;

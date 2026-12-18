@@ -199,7 +199,10 @@ impl ClipboardApp {
         }
     }
 
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "cast from f32 to i32 for pixel coordinates is bounded by egui layout constraints"
+    )]
     fn render_generator_entropy_bar(
         ui: &mut egui::Ui,
         config: &crate::password::PasswordConfig,

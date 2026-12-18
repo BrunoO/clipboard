@@ -66,7 +66,8 @@ impl ParsedColor {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::many_single_char_names
+        clippy::many_single_char_names,
+        reason = "HSL conversion casts f32 to u8/u16 after clamping to valid ranges; single-char names match standard HSL variable names (r, g, b)"
     )]
     pub(crate) fn to_hsl(self) -> (u16, u8, u8) {
         let r = f32::from(self.r) / 255.0;
@@ -318,7 +319,10 @@ fn parse_alpha_component(part: &str) -> Option<u8> {
     None
 }
 
-#[allow(clippy::many_single_char_names)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "HSL parsing uses single-char variable names (h, s, l) matching standard color notation"
+)]
 fn parse_hsl_function(text: &str) -> Option<ParsedColor> {
     let parts = split_color_function_parts(text)?;
 

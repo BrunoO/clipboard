@@ -1668,7 +1668,11 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines, clippy::similar_names)]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::similar_names,
+        reason = "WCAG contrast audit test is intentionally long to test many color combinations; similar names (sh_txt, sh_bg) are intentional for readability"
+    )]
     fn test_wcag_contrast_audit() {
         for is_dark in [true, false] {
             let mode = if is_dark { "DARK" } else { "LIGHT" };

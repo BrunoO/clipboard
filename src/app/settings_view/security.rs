@@ -6,7 +6,10 @@ use crate::icons;
 use eframe::egui;
 
 impl ClipboardApp {
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "security settings group renders many related toggles and fields in one cohesive panel"
+    )]
     pub(super) fn render_security_settings_group(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let s = &crate::i18n::current().settings;
         Self::settings_card(ui, is_dark, |ui| {

@@ -477,7 +477,7 @@ pub(super) fn build_code_preview_for_search(
     build_code_preview_for_search_with_invisibles(content, search_query, max_lines, false)
 }
 
-/// Like [`build_code_preview_for_search`], optionally preserving `\r\n` endings when
+/// Like `build_code_preview_for_search`, optionally preserving `\r\n` endings when
 /// invisible-character reveal is active.
 #[must_use]
 pub(super) fn build_code_preview_for_search_with_invisibles(
