@@ -27,7 +27,10 @@ impl SystemTrayBackend {
             match Self::init_windows(tray_tx.clone(), ctx.clone()) {
                 Ok(service) => Some(service),
                 Err(e) => {
-                    eprintln!("⚠️ Failed to initialize Windows system tray icon: {e}");
+                    eprintln!(
+                        "⚠️ Failed to initialize Windows system tray icon: {}",
+                        crate::logging::sanitized_error(&e)
+                    );
                     crate::logging::log_message(
                         "WARN",
                         &format!("Failed to initialize Windows system tray icon: {e}"),

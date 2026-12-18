@@ -47,6 +47,7 @@ Distilled from the CipherClipboard security & cross-platform hardening reviews. 
 - **Allow-list URL schemes before launching a browser.** Parse and normalize with `url::Url::parse`, permitting only `http` and `https` with a non-empty host (`sanitize_browser_url`). Never pass raw clipboard strings to `webbrowser::open` (blocks `file://`, `javascript:`, `ms-msdt:`, and CLI flag injection).
 - **Guard image decoders against decompression bombs *before* allocation.** Inspect PNG header dimensions first (`<= 40 MP`) and configure `image::Limits::max_alloc` before calling `.decode()`.
 - **Never log clipboard contents or secrets in release builds.** Gate preview prints with `#[cfg(debug_assertions)]` (still redacting detected secrets), create `app.log` with `0600` permissions inside the `0700` data dir, and rotate logs at a fixed cap (1 MiB).
+- **Sanitize log-bound error strings in release builds.** Route `app.log` and stderr error detail through `logging::sanitize_for_log` / `logging::sanitized_error` (`src/logging.rs`), which redact path-like tokens (home directory, username, data-dir layout) and truncate long messages; `log_message` applies this centrally. Keep actionable full detail in user-facing dialogs/toasts and in debug builds only.
 
 ---
 

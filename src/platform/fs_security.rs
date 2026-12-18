@@ -337,7 +337,7 @@ pub(crate) fn set_restricted_permissions(path: &Path) -> bool {
                 icacls_path.display(),
                 output.status.code()
             );
-            eprintln!("⚠️ {msg}");
+            eprintln!("⚠️ {}", crate::logging::sanitize_for_log(&msg));
             crate::logging::log_message("WARN", &msg);
             true
         }
@@ -346,7 +346,7 @@ pub(crate) fn set_restricted_permissions(path: &Path) -> bool {
                 "Failed to execute {} for key file ACL hardening: {e}. Check icacls availability, or unlock the OS keyring and restart to migrate the key.",
                 icacls_path.display()
             );
-            eprintln!("⚠️ {msg}");
+            eprintln!("⚠️ {}", crate::logging::sanitize_for_log(&msg));
             crate::logging::log_message("WARN", &msg);
             true
         }

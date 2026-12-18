@@ -39,6 +39,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 - **Image action/script applicability and errors:** Image actions/scripts now use staged image dimensions for applicability (refreshed when the staged image changes), surface failures inline instead of as detached toasts, and are gated to image stages.
 - **Quick Transform error and payload handling:** Quick Transform now resolves built-in image action IDs, handles text-producing image actions, validates PNG loading, and reports unavailable image scripts/configuration errors through localized messages.
 - **Random key generation failure handling:** Cryptographic RNG failures now propagate as errors instead of panicking during key setup.
+- **Log sanitization:** Release builds now redact filesystem paths and truncate oversized messages in `app.log` and stderr error output, while user-facing dialogs keep actionable detail.
 
 ## [1.0.0] - 2026-12-15
 

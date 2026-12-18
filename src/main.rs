@@ -41,7 +41,7 @@ fn main() {
     install_panic_hook();
 
     if let Err(e) = run() {
-        eprintln!("Error: {e}");
+        eprintln!("Error: {}", logging::sanitized_error(&e));
         logging::log_message("ERROR", &format!("Startup failed: {e}"));
         platform::show_startup_error_dialog(&format!("CipherClipboard failed to start:\n\n{e}"));
         std::process::exit(1);
@@ -65,9 +65,14 @@ fn install_panic_hook() {
             .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
             .unwrap_or("<non-string panic payload>");
         let backtrace = std::backtrace::Backtrace::capture();
+        let backtrace = backtrace.to_string();
 
         let summary = format!("Thread '{thread_name}' panicked at {location}: {payload}");
-        eprintln!("💥 {summary}\n{backtrace}");
+        eprintln!(
+            "💥 {}\n{}",
+            logging::sanitize_for_log(&summary),
+            logging::sanitize_for_log(&backtrace)
+        );
         logging::log_message("PANIC", &format!("{summary}\n{backtrace}"));
         platform::show_panic_error_dialog(&summary);
     }));
@@ -83,6 +88,10 @@ where
         .any(|arg| arg.as_ref() == platform::AUTOSTART_ARG)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "startup orchestration sequence: data dir, instance lock, DB, settings, channels, and services"
+)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let start_hidden = has_autostart_arg(std::env::args());
     println!("🚀 Starting CipherClipboard (Encrypted Clipboard Manager)...");
@@ -163,7 +172,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 quick_transform_tx,
                 cc.egui_ctx.clone(),
             )
-            .map_err(|e| eprintln!("⚠️ Failed to register global hotkey: {e}"))
+            .map_err(|e| {
+                eprintln!(
+                    "⚠️ Failed to register global hotkey: {}",
+                    logging::sanitized_error(&e)
+                );
+            })
             .ok();
 
             // Start background clipboard polling thread

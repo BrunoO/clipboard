@@ -209,7 +209,10 @@ fn init_clipboard_with_retry(shutdown_rx: &std::sync::mpsc::Receiver<()>) -> Opt
         match Clipboard::new() {
             Ok(cb) => return Some(cb),
             Err(e) => {
-                eprintln!("⚠️ Failed to initialize clipboard monitor: {e}");
+                eprintln!(
+                    "⚠️ Failed to initialize clipboard monitor: {}",
+                    crate::logging::sanitized_error(&e)
+                );
                 match shutdown_rx.recv_timeout(Duration::from_secs(2)) {
                     Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                         println!("👀 Clipboard monitor shutting down...");
@@ -303,7 +306,10 @@ fn handle_clipboard_files_read(
             state.last_captured_id = db.latest_item_id().ok().flatten();
         }
         Err(e) => {
-            eprintln!("⚠️ Failed to save file references to database: {e}");
+            eprintln!(
+                "⚠️ Failed to save file references to database: {}",
+                crate::logging::sanitized_error(&e)
+            );
         }
     }
     PollOutcome::Handled
@@ -425,7 +431,10 @@ fn poll_clipboard_image(
     let png_bytes = match media::rgba_to_png(width, height, &img.bytes) {
         Ok(bytes) => bytes,
         Err(e) => {
-            eprintln!("⚠️ Failed to encode clipboard image to PNG: {e}");
+            eprintln!(
+                "⚠️ Failed to encode clipboard image to PNG: {}",
+                crate::logging::sanitized_error(&e)
+            );
             return PollOutcome::Handled;
         }
     };
@@ -446,7 +455,10 @@ fn poll_clipboard_image(
             state.last_captured_id = db.latest_item_id().ok().flatten();
         }
         Err(e) => {
-            eprintln!("⚠️ Failed to save image to database: {e}");
+            eprintln!(
+                "⚠️ Failed to save image to database: {}",
+                crate::logging::sanitized_error(&e)
+            );
         }
     }
     PollOutcome::Handled

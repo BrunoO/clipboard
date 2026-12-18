@@ -570,7 +570,10 @@ impl ClipboardApp {
         let initial_items = match db.get_recent(MAX_LOADED_HISTORY_ROWS, None) {
             Ok(items) => items,
             Err(e) => {
-                eprintln!("⚠️ Failed to load clipboard history: {e}");
+                eprintln!(
+                    "⚠️ Failed to load clipboard history: {}",
+                    crate::logging::sanitized_error(&e)
+                );
                 startup_toast = Some(Toast::new(
                     format!(
                         "{} {}",
@@ -588,7 +591,10 @@ impl ClipboardApp {
         let clipboard_writer = match Clipboard::new() {
             Ok(cb) => Some(cb),
             Err(e) => {
-                eprintln!("⚠️ Clipboard writer unavailable: {e}");
+                eprintln!(
+                    "⚠️ Clipboard writer unavailable: {}",
+                    crate::logging::sanitized_error(&e)
+                );
                 None
             }
         };
@@ -1203,7 +1209,10 @@ impl ClipboardApp {
             match Clipboard::new() {
                 Ok(cb) => self.clipboard_writer = Some(cb),
                 Err(e) => {
-                    eprintln!("⚠️ Failed to initialize clipboard writer: {e}");
+                    eprintln!(
+                        "⚠️ Failed to initialize clipboard writer: {}",
+                        crate::logging::sanitized_error(&e)
+                    );
                 }
             }
         }

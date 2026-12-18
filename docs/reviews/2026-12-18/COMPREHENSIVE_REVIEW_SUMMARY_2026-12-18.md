@@ -1,5 +1,29 @@
 # Comprehensive Rust Code Review Summary - 2026-12-18
 
+> **Post-review status update (2026-12-18):** The scores and findings below are the
+> review-time snapshot and are kept for history. Several items were resolved in
+> follow-up commits shortly after the review; the table below records the current
+> status so this file is not mistaken for an open backlog.
+>
+> | # | Review-time item | Status |
+> |---|------------------|--------|
+> | 1 | Broken rustdoc intra-doc links | **Resolved** (`125ffc9`); `cargo doc --no-deps --all-features --locked` is clean. |
+> | 2 | Duplicate dependency versions | **Open, tracked.** Refreshed the `deny.toml` `[bans]` baseline from `cargo tree -d` (2026-12-18); all remaining splits are pinned by upstream egui/winit/wgpu constraints, so `multiple-versions` stays at `warn` until upstream unifies them. |
+> | 3 | `cargo-deny` / `cargo-audit` not installed | **Resolved in CI.** The CI `security` job runs `cargo-deny` (`EmbarkStudios/cargo-deny-action`); `scripts/preflight.sh` runs `cargo deny check` locally when installed and warns otherwise. `cargo-audit` is not run separately — `cargo-deny` advisories cover that role. |
+> | 4 | Module-level `missing_const_for_fn` allow | **Documented.** `src/platform/mod.rs` keeps the module-level allow but now carries a `reason = "..."` justification. Narrowing to per-function allows remains optional tech debt. |
+> | 5 | `#[allow(...)]` without `reason` in `color.rs` / `num_stats.rs` / `theme.rs` | **Resolved** for the cited files (`125ffc9`). |
+> | 6 | `extern "system"` callback without `// SAFETY:` | **Resolved.** `enum_proc` in `src/platform/windows/mod.rs` and `tray_window_state` / `tray_wnd_proc` in `src/platform/windows/tray.rs` now document their safety contracts. |
+> | 7 | Test coverage not measured | **Resolved in CI.** The SonarCloud workflow installs `cargo-llvm-cov` and generates `lcov.info`. |
+> | 8 | `cargo deny check` not run locally | **Resolved in CI / preflight** (see #3). |
+> | 9 | Hidden-window repaint timer | **Confirmed resolved.** `aa88734` removed the unconditional timer; only exact-deadline wakeups remain. |
+> | 10 | URL validation, PNG limits, keyring fail-closed | **Positive findings, reaffirmed.** |
+> | — | Security Medium: raw OS/SQLite error details in logs | **Resolved.** `src/logging.rs` (`sanitize_for_log` / `sanitized_error`) redacts path-like tokens and truncates long messages for `app.log` and stderr in release builds; user-facing dialogs/toasts keep actionable detail. |
+> | — | Production `expect()` in crypto key generation | **Resolved** (`b2b97dd`); RNG failures now propagate as `KeyError::CryptoRng`. |
+>
+> Remaining genuinely open items from this review are #2 (upstream-pinned
+> duplicate versions) and the low-priority documentation/build-speed notes in
+> the individual reports below.
+
 ## Overall Health
 
 | Review Area | Score | Critical | High | Medium | Low |
@@ -24,7 +48,7 @@
 
 **Note:** The Overall score of 8/10 is the average of all individual review scores (123/16 ≈ 7.7, rounded to 8). A score of 9–10 with "No findings" is a legitimate and honest result — this review does not invent issues to justify a lower score. Note that many "Low" findings are positive confirmations (e.g., "URL validation verified compliant", "PNG limits verified compliant") rather than actual issues requiring remediation.
 
-## Top Priority Items (Ranked by Impact)
+## Top Priority Items (Ranked by Impact, at review time)
 
 1. **Broken rustdoc intra-doc links** (Documentation Review, High) — `src/app/search_highlight.rs:480` references `build_code_preview_for_search` which doesn't exist; `src/db/mod.rs:1496` references `Self::insert_image` which doesn't exist. Fix links or remove them.
 
@@ -69,4 +93,4 @@ All 16 review reports have been generated in `docs/reviews/2026-12-18/`:
 
 ## Next Review Date
 
-Recommended: 2026-01-17 (30 days from the review date)
+Recommended: 2027-01-17 (30 days from the review date)

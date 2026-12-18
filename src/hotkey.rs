@@ -80,7 +80,10 @@ fn register_hotkey_batch(
                         error: None,
                     });
                 } else {
-                    eprintln!("⚠️ Could not register hotkey {hk:?} ({action:?}): {e}");
+                    eprintln!(
+                        "⚠️ Could not register hotkey {hk:?} ({action:?}): {}",
+                        crate::logging::sanitized_error(&e)
+                    );
                     crate::logging::log_message(
                         "WARN",
                         &format!("Could not register hotkey {hk:?} ({action:?}): {e}"),
@@ -238,7 +241,10 @@ impl HotkeyService {
         // Unregister all existing hotkeys
         for hk in &self.hotkeys {
             if let Err(e) = self.manager.unregister(*hk) {
-                eprintln!("⚠️ Could not unregister hotkey {hk:?}: {e}");
+                eprintln!(
+                    "⚠️ Could not unregister hotkey {hk:?}: {}",
+                    crate::logging::sanitized_error(&e)
+                );
             }
         }
         self.hotkeys.clear();
@@ -284,7 +290,10 @@ impl Drop for HotkeyService {
         self.shutdown();
         for hk in &self.hotkeys {
             if let Err(e) = self.manager.unregister(*hk) {
-                eprintln!("⚠️ Failed to unregister hotkey {hk:?} on drop: {e}");
+                eprintln!(
+                    "⚠️ Failed to unregister hotkey {hk:?} on drop: {}",
+                    crate::logging::sanitized_error(&e)
+                );
             }
         }
     }

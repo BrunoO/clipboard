@@ -39,10 +39,26 @@ allow = [
 ignore = true
 
 [bans]
-# Duplicate-version baseline (2026-11-21): windows-sys 0.52.0 (winit), 0.59.0
-# (global-hotkey), and 0.61.2 (direct plus arboard/eframe/etc.), and x11rb 0.13.2
-# (transitive) / 0.14.0 (direct) are currently required by transitive constraints.
-# Keep `warn` until an upgrade can unify them.
+# Duplicate-version baseline (refreshed 2026-12-18 from `cargo tree -d`):
+# the older copies are pinned by transitive constraints in the egui/winit
+# stack and cannot be unified by `cargo update` alone:
+# - bit-set 0.8.0 (syntect via fancy-regex) / 0.10.0 (wgpu/naga)
+# - bit-vec 0.8.0 (bit-set 0.8) / 0.9.1 (bit-set 0.10, wgpu-core)
+# - bitflags 1.3.2 (winit 0.30 via core-graphics) / 2.13.2 (direct + egui stack)
+# - block2 0.5.1, objc2 0.5.3, objc2-app-kit 0.2.2, objc2-foundation 0.2.2
+#   (winit 0.30 / accesskit_macos) vs block2 0.6.2, objc2 0.6.5,
+#   objc2-app-kit 0.3.2, objc2-foundation 0.3.2 (direct + eframe/rfd/arboard)
+# - core-foundation 0.9.4 (winit via core-graphics) / 0.10.1 (security-framework)
+# - miniz_oxide 0.8.9 (png) / 0.9.1 (flate2)
+# - rustc-hash 1.1.0 (wgpu/naga) / 2.1.4 (type-map)
+# - syn 2.0.119 (rhai_codegen, rqrr, zerocopy-derive) /
+#   3.0.10 (bytemuck_derive via the egui stack)
+# `libc v0.2.191` appears twice in `cargo tree -d` only because it enters
+# through separate feature paths at the same version; not a version split.
+# The previous windows-sys/x11rb splits no longer appear in `cargo tree -d`.
+# Keep `warn` (not `deny`) until upstream eframe/winit/wgpu releases can
+# unify these; re-check with `cargo tree -d` after each egui/wgpu bump and
+# tighten this baseline when a split disappears.
 multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"
