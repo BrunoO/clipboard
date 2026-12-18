@@ -139,6 +139,7 @@ impl WorkbenchSource {
 pub(crate) enum StepOrigin {
     Source,
     BuiltIn(TextTransform),
+    ImageTransform(crate::image_transform::ImageTransform),
     CustomScript { filename: String, name: String },
     ManualEdit,
     FindReplace,
@@ -151,6 +152,7 @@ impl StepOrigin {
         match self {
             Self::Source => crate::icons::DATABASE,
             Self::BuiltIn(_) => crate::icons::SLIDERS,
+            Self::ImageTransform(_) => crate::icons::IMAGE,
             Self::CustomScript { .. } => crate::icons::CODE,
             Self::ManualEdit => crate::icons::PENCIL,
             Self::FindReplace => crate::icons::MAGNIFYING_GLASS,
@@ -504,6 +506,30 @@ impl WorkbenchState {
         self.confirm_reset = false;
         self.bump_buffer_rev();
         true
+    }
+
+    /// Pushes an image transform step to the workbench history.
+    ///
+    /// Unlike [`Self::push_step`], this does not compare output text because image
+    /// transforms produce image data rather than text. Every image transform is
+    /// always recorded as a new step.
+    pub(crate) fn push_image_step(
+        &mut self,
+        label: String,
+        origin: StepOrigin,
+        summary: Option<String>,
+    ) {
+        self.commit_draft();
+        self.steps.truncate(self.cursor + 1);
+        self.steps.push(WorkbenchStep {
+            label,
+            origin,
+            output: Zeroizing::new(String::new()),
+            summary,
+        });
+        self.cursor = self.steps.len() - 1;
+        self.confirm_reset = false;
+        self.bump_buffer_rev();
     }
 
     /// Applies a built-in [`TextTransform`] to the current working buffer.

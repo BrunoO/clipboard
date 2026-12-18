@@ -31,7 +31,7 @@ pub(crate) use window_state::{
     should_hide_on_blur, should_reopen_on_focus, BlurPolicy, BlurWindowState, FocusActivationState,
     WindowFocusState,
 };
-use workbench::{OcrDestination, WorkbenchState};
+use workbench::{OcrDestination, StepOrigin, WorkbenchState};
 
 use crate::db::{ClipboardItem, Database, ItemKind};
 use crate::hotkey::HotkeyService;
@@ -2119,7 +2119,12 @@ impl ClipboardApp {
                 let name = transform.label().to_string();
                 let toast = transform.toast_success();
                 self.workbench
-                    .set_staged_image(width, height, rgba, name, toast, ctx);
+                    .set_staged_image(width, height, rgba, name.clone(), toast, ctx);
+                self.workbench.push_image_step(
+                    name,
+                    StepOrigin::ImageTransform(transform),
+                    Some(format!("{width}×{height}")),
+                );
             }
             Ok(crate::image_transform::ImageTransformOutput::Text(text)) => {
                 let toast = transform.toast_success();
