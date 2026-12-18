@@ -3183,14 +3183,6 @@ impl eframe::App for ClipboardApp {
             ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
 
-        // In eframe 0.36+, background threads calling ctx.request_repaint() wake
-        // invisible/minimized windows directly via UserEvent::RequestRepaint.
-        // Only tick briefly after hiding until the OS finishes deactivating our app
-        // so `was_inactive_since_hidden` latches; afterwards sleep at 0% idle CPU.
-        if !self.window_state.is_visible && !self.window_state.was_inactive_since_hidden {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        }
-
         if !FIRST_LOGIC_COMPLETED.swap(true, std::sync::atomic::Ordering::AcqRel) {
             crate::logging::log_message("INFO", "First ClipboardApp::logic() pass completed");
         }
