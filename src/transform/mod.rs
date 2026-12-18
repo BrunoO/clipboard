@@ -30,6 +30,7 @@ use ai::{
     add_line_numbers_detailed, prepare_code_for_ai_detailed, prepare_log_for_ai_detailed,
     prepare_table_for_ai_detailed,
 };
+use cleanup::decode_html_entities;
 use excel::{
     excel_deduplicate_rows_detailed, excel_transpose_detailed, excel_trim_clean_cells_detailed,
     is_convertible_list, is_excel_cleanable, is_excel_deduplicatable, is_excel_transposable,
@@ -43,14 +44,16 @@ use powerbi::{
     power_query_step_outline_detailed, pq_has_let_steps,
 };
 use text::{
-    base64_decode, base64_encode, deduplicate_lines, has_tracking_params, is_iso_timestamp_or_date,
-    is_json_heuristic, is_likely_base64_text, is_likely_file_path_list,
-    is_likely_json_escaped_string, is_likely_url_encoded, is_splittable_delimited_list,
-    is_unix_timestamp, iso_to_unix_timestamp_detailed, join_with_comma, join_with_semicolon,
-    json_escape_string, json_minify, json_unescape_string, list_to_sql_in_detailed,
-    needs_json_escaping, quote_paths_for_shell_detailed, remove_empty_lines, sort_lines_asc,
+    base64_decode, base64_encode, deduplicate_lines, has_html_entities, has_tracking_params,
+    html_encode, is_iso_timestamp_or_date, is_json_heuristic, is_likely_base64_text,
+    is_likely_file_path_list, is_likely_json_escaped_string, is_likely_url_encoded,
+    is_splittable_delimited_list, is_unix_timestamp, iso_to_unix_timestamp_detailed,
+    join_with_comma, join_with_semicolon, json_escape_string, json_minify, json_sort_keys,
+    json_unescape_string, list_to_sql_in_detailed, needs_html_encoding, needs_json_escaping,
+    quote_paths_for_shell_detailed, remove_empty_lines, sha256_hex, sort_lines_asc,
     split_to_lines_detailed, strip_url_tracking_params, to_camel_case, to_kebab_case,
-    to_snake_case, to_title_case, unix_timestamp_to_iso_detailed, url_decode, url_encode,
+    to_pascal_case, to_screaming_snake_case, to_sentence_case, to_snake_case, to_title_case,
+    unix_timestamp_to_iso_detailed, url_decode, url_encode,
 };
 
 /// Categories for organizing transformations in menus and palettes.
@@ -256,8 +259,11 @@ define_text_transforms!(
         Uppercase: "uppercase", Case, label(uppercase), tooltip(uppercase), toast(uppercase),
         Lowercase: "lowercase", Case, label(lowercase), tooltip(lowercase), toast(lowercase),
         TitleCase: "title_case", Case, label(title_case), tooltip(title_case), toast(title_case),
+        SentenceCase: "sentence_case", Case, label(sentence_case), tooltip(sentence_case), toast(sentence_case),
         CamelCase: "camel_case", Case, label(camel_case), tooltip(camel_case), toast(camel_case),
+        PascalCase: "pascal_case", Case, label(pascal_case), tooltip(pascal_case), toast(pascal_case),
         SnakeCase: "snake_case", Case, label(snake_case), tooltip(snake_case), toast(snake_case),
+        ScreamingSnakeCase: "screaming_snake_case", Case, label(screaming_snake_case), tooltip(screaming_snake_case), toast(screaming_snake_case),
         KebabCase: "kebab_case", Case, label(kebab_case), tooltip(kebab_case), toast(kebab_case),
         // Lines
         SortLinesAsc: "sort_lines_asc", Lines, label(sort_lines_asc), tooltip(sort_lines_asc), toast(sort_lines_asc),
@@ -270,10 +276,14 @@ define_text_transforms!(
         // Developer & Encode
         JsonPrettify: "json_prettify", Developer, label(json_prettify), tooltip(json_prettify), toast(json_prettify),
         JsonMinify: "json_minify", Developer, label(json_minify), tooltip(json_minify), toast(json_minify),
+        JsonSortKeys: "json_sort_keys", Developer, label(json_sort_keys), tooltip(json_sort_keys), toast(json_sort_keys),
         JsonEscape: "json_escape", Developer, label(json_escape), tooltip(json_escape), toast(json_escape),
         JsonUnescape: "json_unescape", Developer, label(json_unescape), tooltip(json_unescape), toast(json_unescape),
+        HtmlEncode: "html_encode", Developer, label(html_encode), tooltip(html_encode), toast(html_encode),
+        HtmlDecode: "html_decode", Developer, label(html_decode), tooltip(html_decode), toast(html_decode),
         Base64Encode: "base64_encode", Developer, label(base64_encode), tooltip(base64_encode), toast(base64_encode),
         Base64Decode: "base64_decode", Developer, label(base64_decode), tooltip(base64_decode), toast(base64_decode),
+        Sha256Hash: "sha256_hash", Developer, label(sha256_hash), tooltip(sha256_hash), toast(sha256_hash),
         UnixTimestampToIso: "unix_timestamp_to_iso", Developer, label(unix_timestamp_to_iso), tooltip(unix_timestamp_to_iso), toast(unix_timestamp_to_iso),
         IsoToUnixTimestamp: "iso_to_unix_timestamp", Developer, label(iso_to_unix_timestamp), tooltip(iso_to_unix_timestamp), toast(iso_to_unix_timestamp),
         QuotePathForShell: "quote_path_for_shell", Developer, label(quote_path_for_shell), tooltip(quote_path_for_shell_posix), toast(quote_path_for_shell),
@@ -346,17 +356,23 @@ impl TextTransform {
             | Self::Uppercase
             | Self::Lowercase
             | Self::TitleCase
+            | Self::SentenceCase
             | Self::CamelCase
+            | Self::PascalCase
             | Self::SnakeCase
+            | Self::ScreamingSnakeCase
             | Self::KebabCase
             | Self::Base64Encode
+            | Self::Sha256Hash
             | Self::UrlEncode => !text.trim().is_empty(),
-            Self::JsonPrettify | Self::JsonMinify => {
+            Self::JsonPrettify | Self::JsonMinify | Self::JsonSortKeys => {
                 item.code_language() == Some(crate::code::CodeLanguage::Json)
                     || is_json_heuristic(text)
             }
             Self::JsonEscape => needs_json_escaping(text),
             Self::JsonUnescape => is_likely_json_escaped_string(text),
+            Self::HtmlEncode => needs_html_encoding(text),
+            Self::HtmlDecode => has_html_entities(text),
             Self::Base64Decode => is_likely_base64_text(text),
             Self::UnixTimestampToIso => is_unix_timestamp(text),
             Self::IsoToUnixTimestamp => is_iso_timestamp_or_date(text),
@@ -413,8 +429,11 @@ impl TextTransform {
             Self::Uppercase => Ok(TransformOutput::text(input.to_uppercase())),
             Self::Lowercase => Ok(TransformOutput::text(input.to_lowercase())),
             Self::TitleCase => Ok(TransformOutput::text(to_title_case(input))),
+            Self::SentenceCase => Ok(TransformOutput::text(to_sentence_case(input))),
             Self::CamelCase => Ok(TransformOutput::text(to_camel_case(input))),
+            Self::PascalCase => Ok(TransformOutput::text(to_pascal_case(input))),
             Self::SnakeCase => Ok(TransformOutput::text(to_snake_case(input))),
+            Self::ScreamingSnakeCase => Ok(TransformOutput::text(to_screaming_snake_case(input))),
             Self::KebabCase => Ok(TransformOutput::text(to_kebab_case(input))),
             Self::SortLinesAsc => Ok(TransformOutput::text(sort_lines_asc(input))),
             Self::DeduplicateLines => Ok(TransformOutput::text(deduplicate_lines(input))),
@@ -427,8 +446,11 @@ impl TextTransform {
                 .ok_or(TransformError::InvalidJson)
                 .map(TransformOutput::text),
             Self::JsonMinify => json_minify(input).map(TransformOutput::text),
+            Self::JsonSortKeys => json_sort_keys(input).map(TransformOutput::text),
             Self::JsonEscape => json_escape_string(input).map(TransformOutput::text),
             Self::JsonUnescape => json_unescape_string(input).map(TransformOutput::text),
+            Self::HtmlEncode => Ok(TransformOutput::text(html_encode(input))),
+            Self::HtmlDecode => Ok(TransformOutput::text(decode_html_entities(input))),
             Self::Base64Encode => Ok(TransformOutput::text(base64_encode(input.as_bytes()))),
             Self::Base64Decode => {
                 let bytes = base64_decode(input.trim())?;
@@ -436,6 +458,7 @@ impl TextTransform {
                     .map(TransformOutput::text)
                     .map_err(|_| TransformError::InvalidUtf8)
             }
+            Self::Sha256Hash => Ok(TransformOutput::text(sha256_hex(input))),
             Self::UnixTimestampToIso => unix_timestamp_to_iso_detailed(input),
             Self::IsoToUnixTimestamp => iso_to_unix_timestamp_detailed(input),
             Self::StripTrackingParams => {

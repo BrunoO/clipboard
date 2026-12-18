@@ -996,3 +996,75 @@ fn test_unix_timestamp_and_iso_conversions() {
     assert!(!TextTransform::IsoToUnixTimestamp
         .applies_to(&crate::test_support::text_item("not-a-date-at-all")));
 }
+
+#[test]
+fn test_tier3_case_conversions() {
+    assert_eq!(
+        TextTransform::PascalCase.apply("hello_world_api").unwrap(),
+        "HelloWorldApi"
+    );
+    assert_eq!(
+        TextTransform::PascalCase.apply("user-profile-id").unwrap(),
+        "UserProfileId"
+    );
+    assert_eq!(
+        TextTransform::ScreamingSnakeCase
+            .apply("helloWorldApi")
+            .unwrap(),
+        "HELLO_WORLD_API"
+    );
+    assert_eq!(
+        TextTransform::SentenceCase
+            .apply("HELLO WORLD. THIS IS A TEST!\nNEW LINE? YES.")
+            .unwrap(),
+        "Hello world. This is a test!\nNew line? Yes."
+    );
+}
+
+#[test]
+fn test_html_encode_and_decode_roundtrip_and_guards() {
+    let raw = r#"<div class="a">Tom & 'Jerry'</div>"#;
+    let raw_item = crate::test_support::text_item(raw);
+    assert!(TextTransform::HtmlEncode.applies_to(&raw_item));
+    assert!(!TextTransform::HtmlEncode.applies_to(&crate::test_support::text_item("plain text")));
+
+    let encoded = TextTransform::HtmlEncode.apply(raw).unwrap();
+    assert_eq!(
+        encoded,
+        "&lt;div class=&quot;a&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/div&gt;"
+    );
+
+    let encoded_item = crate::test_support::text_item(&encoded);
+    assert!(TextTransform::HtmlDecode.applies_to(&encoded_item));
+    assert_eq!(TextTransform::HtmlDecode.apply(&encoded).unwrap(), raw);
+
+    // Plain ampersand without a recognized entity must not trigger HtmlDecode
+    assert!(!TextTransform::HtmlDecode.applies_to(&crate::test_support::text_item("Tom & Jerry")));
+}
+
+#[test]
+fn test_json_sort_keys_recursive() {
+    let raw = r#"{"z":1,"a":{"d":4,"b":2},"m":[{"y":9,"x":8}]}"#;
+    let item = crate::test_support::text_item(raw);
+    assert!(TextTransform::JsonSortKeys.applies_to(&item));
+    assert!(!TextTransform::JsonSortKeys.applies_to(&crate::test_support::text_item("not json")));
+
+    let sorted = TextTransform::JsonSortKeys.apply(raw).unwrap();
+    let expected = "{\n  \"a\": {\n    \"b\": 2,\n    \"d\": 4\n  },\n  \"m\": [\n    {\n      \"x\": 8,\n      \"y\": 9\n    }\n  ],\n  \"z\": 1\n}";
+    assert_eq!(sorted, expected);
+}
+
+#[test]
+fn test_sha256_hash_known_vectors() {
+    // Known NIST SHA-256 test vector for "abc"
+    assert_eq!(
+        TextTransform::Sha256Hash.apply("abc").unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        TextTransform::Sha256Hash.apply("hello world").unwrap(),
+        "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+    );
+    assert!(TextTransform::Sha256Hash.applies_to(&crate::test_support::text_item("abc")));
+    assert!(!TextTransform::Sha256Hash.applies_to(&crate::test_support::text_item("   ")));
+}

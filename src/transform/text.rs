@@ -747,3 +747,127 @@ pub(super) fn iso_to_unix_timestamp_detailed(
         summary: Some(unit.to_string()),
     })
 }
+
+// ============================================================================
+// Additional Case Conversions
+// ============================================================================
+
+/// Converts text or identifiers to `PascalCase`.
+pub(super) fn to_pascal_case(input: &str) -> String {
+    let words = split_words(input);
+    let mut out = String::new();
+    for w in words {
+        let mut chars = w.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.extend(chars.map(|c| c.to_ascii_lowercase()));
+        }
+    }
+    out
+}
+
+/// Converts text or identifiers to `SCREAMING_SNAKE_CASE`.
+pub(super) fn to_screaming_snake_case(input: &str) -> String {
+    split_words(input)
+        .into_iter()
+        .map(|w| w.to_uppercase())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+/// Converts text to `Sentence case`, capitalizing the first letter after sentence boundaries or newlines.
+pub(super) fn to_sentence_case(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut capitalize_next = true;
+    for ch in input.chars() {
+        if ch.is_alphabetic() {
+            if capitalize_next {
+                out.extend(ch.to_uppercase());
+                capitalize_next = false;
+            } else {
+                out.extend(ch.to_lowercase());
+            }
+        } else {
+            out.push(ch);
+            if matches!(ch, '.' | '!' | '?' | '\n') {
+                capitalize_next = true;
+            }
+        }
+    }
+    out
+}
+
+// ============================================================================
+// HTML Entity Encode / Decode, JSON Key Sorting & SHA-256
+// ============================================================================
+
+/// Returns true if `text` contains HTML special characters (`&`, `<`, `>`, `"`, `'`).
+pub(super) fn needs_html_encoding(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '&' | '<' | '>' | '"' | '\''))
+}
+
+/// Encodes HTML special characters (`&`, `<`, `>`, `"`, `'`) into named/numeric entities.
+pub(super) fn html_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Returns true if `text` contains at least one recognized HTML entity that decodes cleanly.
+pub(super) fn has_html_entities(text: &str) -> bool {
+    text.contains('&') && super::cleanup::decode_html_entities(text) != text
+}
+
+fn sort_json_value_keys(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map
+                .into_iter()
+                .map(|(k, v)| (k, sort_json_value_keys(v)))
+                .collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut sorted = serde_json::Map::with_capacity(entries.len());
+            for (k, v) in entries {
+                sorted.insert(k, v);
+            }
+            serde_json::Value::Object(sorted)
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(sort_json_value_keys).collect())
+        }
+        other => other,
+    }
+}
+
+/// Recursively sorts all object keys alphabetically and formats JSON with 2-space indentation.
+pub(super) fn json_sort_keys(input: &str) -> Result<String, TransformError> {
+    let value: serde_json::Value =
+        serde_json::from_str(input).map_err(|_| TransformError::InvalidJson)?;
+    let sorted = sort_json_value_keys(value);
+    serde_json::to_string_pretty(&sorted)
+        .map_err(|e| TransformError::ExecutionFailed(e.to_string()))
+}
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+/// Computes the lowercase hexadecimal SHA-256 digest of `input`.
+pub(super) fn sha256_hex(input: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(input.as_bytes());
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push(HEX_LOWER[(byte >> 4) as usize] as char);
+        out.push(HEX_LOWER[(byte & 0x0F) as usize] as char);
+    }
+    out
+}
