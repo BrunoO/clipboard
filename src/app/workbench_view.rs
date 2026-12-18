@@ -696,6 +696,22 @@ impl ClipboardApp {
         }
     }
 
+    fn workbench_image_transform_tooltip(transform: ImageTransform, applies: bool) -> String {
+        let wb = &crate::i18n::current().workbench;
+        let tooltip = transform.tooltip();
+        if transform == ImageTransform::CopyBase64DataUri && applies {
+            return tooltip.to_string();
+        }
+        if !applies {
+            return if tooltip.is_empty() {
+                wb.not_auto_image.clone()
+            } else {
+                format!("{tooltip}\n{}", wb.not_auto_image)
+            };
+        }
+        format!("{tooltip}\n{}", wb.image_script_preview_tooltip)
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "catalog section renderer shares query, terms, and action out-params"
@@ -764,35 +780,7 @@ impl ClipboardApp {
                     applies,
                     is_dark,
                 );
-                let hover_tooltip = if transform == ImageTransform::CopyBase64DataUri {
-                    if applies {
-                        transform.tooltip().to_string()
-                    } else if transform.tooltip().is_empty() {
-                        crate::i18n::current().workbench.not_auto_image.clone()
-                    } else {
-                        format!(
-                            "{}\n{}",
-                            transform.tooltip(),
-                            crate::i18n::current().workbench.not_auto_image
-                        )
-                    }
-                } else if applies {
-                    format!(
-                        "{}\n{}",
-                        transform.tooltip(),
-                        crate::i18n::current()
-                            .workbench
-                            .image_script_preview_tooltip
-                    )
-                } else if transform.tooltip().is_empty() {
-                    crate::i18n::current().workbench.not_auto_image.clone()
-                } else {
-                    format!(
-                        "{}\n{}",
-                        transform.tooltip(),
-                        crate::i18n::current().workbench.not_auto_image
-                    )
-                };
+                let hover_tooltip = Self::workbench_image_transform_tooltip(transform, applies);
                 let resp = ui
                     .add_sized([ui.available_width(), 22.0], egui::Button::new(job))
                     .on_hover_text(hover_tooltip);
@@ -1907,6 +1895,34 @@ fn render_workbench_step_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_workbench_image_transform_tooltip_variants() {
+        let wb = &crate::i18n::current().workbench;
+        let copy_uri = ImageTransform::CopyBase64DataUri;
+        let grayscale = ImageTransform::Grayscale;
+
+        assert_eq!(
+            ClipboardApp::workbench_image_transform_tooltip(copy_uri, true),
+            copy_uri.tooltip()
+        );
+        assert_eq!(
+            ClipboardApp::workbench_image_transform_tooltip(copy_uri, false),
+            format!("{}\n{}", copy_uri.tooltip(), wb.not_auto_image)
+        );
+        assert_eq!(
+            ClipboardApp::workbench_image_transform_tooltip(grayscale, true),
+            format!(
+                "{}\n{}",
+                grayscale.tooltip(),
+                wb.image_script_preview_tooltip
+            )
+        );
+        assert_eq!(
+            ClipboardApp::workbench_image_transform_tooltip(grayscale, false),
+            format!("{}\n{}", grayscale.tooltip(), wb.not_auto_image)
+        );
+    }
 
     #[test]
     fn test_output_toolbar_fits_single_row_respects_uncommitted_badge() {

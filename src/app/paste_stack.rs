@@ -504,7 +504,7 @@ mod tests {
                 assert_eq!(text, "Dupont");
                 seq
             }
-            other => panic!("expected Submit, got {other:?}"),
+            other => unreachable!("expected Submit, got {other:?}"),
         };
         assert!(matches!(
             stack.on_pasted(seq1, &ids),
@@ -518,7 +518,7 @@ mod tests {
                 assert_eq!(text, "Jean");
                 seq
             }
-            other => panic!("expected Submit, got {other:?}"),
+            other => unreachable!("expected Submit, got {other:?}"),
         };
         assert!(stack.on_failed(seq2));
         let seq2_retry = match stack.take_next_form_cell() {
@@ -526,7 +526,7 @@ mod tests {
                 assert_eq!(text, "Jean");
                 seq
             }
-            other => panic!("expected retry Submit, got {other:?}"),
+            other => unreachable!("expected retry Submit, got {other:?}"),
         };
         assert!(matches!(
             stack.on_pasted(seq2_retry, &ids),
@@ -544,7 +544,7 @@ mod tests {
                 assert_eq!(text, "Acme");
                 seq
             }
-            other => panic!("expected Submit, got {other:?}"),
+            other => unreachable!("expected Submit, got {other:?}"),
         };
         assert!(matches!(
             stack.on_pasted(seq4, &ids),

@@ -19,6 +19,8 @@
 > | 10 | URL validation, PNG limits, keyring fail-closed | **Positive findings, reaffirmed.** |
 > | — | Security Medium: raw OS/SQLite error details in logs | **Resolved.** `src/logging.rs` (`sanitize_for_log` / `sanitized_error`) redacts path-like tokens and truncates long messages for `app.log` and stderr in release builds; user-facing dialogs/toasts keep actionable detail. |
 > | — | Production `expect()` in crypto key generation | **Resolved** (`b2b97dd`); RNG failures now propagate as `KeyError::CryptoRng`. |
+> | — | Sonar cognitive complexity at old `windows.rs:622` | **Stale/superseded.** The file was split in `1c3234a` and the issue is no longer open in SonarCloud. The single open issue on re-fetch (2026-12-18) was `render_catalog_image_transforms` in `src/app/workbench_view.rs:703` (33); its tooltip branch chain was extracted to `workbench_image_transform_tooltip` for the next scan to re-evaluate. |
+> | — | Low-priority cleanup: `drag.rs` allows, README TODOs, `paste_stack` test panics | **Resolved.** `drag.rs` is narrowed to a documented `inline_always`-only module allow (`ref_as_ptr` dropped; verified with `x86_64-pc-windows-gnu` clippy, and the `from_raw_parts` site already carries a `// SAFETY:` comment); README TODO comments were replaced with a documented deferral note; test `panic!` arms became `unreachable!(...)` with their messages kept. |
 >
 > Remaining genuinely open items from this review are #2 (upstream-pinned
 > duplicate versions) and the low-priority documentation/build-speed notes in

@@ -1,5 +1,16 @@
 # SonarQube Review - 2026-12-18
 
+> **Post-review update (2026-12-18):** The `src/platform/windows.rs:622`
+> cognitive-complexity issue below is stale. `windows.rs` was split into the
+> `src/platform/windows/` submodules in `1c3234a` (2026-12-03), and the issue
+> no longer appears among open Sonar issues. Re-fetching open issues on
+> 2026-12-18 (`scripts/fetch_sonar_results.sh --open-only`) returns a single
+> open issue instead: `rust:S3776` in `src/app/workbench_view.rs:703`
+> (`render_catalog_image_transforms`, complexity 33). That function was
+> refactored by extracting `workbench_image_transform_tooltip` into a helper;
+> SonarCloud will re-evaluate it on its next scan, so the issue should clear
+> without further code changes if the extraction dropped it to ≤30.
+
 ## Executive Summary
 - **Health Score**: 8/10
 - **Critical Issues**: 0 (CRITICAL severity classed as CODE_SMELL per Sonar rules)

@@ -7,8 +7,7 @@
 
 An instant, zero-knowledge **AES-256 encrypted clipboard & snippet vault** built in pure Rust (`egui`). CipherClipboard runs quietly in the background and goes beyond passive history with an interactive, multi-step **Transform Workbench**, live-preview text & table transforms, cell-by-cell Excel **Form Mode**, safe AI prompt sanitization, and searchable on-device OCR. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-<!-- TODO: Add hero GIF/screenshot showing Global Shortcut -> Search (including OCR text) -> Live Hover Transform Preview -> Paste -->
-<!-- TODO: Add side-by-side screenshots comparing Full Mode (rich cards, Table R×C badges, syntax highlighting) vs. Minimal Mode (compact single-row list) -->
+<!-- Visual tours (hero GIF and Full/Minimal screenshots) are deferred until captures can be recorded on macOS and Windows with localized, secret-free content; the feature sections below describe the same flows in text. -->
 
 > [!NOTE]
 > **Platform testing status:** Currently, only the **macOS** and **Windows** builds have been reasonably tested in real-world use. The **Linux** build compiles and passes CI checks, but has not yet been tested on a live Linux desktop.

@@ -1,6 +1,9 @@
 //! Outbound native drag-and-drop (OLE `DoDragDrop` + multi-format COM `IDataObject`).
 
-#![allow(clippy::ref_as_ptr, clippy::inline_always)]
+#![allow(
+    clippy::inline_always,
+    reason = "windows #[implement] generates #[inline(always)] COM shim methods (from/as_interface_ref/as_impl_ptr) for CipherFormatEnumerator, CipherDataObject, and CipherDropSource; per-item allows do not cover macro-generated impls"
+)]
 
 use std::ffi::OsStr;
 use std::mem::ManuallyDrop;
