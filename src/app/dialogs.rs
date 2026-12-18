@@ -263,8 +263,8 @@ impl ClipboardApp {
                 ui.add_space(16.0_f32);
 
                 ui.horizontal(|ui| {
-                    let btn_width = 110.0_f32;
-                    let btn_height = 28.0_f32;
+                    let btn_width = 120.0_f32;
+                    let btn_height = 44.0_f32;
                     let available_width = ui.available_width();
                     let spacing =
                         btn_width.mul_add(-2.0_f32, available_width).max(0.0_f32) / 2.0_f32;
@@ -297,6 +297,10 @@ impl ClipboardApp {
                 ui.add_space(4.0_f32);
             });
         });
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            *is_open = false;
+        }
 
         if !open {
             *is_open = false;
@@ -356,9 +360,11 @@ impl ClipboardApp {
                 ui.label(egui::RichText::new(body).size(12.0_f32).color(body_color));
                 ui.add_space(16.0_f32);
 
+                ui.add_space(16.0_f32);
+
                 ui.horizontal(|ui| {
                     let btn_width = 120.0_f32;
-                    let btn_height = 28.0_f32;
+                    let btn_height = 44.0_f32;
                     let available_width = ui.available_width();
                     let spacing =
                         btn_width.mul_add(-1.0_f32, available_width).max(0.0_f32) / 2.0_f32;
@@ -380,9 +386,14 @@ impl ClipboardApp {
                         self.persist_settings();
                     }
                 });
-                ui.add_space(4.0_f32);
             });
         });
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.dialogs.show_keyring_explanation = false;
+            self.settings.keyring_explanation_shown = true;
+            self.persist_settings();
+        }
 
         if !open {
             self.dialogs.show_keyring_explanation = false;
@@ -438,8 +449,8 @@ impl ClipboardApp {
                 i.key_pressed(egui::Key::Enter) && (i.modifiers.command || i.modifiers.ctrl)
             });
             ui.horizontal(|ui| {
-                let btn_width = 110.0_f32;
-                let btn_height = 28.0_f32;
+                let btn_width = 120.0_f32;
+                let btn_height = 44.0_f32;
                 let available_width = ui.available_width();
                 let spacing = btn_width.mul_add(-2.0_f32, available_width).max(0.0_f32) / 2.0_f32;
                 ui.add_space(spacing);
@@ -478,6 +489,10 @@ impl ClipboardApp {
                 }
             });
         });
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.dialogs.editing_annotation_id = None;
+        }
 
         if !open {
             self.dialogs.editing_annotation_id = None;
@@ -609,7 +624,7 @@ impl ClipboardApp {
             });
         ui.horizontal(|ui| {
             let btn_width = 120.0_f32;
-            let btn_height = 28.0_f32;
+            let btn_height = 44.0_f32;
             let available_width = ui.available_width();
             let spacing = btn_width.mul_add(-2.0_f32, available_width).max(0.0_f32) / 2.0_f32;
             ui.add_space(spacing);
@@ -636,6 +651,9 @@ impl ClipboardApp {
                 .clicked();
             if save_clicked || save_shortcut {
                 self.save_new_secret_from_dialog();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.close_new_secret_dialog();
             }
         });
     }

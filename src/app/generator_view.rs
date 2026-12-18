@@ -71,6 +71,7 @@ impl ClipboardApp {
                                 &gen_tr.skip_history_label,
                                 &gen_tr.skip_history_desc,
                                 &mut self.password_gen.skip_history,
+                                self.settings.reduce_motion(),
                             ) {
                                 self.save_generator_preferences();
                             }
@@ -389,6 +390,7 @@ impl ClipboardApp {
             &gen_tr.uppercase_label,
             &gen_tr.uppercase_desc,
             &mut self.password_gen.config.uppercase,
+            self.settings.reduce_motion(),
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
@@ -397,6 +399,7 @@ impl ClipboardApp {
             &gen_tr.lowercase_label,
             &gen_tr.lowercase_desc,
             &mut self.password_gen.config.lowercase,
+            self.settings.reduce_motion(),
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
@@ -405,6 +408,7 @@ impl ClipboardApp {
             &gen_tr.numbers_label,
             &gen_tr.numbers_desc,
             &mut self.password_gen.config.numbers,
+            self.settings.reduce_motion(),
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
@@ -413,6 +417,7 @@ impl ClipboardApp {
             &gen_tr.symbols_label,
             &gen_tr.symbols_desc,
             &mut self.password_gen.config.symbols,
+            self.settings.reduce_motion(),
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
@@ -421,6 +426,7 @@ impl ClipboardApp {
             &gen_tr.ambiguous_label,
             &gen_tr.ambiguous_desc,
             &mut self.password_gen.config.exclude_ambiguous,
+            self.settings.reduce_motion(),
         );
         changed
     }
@@ -473,6 +479,7 @@ impl ClipboardApp {
             &gen_tr.capitalize_label,
             &gen_tr.capitalize_desc,
             &mut self.password_gen.config.capitalize,
+            self.settings.reduce_motion(),
         );
         ui.separator();
         changed |= Self::settings_toggle_row(
@@ -481,6 +488,7 @@ impl ClipboardApp {
             &gen_tr.include_number_label,
             &gen_tr.include_number_desc,
             &mut self.password_gen.config.include_number,
+            self.settings.reduce_motion(),
         );
         changed
     }

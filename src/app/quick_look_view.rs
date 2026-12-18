@@ -234,6 +234,10 @@ impl ClipboardApp {
                     });
             });
 
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close_requested = true;
+        }
+
         if close_requested {
             self.quick_look.close(viewport_w, is_minimal);
         }

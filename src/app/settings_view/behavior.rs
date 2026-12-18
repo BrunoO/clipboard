@@ -12,12 +12,14 @@ impl ClipboardApp {
             Self::settings_card_header(ui, is_dark, icons::SLIDERS, &s.behavior_title, None);
 
             let mut changed = false;
+            let mut reduce_motion_val = self.settings.reduce_motion;
             changed |= Self::settings_toggle_row(
                 ui,
                 is_dark,
                 &s.close_after_copy_label,
                 &s.close_after_copy_desc,
                 &mut self.settings.hide_on_copy,
+                reduce_motion_val,
             );
 
             ui.separator();
@@ -27,6 +29,7 @@ impl ClipboardApp {
                 &s.dismiss_blur_label,
                 &s.dismiss_blur_desc,
                 &mut self.settings.hide_on_blur,
+                reduce_motion_val,
             );
 
             if crate::platform::supports_minimize_to_taskbar() {
@@ -37,6 +40,7 @@ impl ClipboardApp {
                     &s.taskbar_label,
                     &s.taskbar_desc,
                     &mut self.settings.minimize_to_taskbar,
+                    reduce_motion_val,
                 );
             }
 
@@ -47,6 +51,7 @@ impl ClipboardApp {
                 &s.restore_focus_label,
                 &s.restore_focus_desc,
                 &mut self.settings.restore_focus,
+                reduce_motion_val,
             );
 
             ui.separator();
@@ -56,7 +61,20 @@ impl ClipboardApp {
                 &s.auto_paste_label,
                 &s.auto_paste_desc,
                 &mut self.settings.auto_paste,
+                reduce_motion_val,
             );
+
+            ui.separator();
+            let reduce_motion_for_anim = reduce_motion_val;
+            changed |= Self::settings_toggle_row(
+                ui,
+                is_dark,
+                "Reduce Motion",
+                "Disable animated transitions (e.g. toggle switch animation)",
+                &mut reduce_motion_val,
+                reduce_motion_for_anim,
+            );
+            self.settings.reduce_motion = reduce_motion_val;
 
             if changed {
                 self.persist_settings();
@@ -82,13 +100,16 @@ impl ClipboardApp {
         let s = &crate::i18n::current().settings;
         ui.separator();
         let mut enabled = status == crate::platform::AutostartStatus::Enabled;
+        let reduce_motion_val = self.settings.reduce_motion;
         if Self::settings_toggle_row(
             ui,
             is_dark,
             &s.autostart_label,
             &s.autostart_desc,
             &mut enabled,
+            reduce_motion_val,
         ) {
+            self.settings.reduce_motion = reduce_motion_val;
             match crate::platform::set_autostart(enabled) {
                 Ok(()) => {
                     self.dialogs.autostart_status = Some(crate::platform::autostart_status());

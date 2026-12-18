@@ -10,7 +10,7 @@ mod hotkeys;
 mod quick_transform;
 mod security;
 
-const SIDEBAR_MIN_WIDTH: f32 = 520.0;
+const SIDEBAR_MIN_WIDTH: f32 = 480.0;
 const SIDEBAR_WIDTH: f32 = 178.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -266,7 +266,12 @@ impl ClipboardApp {
         });
     }
 
-    fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, is_dark: bool) -> egui::Response {
+    fn toggle_switch(
+        ui: &mut egui::Ui,
+        on: &mut bool,
+        is_dark: bool,
+        reduce_motion: bool,
+    ) -> egui::Response {
         let desired_size = egui::vec2(36.0, 20.0);
         let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
         if response.clicked() {
@@ -276,7 +281,15 @@ impl ClipboardApp {
         response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         if ui.is_rect_visible(rect) {
-            let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+            let how_on = if reduce_motion {
+                if *on {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                ui.ctx().animate_bool_responsive(response.id, *on)
+            };
             let radius = rect.height() * 0.5;
             let off_fill = crate::theme::toggle_off_fill(is_dark);
             let on_fill = crate::theme::accent_color(is_dark);
@@ -291,6 +304,16 @@ impl ClipboardApp {
                 knob_radius,
                 egui::Color32::WHITE,
             );
+
+            // Focus ring for keyboard navigation
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    rect.expand(2.0),
+                    radius + 1.0,
+                    egui::Stroke::new(2.0, crate::theme::accent_color(is_dark)),
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
         response
     }
@@ -620,10 +643,11 @@ impl ClipboardApp {
         title: &str,
         subtitle: &str,
         value: &mut bool,
+        reduce_motion: bool,
     ) -> bool {
         let mut changed = false;
         Self::settings_row(ui, is_dark, title, Some(subtitle), 48.0, |ui| {
-            changed = Self::toggle_switch(ui, value, is_dark).changed();
+            changed = Self::toggle_switch(ui, value, is_dark, reduce_motion).changed();
         });
         changed
     }

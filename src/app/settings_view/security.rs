@@ -31,8 +31,13 @@ impl ClipboardApp {
                 Some(&s.ignore_concealed_desc),
                 48.0,
                 |ui| {
-                    changed_concealed =
-                        Self::toggle_switch(ui, &mut ignore_concealed, is_dark).changed();
+                    changed_concealed = Self::toggle_switch(
+                        ui,
+                        &mut ignore_concealed,
+                        is_dark,
+                        self.settings.reduce_motion(),
+                    )
+                    .changed();
                 },
             );
             if changed_concealed {
@@ -54,7 +59,13 @@ impl ClipboardApp {
                     Some(&s.allow_rdp_desc),
                     48.0,
                     |ui| {
-                        changed_rdp = Self::toggle_switch(ui, &mut allow_rdp, is_dark).changed();
+                        changed_rdp = Self::toggle_switch(
+                            ui,
+                            &mut allow_rdp,
+                            is_dark,
+                            self.settings.reduce_motion(),
+                        )
+                        .changed();
                     },
                 );
                 if changed_rdp {
@@ -84,7 +95,13 @@ impl ClipboardApp {
                 Some(&s.auto_detect_secrets_desc),
                 48.0,
                 |ui| {
-                    changed_detect = Self::toggle_switch(ui, &mut auto_detect, is_dark).changed();
+                    changed_detect = Self::toggle_switch(
+                        ui,
+                        &mut auto_detect,
+                        is_dark,
+                        self.settings.reduce_motion(),
+                    )
+                    .changed();
                 },
             );
             if changed_detect {
@@ -146,7 +163,9 @@ impl ClipboardApp {
             Some(&s.record_source_app_desc),
             48.0,
             |ui| {
-                record_changed = Self::toggle_switch(ui, &mut record, is_dark).changed();
+                record_changed =
+                    Self::toggle_switch(ui, &mut record, is_dark, self.settings.reduce_motion())
+                        .changed();
             },
         );
         if record_changed {
@@ -164,7 +183,9 @@ impl ClipboardApp {
             Some(&s.show_source_app_desc),
             48.0,
             |ui| {
-                show_changed = Self::toggle_switch(ui, &mut show, is_dark).changed();
+                show_changed =
+                    Self::toggle_switch(ui, &mut show, is_dark, self.settings.reduce_motion())
+                        .changed();
             },
         );
         if show_changed {
@@ -210,7 +231,13 @@ impl ClipboardApp {
             Some(&s.index_qr_desc),
             48.0,
             |ui| {
-                qr_changed = Self::toggle_switch(ui, &mut qr_enabled, is_dark).changed();
+                qr_changed = Self::toggle_switch(
+                    ui,
+                    &mut qr_enabled,
+                    is_dark,
+                    self.settings.reduce_motion(),
+                )
+                .changed();
             },
         );
         if qr_changed {
@@ -229,7 +256,13 @@ impl ClipboardApp {
                 Some(&s.index_ocr_desc),
                 48.0,
                 |ui| {
-                    ocr_changed = Self::toggle_switch(ui, &mut ocr_enabled, is_dark).changed();
+                    ocr_changed = Self::toggle_switch(
+                        ui,
+                        &mut ocr_enabled,
+                        is_dark,
+                        self.settings.reduce_motion(),
+                    )
+                    .changed();
                 },
             );
             if ocr_changed {
@@ -254,7 +287,9 @@ impl ClipboardApp {
             Some(&s.index_all_desc),
             48.0,
             |ui| {
-                index_all_changed = Self::toggle_switch(ui, &mut index_all, is_dark).changed();
+                index_all_changed =
+                    Self::toggle_switch(ui, &mut index_all, is_dark, self.settings.reduce_motion())
+                        .changed();
             },
         );
         if index_all_changed {

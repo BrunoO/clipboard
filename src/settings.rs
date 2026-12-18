@@ -892,6 +892,10 @@ pub(crate) struct AppSettings {
     /// Prevents the shortcut reference from being recreated after the user removes it.
     #[serde(default)]
     pub(crate) keyboard_shortcuts_initialized: bool,
+
+    /// When true, disables animated transitions (e.g. toggle switch animation).
+    #[serde(default)]
+    pub(crate) reduce_motion: bool,
 }
 
 const fn default_max_db_size_mb() -> u64 {
@@ -1004,6 +1008,7 @@ impl Default for AppSettings {
             quick_start_guide_initialized: false,
             rhai_script_prompt_initialized: false,
             keyboard_shortcuts_initialized: false,
+            reduce_motion: false,
         }
     }
 }
@@ -1119,6 +1124,12 @@ impl AppSettings {
     #[must_use]
     pub(crate) fn has_hotkey_collision(&self) -> bool {
         self.has_paste_next_collision() || self.has_quick_transform_collision()
+    }
+
+    /// Returns `true` when the user has requested reduced motion (animations disabled).
+    #[must_use]
+    pub(crate) const fn reduce_motion(&self) -> bool {
+        self.reduce_motion
     }
 
     /// Returns the effective Paste Next hotkey (`None` when disabled, unparseable, or colliding
