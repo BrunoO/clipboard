@@ -19,9 +19,9 @@
 
 use crate::db::{ClipboardItem, ItemKind};
 use crate::icons;
+#[cfg(test)]
 use crate::media;
 use crate::transform::TransformCategory;
-use image::{ImageBuffer, RgbaImage};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, OptimizationLevel, Scope, AST};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -118,28 +118,7 @@ pub(crate) enum ScriptTarget {
 }
 
 /// Sandboxed RGBA image handle exposed to Rhai image scripts.
-#[derive(Debug, Clone)]
-pub(crate) struct ScriptImage {
-    inner: RgbaImage,
-}
-
-impl ScriptImage {
-    fn from_png(png_bytes: &[u8]) -> Result<Self, String> {
-        let (width, height, rgba) =
-            media::png_to_rgba(png_bytes).map_err(|e| format!("Failed to decode image: {e}"))?;
-        let w = u32::try_from(width).map_err(|_| "Image width exceeds u32".to_string())?;
-        let h = u32::try_from(height).map_err(|_| "Image height exceeds u32".to_string())?;
-        let inner = ImageBuffer::from_raw(w, h, rgba)
-            .ok_or_else(|| "Invalid RGBA buffer dimensions".to_string())?;
-        Ok(Self { inner })
-    }
-
-    fn into_rgba_parts(self) -> (usize, usize, Vec<u8>) {
-        let width = self.inner.width() as usize;
-        let height = self.inner.height() as usize;
-        (width, height, self.inner.into_raw())
-    }
-}
+pub(crate) use crate::image_transform::TransformImage as ScriptImage;
 
 /// A compiled user-defined Rhai transformation script.
 pub(crate) struct CustomScript {
@@ -619,30 +598,18 @@ fn register_text_toolbox_api(engine: &mut Engine) {
 /// Registers the sandboxed `Image` custom type and native pixel/geometry operations.
 fn register_image_api(engine: &mut Engine) {
     engine.register_type_with_name::<ScriptImage>("Image");
-    engine.register_fn("width", |img: &mut ScriptImage| {
-        i64::from(img.inner.width())
-    });
-    engine.register_fn("height", |img: &mut ScriptImage| {
-        i64::from(img.inner.height())
-    });
+    engine.register_fn("width", |img: &mut ScriptImage| i64::from(img.width()));
+    engine.register_fn("height", |img: &mut ScriptImage| i64::from(img.height()));
     engine.register_fn(
         "get_pixel",
         |img: &mut ScriptImage, x: i64, y: i64| -> Result<Array, Box<EvalAltResult>> {
-            let ux = u32::try_from(x)
-                .ok()
-                .filter(|&v| v < img.inner.width())
-                .ok_or_else(|| Box::new(EvalAltResult::from("get_pixel x is out of bounds")))?;
-            let uy = u32::try_from(y)
-                .ok()
-                .filter(|&v| v < img.inner.height())
-                .ok_or_else(|| Box::new(EvalAltResult::from("get_pixel y is out of bounds")))?;
-            let px = img.inner.get_pixel(ux, uy);
-            Ok(vec![
-                Dynamic::from(i64::from(px[0])),
-                Dynamic::from(i64::from(px[1])),
-                Dynamic::from(i64::from(px[2])),
-                Dynamic::from(i64::from(px[3])),
-            ])
+            let px = img
+                .get_pixel(x, y)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(px
+                .into_iter()
+                .map(|c| Dynamic::from(i64::from(c)))
+                .collect())
         },
     );
 
@@ -654,147 +621,114 @@ fn register_image_api(engine: &mut Engine) {
 
 fn register_image_color_api(engine: &mut Engine) {
     engine.register_fn("grayscale", |mut img: ScriptImage| {
-        apply_grayscale(&mut img.inner);
+        img.grayscale();
         img
     });
     engine.register_fn("threshold", |mut img: ScriptImage, level: i64| {
-        apply_threshold(&mut img.inner, level);
+        img.threshold(level);
         img
     });
     engine.register_fn("invert", |mut img: ScriptImage| {
-        for px in img.inner.pixels_mut() {
-            px[0] = 255 - px[0];
-            px[1] = 255 - px[1];
-            px[2] = 255 - px[2];
-        }
+        img.invert();
         img
     });
-    engine.register_fn("brighten", |img: ScriptImage, value: i64| {
-        let clamped = i32::try_from(value.clamp(-255, 255)).unwrap_or(0);
-        ScriptImage {
-            inner: image::imageops::brighten(&img.inner, clamped),
-        }
+    engine.register_fn("brighten", |mut img: ScriptImage, value: i64| {
+        img.brighten(value);
+        img
     });
-    engine.register_fn("contrast", |img: ScriptImage, value: f64| {
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "value is clamped to [-100.0, 100.0] before casting to f32"
-        )]
-        let clamped = value.clamp(-100.0, 100.0) as f32;
-        ScriptImage {
-            inner: image::imageops::contrast(&img.inner, clamped),
-        }
+    engine.register_fn("contrast", |mut img: ScriptImage, value: f64| {
+        img.contrast(value);
+        img
     });
-    engine.register_fn("hue_rotate", |img: ScriptImage, degrees: i64| {
-        let deg = i32::try_from(degrees.rem_euclid(360)).unwrap_or(0);
-        ScriptImage {
-            inner: image::imageops::huerotate(&img.inner, deg),
-        }
+    engine.register_fn("hue_rotate", |mut img: ScriptImage, degrees: i64| {
+        img.hue_rotate(degrees);
+        img
     });
     engine.register_fn("flatten", |mut img: ScriptImage, r: i64, g: i64, b: i64| {
-        apply_flatten(
-            &mut img.inner,
-            clamp_i64_u8(r),
-            clamp_i64_u8(g),
-            clamp_i64_u8(b),
-        );
+        img.flatten(r, g, b);
         img
     });
     engine.register_fn(
         "color_matrix",
         |mut img: ScriptImage, matrix: Array| -> Result<ScriptImage, Box<EvalAltResult>> {
-            apply_color_matrix(&mut img.inner, &matrix)?;
+            let mut values = Vec::with_capacity(matrix.len());
+            for val in &matrix {
+                let n = if let Some(f) = val.clone().try_cast::<f64>() {
+                    f
+                } else if let Some(i) = val.clone().try_cast::<i64>() {
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        reason = "color matrix coefficients are small numbers"
+                    )]
+                    {
+                        i as f64
+                    }
+                } else {
+                    return Err(Box::new(EvalAltResult::from(
+                        "color_matrix elements must be numbers",
+                    )));
+                };
+                values.push(n);
+            }
+            img.color_matrix(&values)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
             Ok(img)
         },
     );
 }
 
 fn register_image_geometry_api(engine: &mut Engine) {
-    engine.register_fn("flip_horizontal", |img: ScriptImage| ScriptImage {
-        inner: image::imageops::flip_horizontal(&img.inner),
+    engine.register_fn("flip_horizontal", |mut img: ScriptImage| {
+        img.flip_horizontal();
+        img
     });
-    engine.register_fn("flip_vertical", |img: ScriptImage| ScriptImage {
-        inner: image::imageops::flip_vertical(&img.inner),
+    engine.register_fn("flip_vertical", |mut img: ScriptImage| {
+        img.flip_vertical();
+        img
     });
-    engine.register_fn("rotate90", |img: ScriptImage| ScriptImage {
-        inner: image::imageops::rotate90(&img.inner),
+    engine.register_fn("rotate90", |mut img: ScriptImage| {
+        img.rotate90();
+        img
     });
-    engine.register_fn("rotate180", |img: ScriptImage| ScriptImage {
-        inner: image::imageops::rotate180(&img.inner),
+    engine.register_fn("rotate180", |mut img: ScriptImage| {
+        img.rotate180();
+        img
     });
-    engine.register_fn("rotate270", |img: ScriptImage| ScriptImage {
-        inner: image::imageops::rotate270(&img.inner),
+    engine.register_fn("rotate270", |mut img: ScriptImage| {
+        img.rotate270();
+        img
     });
 
     engine.register_fn(
         "resize",
-        |img: ScriptImage, width: i64, height: i64| -> Result<ScriptImage, Box<EvalAltResult>> {
-            let (w, h) = validate_target_dimensions(width, height)?;
-            Ok(ScriptImage {
-                inner: image::imageops::resize(
-                    &img.inner,
-                    w,
-                    h,
-                    image::imageops::FilterType::Triangle,
-                ),
-            })
+        |mut img: ScriptImage,
+         width: i64,
+         height: i64|
+         -> Result<ScriptImage, Box<EvalAltResult>> {
+            img.resize(width, height)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
     engine.register_fn(
         "scale",
-        |img: ScriptImage, factor: f64| -> Result<ScriptImage, Box<EvalAltResult>> {
-            if !factor.is_finite() || factor <= 0.0 {
-                return Err(Box::new(EvalAltResult::from(
-                    "scale factor must be a positive finite number",
-                )));
-            }
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "factor is validated positive/finite and resulting dimensions are checked against MAX_IMAGE_PIXELS"
-            )]
-            let target_w = (f64::from(img.inner.width()) * factor).round().max(1.0) as i64;
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "factor is validated positive/finite and resulting dimensions are checked against MAX_IMAGE_PIXELS"
-            )]
-            let target_h = (f64::from(img.inner.height()) * factor).round().max(1.0) as i64;
-            let (w, h) = validate_target_dimensions(target_w, target_h)?;
-            Ok(ScriptImage {
-                inner: image::imageops::resize(
-                    &img.inner,
-                    w,
-                    h,
-                    image::imageops::FilterType::Triangle,
-                ),
-            })
+        |mut img: ScriptImage, factor: f64| -> Result<ScriptImage, Box<EvalAltResult>> {
+            img.scale(factor)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
     engine.register_fn(
         "crop",
-        |img: ScriptImage,
+        |mut img: ScriptImage,
          x: i64,
          y: i64,
          width: i64,
          height: i64|
          -> Result<ScriptImage, Box<EvalAltResult>> {
-            let ux = u32::try_from(x)
-                .map_err(|_| Box::new(EvalAltResult::from("crop x must be non-negative")))?;
-            let uy = u32::try_from(y)
-                .map_err(|_| Box::new(EvalAltResult::from("crop y must be non-negative")))?;
-            let (uw, uh) = validate_target_dimensions(width, height)?;
-            if ux >= img.inner.width() || uy >= img.inner.height() {
-                return Err(Box::new(EvalAltResult::from(
-                    "crop origin is outside image bounds",
-                )));
-            }
-            let clamped_w = uw.min(img.inner.width() - ux);
-            let clamped_h = uh.min(img.inner.height() - uy);
-            Ok(ScriptImage {
-                inner: image::imageops::crop_imm(&img.inner, ux, uy, clamped_w, clamped_h)
-                    .to_image(),
-            })
+            img.crop(x, y, width, height)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
 }
@@ -802,92 +736,35 @@ fn register_image_geometry_api(engine: &mut Engine) {
 fn register_image_layout_api(engine: &mut Engine) {
     engine.register_fn(
         "resize_to_fit",
-        |img: ScriptImage,
+        |mut img: ScriptImage,
          max_width: i64,
          max_height: i64|
          -> Result<ScriptImage, Box<EvalAltResult>> {
-            let (max_w, max_h) = validate_target_dimensions(max_width, max_height)?;
-            let src_w = img.inner.width();
-            let src_h = img.inner.height();
-            if src_w <= max_w && src_h <= max_h {
-                return Ok(img);
-            }
-            let ratio =
-                (f64::from(max_w) / f64::from(src_w)).min(f64::from(max_h) / f64::from(src_h));
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "ratio is strictly positive and <= 1.0, and output is clamped to [1, max]"
-            )]
-            let target_w = (f64::from(src_w) * ratio)
-                .round()
-                .clamp(1.0, f64::from(max_w)) as u32;
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "ratio is strictly positive and <= 1.0, and output is clamped to [1, max]"
-            )]
-            let target_h = (f64::from(src_h) * ratio)
-                .round()
-                .clamp(1.0, f64::from(max_h)) as u32;
-            Ok(ScriptImage {
-                inner: image::imageops::resize(
-                    &img.inner,
-                    target_w,
-                    target_h,
-                    image::imageops::FilterType::Triangle,
-                ),
-            })
+            img.resize_to_fit(max_width, max_height)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
     engine.register_fn(
         "pad",
-        |img: ScriptImage,
+        |mut img: ScriptImage,
          px: i64,
          r: i64,
          g: i64,
          b: i64,
          a: i64|
          -> Result<ScriptImage, Box<EvalAltResult>> {
-            let pad_px = u32::try_from(px)
-                .map_err(|_| Box::new(EvalAltResult::from("pad size must be non-negative")))?;
-            if pad_px == 0 {
-                return Ok(img);
-            }
-            let delta = i64::from(pad_px)
-                .checked_mul(2)
-                .ok_or_else(|| Box::new(EvalAltResult::from("pad size overflows dimensions")))?;
-            let new_w = i64::from(img.inner.width())
-                .checked_add(delta)
-                .ok_or_else(|| Box::new(EvalAltResult::from("pad width overflows dimensions")))?;
-            let new_h = i64::from(img.inner.height())
-                .checked_add(delta)
-                .ok_or_else(|| Box::new(EvalAltResult::from("pad height overflows dimensions")))?;
-            let (tw, th) = validate_target_dimensions(new_w, new_h)?;
-            let bg = image::Rgba([
-                clamp_i64_u8(r),
-                clamp_i64_u8(g),
-                clamp_i64_u8(b),
-                clamp_i64_u8(a),
-            ]);
-            let mut canvas = RgbaImage::from_pixel(tw, th, bg);
-            image::imageops::replace(
-                &mut canvas,
-                &img.inner,
-                i64::from(pad_px),
-                i64::from(pad_px),
-            );
-            Ok(ScriptImage { inner: canvas })
+            img.pad(px, r, g, b, a)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
-    engine.register_fn("auto_crop", |img: ScriptImage, tolerance: i64| {
-        let tol = clamp_i64_u8(tolerance);
-        apply_auto_crop(img, tol)
+    engine.register_fn("auto_crop", |mut img: ScriptImage, tolerance: i64| {
+        img.auto_crop(tolerance);
+        img
     });
     engine.register_fn("round_corners", |mut img: ScriptImage, radius: i64| {
-        if let Ok(r) = u32::try_from(radius) {
-            apply_round_corners(&mut img.inner, r);
-        }
+        img.round_corners(radius);
         img
     });
 }
@@ -895,56 +772,31 @@ fn register_image_layout_api(engine: &mut Engine) {
 fn register_image_filter_api(engine: &mut Engine) {
     engine.register_fn(
         "blur",
-        |img: ScriptImage, sigma: f64| -> Result<ScriptImage, Box<EvalAltResult>> {
-            if !sigma.is_finite() || sigma < 0.0 {
-                return Err(Box::new(EvalAltResult::from(
-                    "blur sigma must be a non-negative finite number",
-                )));
-            }
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "sigma is clamped to [0.0, 25.0] before casting to f32"
-            )]
-            let clamped = sigma.clamp(0.0, 25.0) as f32;
-            Ok(ScriptImage {
-                inner: image::imageops::fast_blur(&img.inner, clamped),
-            })
+        |mut img: ScriptImage, sigma: f64| -> Result<ScriptImage, Box<EvalAltResult>> {
+            img.blur(sigma)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
     engine.register_fn(
         "sharpen",
-        |img: ScriptImage, sigma: f64, threshold: i64| -> Result<ScriptImage, Box<EvalAltResult>> {
-            if !sigma.is_finite() || sigma < 0.0 {
-                return Err(Box::new(EvalAltResult::from(
-                    "sharpen sigma must be a non-negative finite number",
-                )));
-            }
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "sigma is clamped to [0.0, 25.0] before casting to f32"
-            )]
-            let clamped_sigma = sigma.clamp(0.0, 25.0) as f32;
-            let clamped_threshold = i32::try_from(threshold.clamp(0, 255)).unwrap_or(0);
-            Ok(ScriptImage {
-                inner: image::imageops::unsharpen(&img.inner, clamped_sigma, clamped_threshold),
-            })
+        |mut img: ScriptImage,
+         sigma: f64,
+         threshold: i64|
+         -> Result<ScriptImage, Box<EvalAltResult>> {
+            img.sharpen(sigma, threshold)
+                .map_err(|e| Box::new(EvalAltResult::from(e)))?;
+            Ok(img)
         },
     );
     engine.register_fn("pixelate", |mut img: ScriptImage, block_size: i64| {
-        let block = u32::try_from(block_size.clamp(2, 256)).unwrap_or(8);
-        let (w, h) = (img.inner.width(), img.inner.height());
-        apply_pixelate_region(&mut img.inner, 0, 0, w, h, block);
+        img.pixelate(block_size);
         img
     });
     engine.register_fn(
         "pixelate_rect",
         |mut img: ScriptImage, x: i64, y: i64, width: i64, height: i64, block_size: i64| {
-            let block = u32::try_from(block_size.clamp(2, 256)).unwrap_or(8);
-            if let Some((x0, y0, x1, y1)) =
-                clamp_image_rect(img.inner.width(), img.inner.height(), x, y, width, height)
-            {
-                apply_pixelate_region(&mut img.inner, x0, y0, x1, y1, block);
-            }
+            img.pixelate_rect(x, y, width, height, block_size);
             img
         },
     );
@@ -966,303 +818,18 @@ fn register_image_filter_api(engine: &mut Engine) {
             let y = args[2].as_int()?;
             let width = args[3].as_int()?;
             let height = args[4].as_int()?;
-            let color = image::Rgba([
-                clamp_i64_u8(args[5].as_int()?),
-                clamp_i64_u8(args[6].as_int()?),
-                clamp_i64_u8(args[7].as_int()?),
-                clamp_i64_u8(args[8].as_int()?),
-            ]);
+            let red = args[5].as_int()?;
+            let green = args[6].as_int()?;
+            let blue = args[7].as_int()?;
+            let alpha = args[8].as_int()?;
             let mut img = args[0]
                 .read_lock::<ScriptImage>()
                 .ok_or_else(|| Box::new(EvalAltResult::from("expected ScriptImage")))?
                 .clone();
-            if let Some((x0, y0, x1, y1)) =
-                clamp_image_rect(img.inner.width(), img.inner.height(), x, y, width, height)
-            {
-                for py in y0..y1 {
-                    for px in x0..x1 {
-                        img.inner.put_pixel(px, py, color);
-                    }
-                }
-            }
+            img.fill_rect(x, y, width, height, red, green, blue, alpha);
             Ok(rhai::Dynamic::from(img))
         },
     );
-}
-
-fn validate_target_dimensions(width: i64, height: i64) -> Result<(u32, u32), Box<EvalAltResult>> {
-    let w = u32::try_from(width)
-        .ok()
-        .filter(|&v| v > 0)
-        .ok_or_else(|| Box::new(EvalAltResult::from("image width must be positive")))?;
-    let h = u32::try_from(height)
-        .ok()
-        .filter(|&v| v > 0)
-        .ok_or_else(|| Box::new(EvalAltResult::from("image height must be positive")))?;
-    if (w as usize).saturating_mul(h as usize) > media::MAX_IMAGE_PIXELS {
-        return Err(Box::new(EvalAltResult::from(format!(
-            "target image dimensions ({w}x{h}) exceed maximum safe limit"
-        ))));
-    }
-    Ok((w, h))
-}
-
-fn apply_grayscale(img: &mut RgbaImage) {
-    for px in img.pixels_mut() {
-        let r = u32::from(px[0]);
-        let g = u32::from(px[1]);
-        let b = u32::from(px[2]);
-        // ITU-R BT.709 luminance preserving alpha.
-        let luma = (2126 * r + 7152 * g + 722 * b + 5000) / 10_000;
-        let y = u8::try_from(luma).unwrap_or(255);
-        px[0] = y;
-        px[1] = y;
-        px[2] = y;
-    }
-}
-
-fn apply_threshold(img: &mut RgbaImage, level: i64) {
-    let threshold = u8::try_from(level.clamp(0, 255)).unwrap_or(128);
-    for px in img.pixels_mut() {
-        let r = u32::from(px[0]);
-        let g = u32::from(px[1]);
-        let b = u32::from(px[2]);
-        let luma = u8::try_from((2126 * r + 7152 * g + 722 * b + 5000) / 10_000).unwrap_or(255);
-        let v = if luma >= threshold { 255 } else { 0 };
-        px[0] = v;
-        px[1] = v;
-        px[2] = v;
-    }
-}
-
-fn apply_color_matrix(img: &mut RgbaImage, matrix: &Array) -> Result<(), Box<EvalAltResult>> {
-    if matrix.len() != 9 && matrix.len() != 12 {
-        return Err(Box::new(EvalAltResult::from(
-            "color_matrix expects an array of 9 (3x3) or 12 (3x4) numbers",
-        )));
-    }
-    let mut m = [0.0_f64; 12];
-    for (idx, val) in matrix.iter().enumerate() {
-        let n = if let Some(f) = val.clone().try_cast::<f64>() {
-            f
-        } else if let Some(i) = val.clone().try_cast::<i64>() {
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "color matrix coefficients are small numbers"
-            )]
-            {
-                i as f64
-            }
-        } else {
-            return Err(Box::new(EvalAltResult::from(
-                "color_matrix elements must be numbers",
-            )));
-        };
-        if !n.is_finite() {
-            return Err(Box::new(EvalAltResult::from(
-                "color_matrix elements must be finite numbers",
-            )));
-        }
-        m[idx] = n;
-    }
-
-    let (r_row, g_row, b_row) = if matrix.len() == 9 {
-        (
-            [m[0], m[1], m[2], 0.0],
-            [m[3], m[4], m[5], 0.0],
-            [m[6], m[7], m[8], 0.0],
-        )
-    } else {
-        (
-            [m[0], m[1], m[2], m[3]],
-            [m[4], m[5], m[6], m[7]],
-            [m[8], m[9], m[10], m[11]],
-        )
-    };
-
-    for px in img.pixels_mut() {
-        let r = f64::from(px[0]);
-        let g = f64::from(px[1]);
-        let b = f64::from(px[2]);
-        px[0] = dot_channel(r_row, r, g, b);
-        px[1] = dot_channel(g_row, r, g, b);
-        px[2] = dot_channel(b_row, r, g, b);
-    }
-    Ok(())
-}
-
-const fn dot_channel(row: [f64; 4], r: f64, g: f64, b: f64) -> u8 {
-    let v = row[2].mul_add(b, row[1].mul_add(g, row[0].mul_add(r, row[3])));
-    clamp_u8(v)
-}
-
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "value is rounded and clamped to [0.0, 255.0]"
-)]
-const fn clamp_u8(v: f64) -> u8 {
-    v.round().clamp(0.0, 255.0) as u8
-}
-
-fn clamp_i64_u8(v: i64) -> u8 {
-    u8::try_from(v.clamp(0, 255)).unwrap_or(0)
-}
-
-fn clamp_image_rect(
-    img_w: u32,
-    img_h: u32,
-    x: i64,
-    y: i64,
-    width: i64,
-    height: i64,
-) -> Option<(u32, u32, u32, u32)> {
-    if width <= 0 || height <= 0 {
-        return None;
-    }
-    let max_x = i64::from(img_w);
-    let max_y = i64::from(img_h);
-    let x0 = x.clamp(0, max_x);
-    let y0 = y.clamp(0, max_y);
-    let x1 = x.saturating_add(width).clamp(0, max_x);
-    let y1 = y.saturating_add(height).clamp(0, max_y);
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    Some((
-        u32::try_from(x0).ok()?,
-        u32::try_from(y0).ok()?,
-        u32::try_from(x1).ok()?,
-        u32::try_from(y1).ok()?,
-    ))
-}
-
-fn apply_flatten(img: &mut RgbaImage, bg_r: u8, bg_g: u8, bg_b: u8) {
-    let br = u16::from(bg_r);
-    let bg = u16::from(bg_g);
-    let bb = u16::from(bg_b);
-    for px in img.pixels_mut() {
-        let a = u16::from(px[3]);
-        let inv = 255 - a;
-        px[0] = u8::try_from((u16::from(px[0]) * a + br * inv + 127) / 255).unwrap_or(255);
-        px[1] = u8::try_from((u16::from(px[1]) * a + bg * inv + 127) / 255).unwrap_or(255);
-        px[2] = u8::try_from((u16::from(px[2]) * a + bb * inv + 127) / 255).unwrap_or(255);
-        px[3] = 255;
-    }
-}
-
-fn pixel_within_tolerance(px: image::Rgba<u8>, bg: image::Rgba<u8>, tol: u8) -> bool {
-    px[0].abs_diff(bg[0]) <= tol
-        && px[1].abs_diff(bg[1]) <= tol
-        && px[2].abs_diff(bg[2]) <= tol
-        && px[3].abs_diff(bg[3]) <= tol
-}
-
-fn apply_auto_crop(img: ScriptImage, tol: u8) -> ScriptImage {
-    let (w, h) = (img.inner.width(), img.inner.height());
-    if w == 0 || h == 0 {
-        return img;
-    }
-    let bg = *img.inner.get_pixel(0, 0);
-    let mut min_x = w;
-    let mut min_y = h;
-    let mut max_x = 0_u32;
-    let mut max_y = 0_u32;
-    for y in 0..h {
-        for x in 0..w {
-            if !pixel_within_tolerance(*img.inner.get_pixel(x, y), bg, tol) {
-                min_x = min_x.min(x);
-                min_y = min_y.min(y);
-                max_x = max_x.max(x);
-                max_y = max_y.max(y);
-            }
-        }
-    }
-    if min_x > max_x || min_y > max_y {
-        return img;
-    }
-    let crop_w = max_x - min_x + 1;
-    let crop_h = max_y - min_y + 1;
-    ScriptImage {
-        inner: image::imageops::crop_imm(&img.inner, min_x, min_y, crop_w, crop_h).to_image(),
-    }
-}
-
-fn apply_round_corners(img: &mut RgbaImage, radius: u32) {
-    let (w, h) = (img.width(), img.height());
-    let max_r = w.min(h) / 2;
-    let r = radius.min(max_r);
-    if r == 0 {
-        return;
-    }
-    let rf = f64::from(r);
-    for y in 0..h {
-        let dy = if y < r {
-            rf - (f64::from(y) + 0.5)
-        } else if y >= h - r {
-            (f64::from(y) + 0.5) - f64::from(h - r)
-        } else {
-            continue;
-        };
-        for x in 0..w {
-            let dx = if x < r {
-                rf - (f64::from(x) + 0.5)
-            } else if x >= w - r {
-                (f64::from(x) + 0.5) - f64::from(w - r)
-            } else {
-                continue;
-            };
-            let dist = dx.hypot(dy);
-            if dist > rf - 0.5 {
-                let coverage = (rf + 0.5 - dist).clamp(0.0, 1.0);
-                let px = img.get_pixel_mut(x, y);
-                px[3] = clamp_u8(f64::from(px[3]) * coverage);
-            }
-        }
-    }
-}
-
-fn apply_pixelate_region(img: &mut RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32, block: u32) {
-    let mut by = y0;
-    while by < y1 {
-        let y_end = by.saturating_add(block).min(y1);
-        let mut bx = x0;
-        while bx < x1 {
-            let x_end = bx.saturating_add(block).min(x1);
-            let mut sum = [0_u64; 4];
-            let mut count = 0_u64;
-            for y in by..y_end {
-                for x in bx..x_end {
-                    let px = img.get_pixel(x, y);
-                    sum[0] += u64::from(px[0]);
-                    sum[1] += u64::from(px[1]);
-                    sum[2] += u64::from(px[2]);
-                    sum[3] += u64::from(px[3]);
-                    count += 1;
-                }
-            }
-            if let (Some(r), Some(g), Some(b), Some(a)) = (
-                sum[0].checked_div(count),
-                sum[1].checked_div(count),
-                sum[2].checked_div(count),
-                sum[3].checked_div(count),
-            ) {
-                let avg = image::Rgba([
-                    u8::try_from(r).unwrap_or(255),
-                    u8::try_from(g).unwrap_or(255),
-                    u8::try_from(b).unwrap_or(255),
-                    u8::try_from(a).unwrap_or(255),
-                ]);
-                for y in by..y_end {
-                    for x in bx..x_end {
-                        img.put_pixel(x, y, avg);
-                    }
-                }
-            }
-            bx = x_end;
-        }
-        by = y_end;
-    }
 }
 
 struct ParsedHeaders {

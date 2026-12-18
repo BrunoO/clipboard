@@ -10,6 +10,7 @@ mod files;
 mod hotkey;
 mod i18n;
 mod icons;
+mod image_transform;
 mod instance;
 mod logging;
 mod media;
