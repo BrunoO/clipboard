@@ -1351,6 +1351,57 @@ fn test_workbench_renders_source_and_staged_image_preview_and_saves_new_entry() 
 }
 
 #[test]
+fn test_workbench_image_transforms_chain_and_record_steps() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let red = [
+        255_u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+    ];
+    let png = crate::media::rgba_to_png(2, 2, &red).expect("encode 2x2 png");
+    let id = app.db.insert_image(2, 2, &png).unwrap().unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted image")
+        .clone();
+    app.open_workbench_for_item(&item, false);
+
+    let ctx = egui::Context::default();
+    app.run_workbench_image_transform(id, crate::image_transform::ImageTransform::Grayscale, &ctx);
+    assert_eq!(app.workbench.steps.len(), 2);
+    assert_eq!(app.workbench.cursor, 1);
+    assert_eq!(
+        app.workbench.steps[1].origin,
+        super::workbench::StepOrigin::ImageTransform(
+            crate::image_transform::ImageTransform::Grayscale
+        )
+    );
+    assert!(app.workbench.is_image_stage());
+    assert!(app.workbench.can_finalize());
+    let gray = app.workbench.staged_image.as_ref().unwrap().rgba.clone();
+    assert_eq!(&gray[0..4], &[54, 54, 54, 255]);
+
+    // The second action operates on the current staged image, not the original entry.
+    app.run_workbench_image_transform(
+        id,
+        crate::image_transform::ImageTransform::InvertColors,
+        &ctx,
+    );
+    assert_eq!(app.workbench.steps.len(), 3);
+    assert_eq!(app.workbench.cursor, 2);
+    let inverted = app.workbench.staged_image.as_ref().unwrap().rgba.clone();
+    assert_eq!(&inverted[0..4], &[201, 201, 201, 255]);
+
+    // Timeline navigation restores each full raster snapshot.
+    assert!(app.workbench.jump_to(&ctx, 1));
+    assert_eq!(app.workbench.staged_image.as_ref().unwrap().rgba, gray);
+    assert!(app.workbench.jump_to(&ctx, 0));
+    assert!(app.workbench.staged_image.is_none());
+    assert!(!app.workbench.can_finalize());
+}
+
+#[test]
 fn test_show_window_snaps_scroll_to_top_without_animated_scroll_to_selected() {
     let (mut app, notify_tx, _dir) = test_app_with_channels();
     app.selected_index = 5;

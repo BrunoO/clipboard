@@ -264,9 +264,7 @@ impl ClipboardApp {
             return;
         }
         if finalize_close {
-            let can_finalize =
-                !self.workbench.is_ocr_pending() && !self.workbench.current_text().is_empty();
-            if can_finalize {
+            if self.workbench.can_finalize() {
                 self.finalize_workbench_copy(ctx, true);
             }
             return;
@@ -285,9 +283,9 @@ impl ClipboardApp {
             (undo, redo)
         });
         if undo {
-            self.workbench.undo();
+            self.workbench.undo(ctx);
         } else if redo {
-            self.workbench.redo();
+            self.workbench.redo(ctx);
         }
     }
 
@@ -306,9 +304,7 @@ impl ClipboardApp {
         ctx: &egui::Context,
         is_dark: bool,
     ) {
-        let can_finalize = (!self.workbench.is_ocr_pending()
-            && !self.workbench.current_text().is_empty())
-            || (self.workbench.is_ocr_pending() && self.workbench.staged_image.is_some());
+        let can_finalize = self.workbench.can_finalize();
         self.render_workbench_finalize_controls(ui, ctx, is_dark, can_finalize);
         ui.add_space(4.0);
         self.render_workbench_reset_controls(ui, is_dark);
@@ -425,7 +421,7 @@ impl ClipboardApp {
             .on_hover_text(&wb.redo_tooltip)
             .clicked()
         {
-            self.workbench.redo();
+            self.workbench.redo(ui.ctx());
         }
     }
 
@@ -439,7 +435,7 @@ impl ClipboardApp {
             .on_hover_text(&wb.undo_tooltip)
             .clicked()
         {
-            self.workbench.undo();
+            self.workbench.undo(ui.ctx());
         }
     }
     fn render_workbench_source_bar(&mut self, ui: &mut egui::Ui, is_dark: bool) {
@@ -1382,7 +1378,7 @@ impl ClipboardApp {
             .inner_margin(egui::Margin::same(8));
 
         frame.show(ui, |ui| {
-            if self.workbench.is_ocr_pending() {
+            if self.workbench.is_image_stage() {
                 self.render_workbench_ocr_stage(ui, ctx, is_dark);
             } else {
                 self.render_workbench_output_toolbar(ui, is_dark);
@@ -1722,12 +1718,12 @@ impl ClipboardApp {
         });
 
         if let Some(idx) = jump_target {
-            self.workbench.jump_to(idx);
+            self.workbench.jump_to(ui.ctx(), idx);
         }
     }
 
     fn finalize_workbench_copy(&mut self, ctx: &egui::Context, close_after: bool) {
-        if self.workbench.is_ocr_pending() {
+        if self.workbench.is_image_stage() {
             let Some(staged) = self.workbench.staged_image.clone() else {
                 return;
             };
@@ -1775,7 +1771,7 @@ impl ClipboardApp {
     }
 
     pub(super) fn save_workbench_as_new_entry(&mut self) {
-        if self.workbench.is_ocr_pending() {
+        if self.workbench.is_image_stage() {
             let Some(staged) = self.workbench.staged_image.clone() else {
                 return;
             };

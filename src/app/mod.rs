@@ -31,7 +31,7 @@ pub(crate) use window_state::{
     should_hide_on_blur, should_reopen_on_focus, BlurPolicy, BlurWindowState, FocusActivationState,
     WindowFocusState,
 };
-use workbench::{OcrDestination, StepOrigin, WorkbenchState};
+use workbench::{OcrDestination, StepOrigin, WorkbenchImageSnapshot, WorkbenchState};
 
 use crate::db::{ClipboardItem, Database, ItemKind};
 use crate::hotkey::HotkeyService;
@@ -2017,13 +2017,34 @@ impl ClipboardApp {
         }
     }
 
-    fn execute_image_script_by_filename(
+    /// Returns the current staged Workbench image encoded as PNG (for chaining image
+    /// actions), or falls back to the original stored image bytes at source/OCR steps.
+    fn workbench_image_png_or_source(&mut self, id: i64) -> Option<Vec<u8>> {
+        let encoded = if self.workbench.is_image_stage() {
+            self.workbench
+                .staged_image
+                .as_ref()
+                .map(|staged| crate::media::rgba_to_png(staged.width, staged.height, &staged.rgba))
+        } else {
+            None
+        };
+        if let Some(result) = encoded {
+            match result {
+                Ok(bytes) => return Some(bytes),
+                Err(err) => {
+                    self.show_warning_toast(&format!("{} {err}", icons::WARNING));
+                    return None;
+                }
+            }
+        }
+        self.load_image_bytes_or_toast(id)
+    }
+
+    fn execute_image_script_on_png(
         &mut self,
-        id: i64,
+        png_bytes: &[u8],
         script_filename: &str,
     ) -> Option<(usize, usize, Vec<u8>, String, String)> {
-        let png_bytes = self.load_image_bytes_or_toast(id)?;
-
         let result = {
             let Some(script) = self
                 .script_registry
@@ -2044,7 +2065,7 @@ impl ClipboardApp {
             let toast = script.toast_success();
             let name = script.name.clone();
             self.script_registry
-                .execute_image_rgba(script, &png_bytes)
+                .execute_image_rgba(script, png_bytes)
                 .map(|(w, h, rgba)| (w, h, rgba, name.clone(), toast))
                 .map_err(|err| (name, err))
         };
@@ -2060,6 +2081,15 @@ impl ClipboardApp {
                 None
             }
         }
+    }
+
+    fn execute_image_script_by_filename(
+        &mut self,
+        id: i64,
+        script_filename: &str,
+    ) -> Option<(usize, usize, Vec<u8>, String, String)> {
+        let png_bytes = self.load_image_bytes_or_toast(id)?;
+        self.execute_image_script_on_png(&png_bytes, script_filename)
     }
 
     fn run_image_transform(
@@ -2107,7 +2137,7 @@ impl ClipboardApp {
         transform: crate::image_transform::ImageTransform,
         ctx: &egui::Context,
     ) {
-        let Some(png_bytes) = self.load_image_bytes_or_toast(id) else {
+        let Some(png_bytes) = self.workbench_image_png_or_source(id) else {
             return;
         };
         match transform.apply(&png_bytes) {
@@ -2118,12 +2148,26 @@ impl ClipboardApp {
             }) => {
                 let name = transform.label().to_string();
                 let toast = transform.toast_success();
-                self.workbench
-                    .set_staged_image(width, height, rgba, name.clone(), toast, ctx);
+                let image = WorkbenchImageSnapshot {
+                    width,
+                    height,
+                    rgba,
+                    script_name: name.clone(),
+                    toast_success: toast,
+                };
+                self.workbench.set_staged_image(
+                    image.width,
+                    image.height,
+                    image.rgba.clone(),
+                    image.script_name.clone(),
+                    image.toast_success.clone(),
+                    ctx,
+                );
                 self.workbench.push_image_step(
                     name,
                     StepOrigin::ImageTransform(transform),
                     Some(format!("{width}×{height}")),
+                    image,
                 );
             }
             Ok(crate::image_transform::ImageTransformOutput::Text(text)) => {
@@ -2145,11 +2189,35 @@ impl ClipboardApp {
         script_filename: &str,
         ctx: &egui::Context,
     ) {
+        let Some(png_bytes) = self.workbench_image_png_or_source(id) else {
+            return;
+        };
         if let Some((width, height, rgba, name, toast)) =
-            self.execute_image_script_by_filename(id, script_filename)
+            self.execute_image_script_on_png(&png_bytes, script_filename)
         {
-            self.workbench
-                .set_staged_image(width, height, rgba, name, toast, ctx);
+            let image = WorkbenchImageSnapshot {
+                width,
+                height,
+                rgba,
+                script_name: name.clone(),
+                toast_success: toast,
+            };
+            self.workbench.set_staged_image(
+                image.width,
+                image.height,
+                image.rgba.clone(),
+                image.script_name.clone(),
+                image.toast_success.clone(),
+                ctx,
+            );
+            self.workbench.push_image_step(
+                name,
+                StepOrigin::ImageScript {
+                    filename: script_filename.to_string(),
+                },
+                Some(format!("{width}×{height}")),
+                image,
+            );
         }
     }
 

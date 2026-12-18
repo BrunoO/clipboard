@@ -140,6 +140,7 @@ pub(crate) enum StepOrigin {
     Source,
     BuiltIn(TextTransform),
     ImageTransform(crate::image_transform::ImageTransform),
+    ImageScript { filename: String },
     CustomScript { filename: String, name: String },
     ManualEdit,
     FindReplace,
@@ -153,12 +154,23 @@ impl StepOrigin {
             Self::Source => crate::icons::DATABASE,
             Self::BuiltIn(_) => crate::icons::SLIDERS,
             Self::ImageTransform(_) => crate::icons::IMAGE,
-            Self::CustomScript { .. } => crate::icons::CODE,
+            Self::ImageScript { .. } | Self::CustomScript { .. } => crate::icons::CODE,
             Self::ManualEdit => crate::icons::PENCIL,
             Self::FindReplace => crate::icons::MAGNIFYING_GLASS,
             Self::Ocr => crate::icons::FILE_TEXT,
         }
     }
+}
+
+/// A full raster snapshot stored on an image step so timeline navigation can
+/// restore the staged image without re-reading or re-running transforms.
+#[derive(Debug, Clone)]
+pub(crate) struct WorkbenchImageSnapshot {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) rgba: Vec<u8>,
+    pub(crate) script_name: String,
+    pub(crate) toast_success: String,
 }
 
 /// A single committed snapshot in the Workbench undo/redo timeline.
@@ -168,6 +180,7 @@ pub(crate) struct WorkbenchStep {
     pub(crate) origin: StepOrigin,
     pub(crate) output: Zeroizing<String>,
     pub(crate) summary: Option<String>,
+    pub(crate) image: Option<WorkbenchImageSnapshot>,
 }
 
 /// Transient execution status displayed in the Workbench inline status bar.
@@ -262,6 +275,7 @@ impl Default for WorkbenchState {
                 origin: StepOrigin::Source,
                 output: Zeroizing::new(String::new()),
                 summary: Some(crate::i18n::current().workbench.summary_empty_adhoc.clone()),
+                image: None,
             }],
             cursor: 0,
             draft_buffer: None,
@@ -319,6 +333,7 @@ impl WorkbenchState {
                 origin: StepOrigin::Source,
                 output: Zeroizing::new(String::new()),
                 summary: Some(wb.summary_awaiting_ocr.clone()),
+                image: None,
             }];
             self.cursor = 0;
             self.status = WorkbenchStatus::Info(wb.status_image_loaded.clone());
@@ -337,6 +352,7 @@ impl WorkbenchState {
             origin: StepOrigin::Source,
             output: Zeroizing::new(item.content.clone()),
             summary: Some(wb.summary_detached.clone()),
+            image: None,
         }];
         self.cursor = 0;
         self.status = WorkbenchStatus::Info(wb.status_detached_loaded.clone());
@@ -363,18 +379,30 @@ impl WorkbenchState {
             origin: StepOrigin::Source,
             output: Zeroizing::new(String::new()),
             summary: Some(wb.summary_empty_adhoc.clone()),
+            image: None,
         }];
         self.cursor = 0;
         self.status = WorkbenchStatus::Info(wb.status_empty_ready.clone());
     }
 
-    /// Returns `true` when an image source has not yet produced an OCR text step.
+    /// Returns `true` when the active step displays the image preview canvas
+    /// rather than the text editor (the source image or an image transform/script step).
     #[must_use]
-    pub(crate) fn is_ocr_pending(&self) -> bool {
+    pub(crate) fn is_image_stage(&self) -> bool {
         matches!(self.source, WorkbenchSource::ImageOcr { .. })
-            && self.cursor == 0
-            && self.steps.len() == 1
-            && self.steps[0].output.is_empty()
+            && self.steps.get(self.cursor).is_some_and(|step| {
+                step.image.is_some() || matches!(step.origin, StepOrigin::Source)
+            })
+    }
+
+    /// Returns `true` when the active image preview or text output can be copied/saved.
+    #[must_use]
+    pub(crate) fn can_finalize(&self) -> bool {
+        if self.is_image_stage() {
+            self.staged_image.is_some()
+        } else {
+            !self.current_text().is_empty()
+        }
     }
 
     /// Returns the active working text (uncommitted draft if present, otherwise current step).
@@ -474,6 +502,7 @@ impl WorkbenchState {
             origin: StepOrigin::ManualEdit,
             output: draft,
             summary: Some(crate::i18n::current().workbench.summary_manual_edit.clone()),
+            image: None,
         });
         self.cursor = self.steps.len() - 1;
         self.confirm_reset = false;
@@ -495,12 +524,14 @@ impl WorkbenchState {
         if output == self.current_text() {
             return false;
         }
+        self.staged_image = None;
         self.steps.truncate(self.cursor + 1);
         self.steps.push(WorkbenchStep {
             label,
             origin,
             output: Zeroizing::new(output),
             summary,
+            image: None,
         });
         self.cursor = self.steps.len() - 1;
         self.confirm_reset = false;
@@ -518,6 +549,7 @@ impl WorkbenchState {
         label: String,
         origin: StepOrigin,
         summary: Option<String>,
+        image: WorkbenchImageSnapshot,
     ) {
         self.commit_draft();
         self.steps.truncate(self.cursor + 1);
@@ -526,6 +558,7 @@ impl WorkbenchState {
             origin,
             output: Zeroizing::new(String::new()),
             summary,
+            image: Some(image),
         });
         self.cursor = self.steps.len() - 1;
         self.confirm_reset = false;
@@ -538,7 +571,7 @@ impl WorkbenchState {
     /// Returns an inline error message if the transform rejects the buffer.
     pub(crate) fn apply_builtin(&mut self, transform: TextTransform) -> Result<bool, String> {
         let wb = &crate::i18n::current().workbench;
-        if self.is_ocr_pending() {
+        if self.is_image_stage() {
             let msg = wb.status_run_ocr_first.clone();
             self.status = WorkbenchStatus::Error(msg.clone());
             return Err(msg);
@@ -585,7 +618,7 @@ impl WorkbenchState {
         script: &CustomScript,
     ) -> Result<bool, String> {
         let wb = &crate::i18n::current().workbench;
-        if self.is_ocr_pending() {
+        if self.is_image_stage() {
             let msg = wb.status_run_ocr_first.clone();
             self.status = WorkbenchStatus::Error(msg.clone());
             return Err(msg);
@@ -723,12 +756,32 @@ impl WorkbenchState {
         }
     }
 
-    pub(crate) fn undo(&mut self) -> bool {
+    fn restore_staged_image_for_cursor(&mut self, ctx: &eframe::egui::Context) {
+        if let Some(image) = self
+            .steps
+            .get(self.cursor)
+            .and_then(|step| step.image.clone())
+        {
+            self.set_staged_image(
+                image.width,
+                image.height,
+                image.rgba,
+                image.script_name,
+                image.toast_success,
+                ctx,
+            );
+        } else {
+            self.staged_image = None;
+        }
+    }
+
+    pub(crate) fn undo(&mut self, ctx: &eframe::egui::Context) -> bool {
         self.commit_draft();
         if self.cursor == 0 {
             return false;
         }
         self.cursor -= 1;
+        self.restore_staged_image_for_cursor(ctx);
         let label = self.steps[self.cursor].label.clone();
         self.status = WorkbenchStatus::Info(crate::i18n::fmt2(
             &crate::i18n::current().workbench.status_undid,
@@ -740,12 +793,13 @@ impl WorkbenchState {
         true
     }
 
-    pub(crate) fn redo(&mut self) -> bool {
+    pub(crate) fn redo(&mut self, ctx: &eframe::egui::Context) -> bool {
         if !self.can_redo() {
             return false;
         }
         self.draft_buffer = None;
         self.cursor += 1;
+        self.restore_staged_image_for_cursor(ctx);
         let label = self.steps[self.cursor].label.clone();
         self.status = WorkbenchStatus::Info(crate::i18n::fmt2(
             &crate::i18n::current().workbench.status_redid,
@@ -757,7 +811,7 @@ impl WorkbenchState {
         true
     }
 
-    pub(crate) fn jump_to(&mut self, index: usize) -> bool {
+    pub(crate) fn jump_to(&mut self, ctx: &eframe::egui::Context, index: usize) -> bool {
         if index >= self.steps.len() || index == self.cursor {
             return false;
         }
@@ -766,6 +820,7 @@ impl WorkbenchState {
             return false;
         }
         self.cursor = index;
+        self.restore_staged_image_for_cursor(ctx);
         let label = self.steps[self.cursor].label.clone();
         self.status = WorkbenchStatus::Info(crate::i18n::fmt2(
             &crate::i18n::current().workbench.status_jumped,
@@ -839,7 +894,7 @@ impl WorkbenchState {
                 (Vec::new(), Vec::new())
             };
 
-        if self.is_ocr_pending() {
+        if self.is_image_stage() {
             self.applicability_cache = Some(ApplicabilityCache {
                 rev: self.buffer_rev,
                 builtins: Vec::new(),
@@ -939,7 +994,7 @@ impl WorkbenchState {
     /// Returns `true` when Find & Replace may operate on the active output buffer.
     #[must_use]
     pub(crate) fn can_find_replace(&self) -> bool {
-        !self.is_ocr_pending() && (!self.is_secret || self.reveal_secret)
+        !self.is_image_stage() && (!self.is_secret || self.reveal_secret)
     }
 
     /// Opens the inline Find & Replace bar and requests focus on the Find input.
@@ -1267,7 +1322,8 @@ mod tests {
         assert_eq!(wb.cursor, 2);
         assert_eq!(wb.current_text(), "HELLO WORLD SECOND LINE");
 
-        assert!(wb.undo());
+        let ctx = eframe::egui::Context::default();
+        assert!(wb.undo(&ctx));
         assert_eq!(wb.cursor, 1);
         assert_eq!(wb.current_text(), "hello world second line");
         assert!(wb.can_redo());
@@ -1290,12 +1346,13 @@ mod tests {
         assert!(wb.can_undo());
 
         // Undo commits the pending draft first, then steps back to step 0.
-        assert!(wb.undo());
+        let ctx = eframe::egui::Context::default();
+        assert!(wb.undo(&ctx));
         assert_eq!(wb.steps.len(), 2);
         assert_eq!(wb.cursor, 0);
         assert_eq!(wb.current_text(), "alpha");
 
-        assert!(wb.redo());
+        assert!(wb.redo(&ctx));
         assert_eq!(wb.cursor, 1);
         assert_eq!(wb.current_text(), "alpha beta");
         assert_eq!(wb.steps[1].origin, StepOrigin::ManualEdit);
@@ -1308,16 +1365,16 @@ mod tests {
         img.width = Some(640);
         img.height = Some(480);
         wb.load_item(&img, false);
-        assert!(wb.is_ocr_pending());
+        assert!(wb.is_image_stage());
 
         let stale_session = wb.session_id.wrapping_sub(1);
         assert!(!wb.complete_ocr(stale_session, Ok("stale text".to_string())));
-        assert!(wb.is_ocr_pending());
+        assert!(wb.is_image_stage());
 
         let current_session = wb.session_id;
         let extracted_secret = format!("OPENAI_API_KEY=sk-{}", "aB1cD2eF3gH4iJ5kL6mN7oP8");
         assert!(wb.complete_ocr(current_session, Ok(extracted_secret)));
-        assert!(!wb.is_ocr_pending());
+        assert!(!wb.is_image_stage());
         assert!(wb.is_secret);
         assert!(!wb.reveal_secret);
         assert_eq!(wb.steps.len(), 2);
@@ -1393,11 +1450,12 @@ mod tests {
         assert_eq!(wb.current_text(), "bar bar bar");
 
         // Undo / Redo round-trip
-        assert!(wb.undo());
+        let ctx = eframe::egui::Context::default();
+        assert!(wb.undo(&ctx));
         assert_eq!(wb.current_text(), "foo Foo bar");
-        assert!(wb.undo());
+        assert!(wb.undo(&ctx));
         assert_eq!(wb.current_text(), "foo Foo FOO");
-        assert!(wb.redo());
+        assert!(wb.redo(&ctx));
         assert_eq!(wb.current_text(), "foo Foo bar");
     }
 
@@ -1481,7 +1539,7 @@ mod tests {
         img.width = Some(2);
         img.height = Some(2);
         wb.load_item(&img, false);
-        assert!(wb.is_ocr_pending());
+        assert!(wb.is_image_stage());
         assert!(wb.staged_image.is_none());
         assert!(!wb.can_reset());
 
@@ -1512,5 +1570,137 @@ mod tests {
         );
         wb.reset_to_source();
         assert!(wb.staged_image.is_none());
+    }
+
+    #[test]
+    fn test_image_steps_restore_staged_image_on_jump_undo_redo() {
+        let ctx = eframe::egui::Context::default();
+        let mut wb = WorkbenchState::default();
+        let mut img = sample_item(42, ItemKind::Image, "");
+        img.width = Some(2);
+        img.height = Some(2);
+        wb.load_item(&img, false);
+        assert!(wb.is_image_stage());
+        assert!(!wb.can_finalize());
+
+        let rgba = vec![7_u8; 16];
+        let image = WorkbenchImageSnapshot {
+            width: 2,
+            height: 2,
+            rgba: rgba.clone(),
+            script_name: "Grayscale".to_string(),
+            toast_success: "Copied Grayscale".to_string(),
+        };
+        wb.set_staged_image(
+            image.width,
+            image.height,
+            image.rgba.clone(),
+            image.script_name.clone(),
+            image.toast_success.clone(),
+            &ctx,
+        );
+        wb.push_image_step(
+            "Grayscale".to_string(),
+            StepOrigin::ImageTransform(ImageTransform::Grayscale),
+            Some("2×2".to_string()),
+            image,
+        );
+
+        assert_eq!(wb.steps.len(), 2);
+        assert_eq!(wb.cursor, 1);
+        assert!(wb.is_image_stage());
+        assert!(wb.can_finalize());
+        assert!(wb.steps[1].image.is_some());
+
+        // Jumping to the source image clears the staged snapshot.
+        assert!(wb.jump_to(&ctx, 0));
+        assert_eq!(wb.cursor, 0);
+        assert!(wb.is_image_stage());
+        assert!(wb.staged_image.is_none());
+        assert!(!wb.can_finalize());
+
+        // Jumping forward restores the exact snapshot and its copy toast metadata.
+        assert!(wb.jump_to(&ctx, 1));
+        let staged = wb.staged_image.as_ref().expect("staged image restored");
+        assert_eq!((staged.width, staged.height), (2, 2));
+        assert_eq!(staged.rgba, rgba);
+        assert_eq!(staged.script_name, "Grayscale");
+        assert_eq!(staged.toast_success, "Copied Grayscale");
+        assert!(wb.can_finalize());
+
+        // Undo and redo follow the same image restoration rules.
+        assert!(wb.undo(&ctx));
+        assert!(wb.staged_image.is_none());
+        assert!(!wb.can_finalize());
+        assert!(wb.redo(&ctx));
+        assert_eq!(wb.staged_image.as_ref().unwrap().rgba, rgba);
+        assert!(wb.can_finalize());
+    }
+
+    #[test]
+    fn test_image_script_step_origin_truncation_and_text_jump() {
+        let ctx = eframe::egui::Context::default();
+        let mut wb = WorkbenchState::default();
+        let mut img = sample_item(43, ItemKind::Image, "");
+        img.width = Some(2);
+        img.height = Some(2);
+        wb.load_item(&img, false);
+
+        let script_image = WorkbenchImageSnapshot {
+            width: 2,
+            height: 2,
+            rgba: vec![1_u8; 16],
+            script_name: "Black & White".to_string(),
+            toast_success: "Copied script".to_string(),
+        };
+        wb.push_image_step(
+            "Black & White".to_string(),
+            StepOrigin::ImageScript {
+                filename: "black_and_white.rhai".to_string(),
+            },
+            Some("2×2".to_string()),
+            script_image,
+        );
+        assert_eq!(
+            wb.steps[1].origin,
+            StepOrigin::ImageScript {
+                filename: "black_and_white.rhai".to_string()
+            }
+        );
+        assert_eq!(wb.steps[1].origin.icon(), crate::icons::CODE);
+
+        // A new image action from an earlier step truncates the redo tail.
+        assert!(wb.undo(&ctx));
+        assert!(wb.staged_image.is_none());
+        let transform_image = WorkbenchImageSnapshot {
+            width: 2,
+            height: 2,
+            rgba: vec![2_u8; 16],
+            script_name: "Invert".to_string(),
+            toast_success: "Copied Invert".to_string(),
+        };
+        wb.push_image_step(
+            "Invert".to_string(),
+            StepOrigin::ImageTransform(ImageTransform::InvertColors),
+            Some("2×2".to_string()),
+            transform_image,
+        );
+        assert_eq!(wb.steps.len(), 2);
+        assert_eq!(
+            wb.steps[1].origin,
+            StepOrigin::ImageTransform(ImageTransform::InvertColors)
+        );
+
+        // Text steps continue to jump without staging an image.
+        let mut text_wb = WorkbenchState::default();
+        text_wb.load_item(&sample_item(44, ItemKind::Text, "hello"), false);
+        assert!(!text_wb.is_image_stage());
+        assert!(text_wb.apply_builtin(TextTransform::Uppercase).unwrap());
+        assert!(text_wb.jump_to(&ctx, 0));
+        assert_eq!(text_wb.current_text(), "hello");
+        assert!(text_wb.staged_image.is_none());
+        assert!(text_wb.jump_to(&ctx, 1));
+        assert_eq!(text_wb.current_text(), "HELLO");
+        assert!(text_wb.staged_image.is_none());
     }
 }
