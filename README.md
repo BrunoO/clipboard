@@ -5,10 +5,10 @@
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux%20(preview)-informational)](#installation--downloads)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Download-0078D4?logo=microsoft)](https://apps.microsoft.com/detail/9PH5PBJFKRJZ)
 
-An instant, zero-knowledge **AES-256 encrypted clipboard & snippet vault** built in pure Rust (`egui`). CipherClipboard runs quietly in the background and eliminates copy-paste friction with live-preview text & table transforms, cell-by-cell Excel **Form Mode**, safe AI prompt sanitization, and searchable on-device OCR. See [CHANGELOG.md](CHANGELOG.md) for release history.
+An instant, zero-knowledge **AES-256 encrypted clipboard & snippet vault** built in pure Rust (`egui`). CipherClipboard runs quietly in the background and goes beyond passive history with an interactive, multi-step **Transform Workbench**, live-preview text & table transforms, cell-by-cell Excel **Form Mode**, safe AI prompt sanitization, and searchable on-device OCR. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 <!-- TODO: Add hero GIF/screenshot showing Global Shortcut -> Search (including OCR text) -> Live Hover Transform Preview -> Paste -->
-<!-- TODO: Add side-by-side screenshots comparing Full Mode (rich cards, Table R×C badges, syntax highlighting) vs. Minimal Mode (compact Ditto-like list) -->
+<!-- TODO: Add side-by-side screenshots comparing Full Mode (rich cards, Table R×C badges, syntax highlighting) vs. Minimal Mode (compact single-row list) -->
 
 > [!NOTE]
 > **Platform testing status:** Currently, only the **macOS** and **Windows** builds have been reasonably tested in real-world use. The **Linux** build compiles and passes CI checks, but has not yet been tested on a live Linux desktop.
@@ -47,7 +47,7 @@ Pre-built Linux desktop packages are not yet published. See **[Building from Sou
 
 ### ⚡ Native Speed & Flexible UI
 * **Pure Rust Immediate-Mode GUI:** Built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows, native monospace fonts, live OS accent color & macOS/Win11 chrome sync, high WCAG contrast themes (Dark, Light, System), a stable 4-tab navigation bar, temporal date section dividers, floating overlay toasts with 5-second lossless **Delete Undo (`Cmd/Ctrl+Z`)**, and a searchable sidebar Preferences panel (including an embedded collapsible **Changelog** in **Settings → About** and Microsoft Store/MSIX-aware folder paths).
-* **Full Mode, Minimal Mode & Responsive Split Preview (`Space` Quick Look):** Switch between rich annotated cards (with hover/selected action bars) and a toggleable **Minimal Mode** (compact Ditto-like search bar + dense 1-row list with floating hover/selected `⋯` actions). On wider windows (`≥ 720 px`) or on demand via **`Space`** (`Cmd/Ctrl+Space` when typing in search), inspect full syntax-highlighted code (with auto-prettified JSON **Pretty / Raw** and **Wrap** toggles), rendered TSV/CSV/Excel tables, and zoomable screenshots with selectable OCR text.
+* **Full Mode, Minimal Mode & Responsive Split Preview (`Space` Quick Look):** Switch between rich annotated cards (with hover/selected action bars) and a toggleable **Minimal Mode** (compact search bar + dense single-row list with floating hover/selected `⋯` actions). On wider windows (`≥ 720 px`) or on demand via **`Space`** (`Cmd/Ctrl+Space` when typing in search), inspect full syntax-highlighted code (with auto-prettified JSON **Pretty / Raw** and **Wrap** toggles), rendered TSV/CSV/Excel tables, and zoomable screenshots with selectable OCR text.
 * **Global Shortcuts & Outbound Drag-and-Drop:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration and optional auto-paste, plus **Paste Next** (`Cmd+Option+V` / `Ctrl+Alt+V`). Drag eligible text, code, links, colors, or images directly into another app or onto the Desktop/a folder to create a file (macOS & Windows; secrets cannot be dragged; Linux has no outbound drag support yet).
 * **Byte-Based Storage Budget & Source App Tracking:** Configure an unpinned storage limit (`25 MB` to `1 GB`, or `Unlimited`) in **Settings → Vault & Security** with live encrypted DB disk-size tracking and windowed history rendering (pinned items are always exempt from pruning). Best-effort source app tracking records `via <app>` (macOS, Windows, X11; not available on Wayland) as searchable, encrypted metadata.
 
@@ -57,9 +57,9 @@ Pre-built Linux desktop packages are not yet published. See **[Building from Sou
 * **Smart Secret Detection & Masking:** Automatically detects and masks API tokens, private keys, JWTs, database URLs, and high-entropy passwords with toggleable visibility.
 * **Password Manager Protection & Direct Secret Entry:** Automatically respects conceal flags from password managers (1Password, Bitwarden, KeePass, Apple Keychain). Save secrets directly into the vault without touching the OS clipboard, and pin reusable text, shell commands, links, images, or secrets independently from Secret masking. *(A new empty vault starts with pinned Quick Start, Rhai prompt, and Keyboard Shortcuts cards; delete them when no longer needed.)*
 
-### 🛠️ Smart Transforms, Workbench, Excel & AI Prep
-* **One-Click Transforms with Live Hover Previews:** Open the `⋯` menu on any text card to copy a transformed version without modifying the stored original; hovering any action previews the output (hidden for masked secrets).
-* **Transform Workbench & Find/Replace (`Cmd/Ctrl+T`, `Cmd/Ctrl+H`):** Chain multiple built-in transforms or Rhai scripts step by step with full Undo/Redo, run on-device OCR on images, and use inline **Find & Replace** (`Cmd/Ctrl+H`) with auto-detected special/invisible character chips (`NBSP`, `Tab`, `CRLF`, `ZWSP`, `BOM`, etc.) and `+ Special` quick-insert pickers.
+### 🛠️ Interactive Transform Workbench, Excel & AI Prep
+* **Interactive Transform Workbench (`Cmd/Ctrl+T`, `Cmd/Ctrl+H`):** Unlike one-shot paste transforms or rigid pre-saved rules, the Workbench is a live, multi-step staging canvas built right into your vault. Start from any history clip, ad-hoc text, or on-device image OCR, then freely mix manual edits, context-aware built-in transforms, custom sandboxed Rhai scripts, and inline **Find & Replace** (`Cmd/Ctrl+H`, with auto-detected invisible/special character chips like `NBSP`, `Tab`, `CRLF`, `ZWSP`, `BOM` and `+ Special` quick-insert pickers) — stepping backward or forward through full per-step Undo/Redo in memory-scrubbed (`Zeroizing`) buffers before copying, pasting, or saving back to history.
+* **One-Click Transforms with Live Hover Previews:** For quick single-step tasks, open the `⋯` menu on any text card to copy a transformed version without modifying the stored original; hovering any action previews the output (hidden for masked secrets).
 * **Excel, Tabular, Numeric Stats & Power BI Powerhouse:** Emerald **Table `R×C`** badges for copied spreadsheets/TSV (with native Excel clipboard detection on macOS & Windows), automatic locale-aware **Sum / Avg / Min / Max / Median / Count** stats with 1-click raw-number copy (on cards and as per-column table footers in Quick Look), cell-by-cell **Form Mode**, transpose/clean/deduplicate, Markdown/list-to-Excel converters, and offline **DAX** & **Power Query (M)** formatters and sanitizers.
 * **AI Prompt Prep & Sandboxed Rhai Scripts:** Sanitize code, logs, and tables for Microsoft 365 Copilot or AI coding agents, or drop custom `*.rhai` text and image scripts into `<app_data>/transforms/` (owner-only permissions, no filesystem/network/env access, bounded operation/memory limits).
 
@@ -74,13 +74,16 @@ Pre-built Linux desktop packages are not yet published. See **[Building from Sou
 
 ## Signature Workflows
 
-### 1. Excel → Web Form / CRM (Sequential Form Mode)
+### 1. Interactive Transform Workbench (Stage → Chain → Paste)
+Send any history item, ad-hoc snippet, or screenshot (via on-device OCR) to the **Transform Workbench** (`Cmd/Ctrl+T`) when a single one-click transform isn't enough. Chain context-aware built-in transforms, custom Rhai scripts, manual edits, and inline **Find & Replace** (`Cmd/Ctrl+H`, with one-click chips for detected invisible characters like `NBSP` or `ZWSP`), step back and forth through the step history with full Undo/Redo, and copy, auto-paste, or save the finished output as a new vault entry — all offline in memory-scrubbed (`Zeroizing`) buffers.
+
+### 2. Excel → Web Form / CRM (Sequential Form Mode)
 Copy a multi-line list, an Excel row/column, or a table, then open its `⋯` (or right-click) menu and choose **Form Mode: Queue N values for Paste Next**. Click the first field in your web form, CRM, or ERP and press **`Cmd+Option+V`** (macOS) or **`Ctrl+Alt+V`** (Windows/Linux) repeatedly to paste one cell or line at a time — empty cells advance cleanly without pasting, with inline `Skip` / `Reset` / `×` controls.
 
-### 2. Safe AI Prompting (Copilot / Claude / ChatGPT)
+### 3. Safe AI Prompting (Copilot / Claude / ChatGPT)
 Copy a stack trace, source snippet, or spreadsheet range, then hover **AI & Prompt → Prepare Code / Log / Table for AI** in the card menu to verify the sanitized preview before copying: local home paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) become `<HOME>`, PEM keys/tokens/credentials/non-loopback IPv4s are redacted, repeated log lines collapse (`... (repeated Nx)`), and code/tables are wrapped in clean Markdown fences or pipe tables.
 
-### 3. Paste Stack ("Paste Next" — `LIFO ↓` & `FIFO ↑`)
+### 4. Paste Stack ("Paste Next" — `LIFO ↓` & `FIFO ↑`)
 Press the global **Paste Next** shortcut (`Cmd+Option+V` on macOS, `Ctrl+Alt+V` on Windows/Linux — customizable or clearable in **Settings → Global Shortcuts**) to paste history entries sequentially into your focused app without opening the CipherClipboard window:
 * **LIFO ↓ (default):** Starts on your newest entry (`↓ NEXT`) and steps downward to older entries.
 * **FIFO ↑:** Place the marker on any older entry (1-click hover arrow on a card, right-click → **Paste next from here**, or `Cmd/Ctrl+Shift+M` on the selected card) to paste upward (`↑ NEXT`) back to the newest entry, then automatically return to **LIFO ↓**.
@@ -164,7 +167,8 @@ Drop sandboxed `*.rhai` scripts into `<app_data>/transforms/` (owner-only permis
 ┌────────────────────────────────────────────────────────────┐
 │                  eframe / egui GUI Window                  │
 │  - Instant search, filters, pinning & Paste Stack          │
-│  - Interactive previews, annotations & one-click copy back │
+│  - Quick Look split preview, annotations & 1-click copy    │
+│  - Interactive Transform Workbench & Find/Replace          │
 │  - Card menu transforms (live hover preview) & Settings    │
 └─────────────────────────────┬──────────────────────────────┘
                               │
@@ -196,13 +200,15 @@ cipherclipboard/
 │   ├── app/              # egui UI layout, card views, menus, chrome, dialogs, paste stack & settings
 │   │   ├── mod.rs
 │   │   ├── history_view.rs
-│   │   ├── card_view.rs
+│   │   ├── card_view/    # Card header, metadata, text, media, color & Minimal Mode renderers
 │   │   ├── card_menu.rs
+│   │   ├── quick_look_view.rs
 │   │   ├── changelog.rs
 │   │   ├── chrome_view.rs
 │   │   ├── dialogs.rs
 │   │   ├── ditto_import_view.rs
 │   │   ├── image_index.rs
+│   │   ├── image_workers.rs
 │   │   ├── keyboard.rs
 │   │   ├── paste_stack.rs
 │   │   ├── search_highlight.rs
@@ -211,15 +217,17 @@ cipherclipboard/
 │   │   ├── workbench_find.rs
 │   │   ├── workbench_view.rs
 │   │   ├── generator_view.rs
-│   │   ├── settings_view.rs
+│   │   ├── settings_view/# Appearance, behavior, hotkeys, quick transform, security & diagnostics
 │   │   └── shell_history_import.rs
 │   ├── db/               # rusqlite + SQLCipher encrypted database wrapper, migrations & unit tests
 │   ├── ditto_import.rs   # Read-only Ditto.db SQLite scanner, DIB/PNG/text decoders & chunked importer
 │   ├── crypto.rs         # OS Keyring integration & cryptographic key generation
 │   ├── files.rs          # Copied file-list metadata, formatting & validation helpers
 │   ├── hotkey.rs         # Global shortcut registration & listener thread
+│   ├── i18n.rs           # Strongly-typed localization loader (locales/*.json)
 │   ├── icons.rs          # Material Symbols icon constants & layout helpers
 │   ├── logging.rs        # Size-capped rotating app.log file logging (0600 permissions)
+│   ├── num_stats.rs      # Locale-aware numerical statistics (Sum, Avg, Min, Max, Median, Count)
 │   ├── tray.rs           # Windows system tray icon & context menu lifecycle
 │   ├── secret.rs         # Heuristic detection & masking for credentials and API keys
 │   ├── shell_history.rs  # Bounded, read-only Bash/Zsh/PowerShell (PSReadLine) history parsers
@@ -228,7 +236,7 @@ cipherclipboard/
 │   ├── code.rs           # Multi-language syntax detection & highlighting sections
 │   ├── color.rs          # Hex/RGB/HSL color parsing & swatch previews
 │   ├── password.rs       # Cryptographically secure password and passphrase generator
-│   ├── platform/         # OS-level window focus capture, restoration, drag-and-drop & auto-paste
+│   ├── platform/         # OS-level window focus, clipboard, drag-and-drop, fonts, hotkeys & paste
 │   │   ├── mod.rs
 │   │   ├── fs_security.rs# Filesystem ACL hardening, permissions & DPAPI fallback
 │   │   ├── macos.rs
