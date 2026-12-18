@@ -16,16 +16,29 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ## [1.1.0] - 2026-12-18
 
 ### Added
+- **Built-in image actions:** Image cards, Quick Look, and the Transform Workbench now offer one-click image actions—Downscale Retina 50%, Fit to Max 1280/800 px, Auto-Trim Borders, Presentation Frame, Flatten White/Dark, Rotate 90° CW/CCW, Flip Horizontal, Grayscale, Whiteboard B&W, Invert Colors, color-blindness simulation/daltonization presets, and **Copy as Base64 Data URI**—without overwriting the stored original.
+- **Chained image Workbench steps:** Image stages in the Transform Workbench now chain built-in actions and custom Rhai image scripts with full Undo/Redo and timeline navigation that restore each staged raster snapshot, name, and toast. No-op actions report no changes without adding a step, failures surface inline, image actions/scripts are hidden after switching to a text/OCR stage, and **Copy as Base64 Data URI** pushes a text step and clears the staged image.
+- **Quick Transform image actions and scripts:** The **Quick Transform** global shortcut setting now accepts either a built-in image action (`builtin:<id>`) or a custom image script (`script:<filename>`) for images and handles both image and text outputs (including Base64 data URIs).
+- **Expanded built-in text transforms:** Added Extract URLs, URL Encode/Decode, List → SQL `IN`, Split to Lines, JSON Escape/Unescape, Unix Timestamp ↔ ISO-8601, Sentence case, PascalCase, SCREAMING_SNAKE_CASE, Sort JSON Keys, HTML Entities Encode/Decode, and SHA-256 Hash.
+- **Quick Look transform menus:** Quick Look now exposes the **Transforms** menu for text, code, URL, and color items, plus an image scripts menu for images; image script menus are grouped by category in cards and Quick Look.
+- **Accessibility and motion controls:** Added `Escape` dismissal to modal dialogs and Quick Look, visible keyboard focus rings on toggle switches, standardized 44 px dialog button/touch targets, and a **Reduce motion** setting in **Settings → Behavior**.
 - **Workbench image preview & staging:** Opening an image in the **Transform Workbench** now displays the source image canvas alongside **Extract Text (OCR)**, and running a Rhai image script stages and previews the transformed result (**Transformed / Original** toggle and **Clear preview**) before copying or saving as a new history entry.
 
 ### Changed
 - **Top-bar Workbench tab & leaner UI chrome:** Clicking the **Workbench** tab from History now loads the currently selected item instead of opening empty; removed the standalone lock icon on compact headers, the `ESC` pill from the search input and empty-state tips, and duplicate image stage labels/hints in Workbench.
+- **Settings sidebar breakpoint and dialog sizing:** The Settings sidebar now switches to its compact layout below 480 px instead of 520 px, and dialog buttons use consistent 44 px sizing.
+- **Background CPU efficiency:** Removed the unconditional hidden-window 100 ms repaint timer and reduced clipboard/search-highlight hot-path allocations, avoiding needless wakeups and large-text copies while minimized or processing clipboard text.
+- **Documentation and starter cards:** Updated README, feature docs, and English/French starter cards for Workbench image chaining, built-in image actions/scripts, Quick Look transform menus, and Quick Transform image support.
 
 ### Fixed
 - **Email addresses flagged as secrets:** Excluded standard `local@domain.tld` email addresses from the high-entropy secret heuristic in `src/secret.rs` while continuing to catch high-entropy passwords containing `@`.
 - **Instant scroll-to-top on window reopen:** Snapped the History scroll offset directly to the top (`0.0`) when summoning a hidden window instead of triggering an animated `scroll_to_me` transition on Windows.
 - **Quick Look overlay backdrop layering:** Moved the modal backdrop to `Order::Middle` with `.movable(false)` and pinned the Quick Look overlay modal (`movable(false)`) so the dimmed backdrop can no longer render on top of or block interaction with the `Space` Quick Look modal.
 - **macOS Font family description:** Hid the Windows-only `Tahoma` mention from the **Settings → Appearance → Font family** description whenever `Tahoma` is not available on the current OS.
+- **Workbench image history and copy/close behavior:** Image transform/script steps now appear in step history, chained actions operate on the current staged image, image stages remain active after image steps, and Workbench Copy/Copy & Close honor explicit close/keep-open behavior and only return to History after a successful copy with close requested.
+- **Image action/script applicability and errors:** Image actions/scripts now use staged image dimensions for applicability (refreshed when the staged image changes), surface failures inline instead of as detached toasts, and are gated to image stages.
+- **Quick Transform error and payload handling:** Quick Transform now resolves built-in image action IDs, handles text-producing image actions, validates PNG loading, and reports unavailable image scripts/configuration errors through localized messages.
+- **Random key generation failure handling:** Cryptographic RNG failures now propagate as errors instead of panicking during key setup.
 
 ## [1.0.0] - 2026-12-15
 
