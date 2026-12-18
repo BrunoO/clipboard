@@ -8,6 +8,14 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ## [Unreleased]
 
 ### Added
+
+### Changed
+
+### Fixed
+
+## [1.1.0] - 2026-12-18
+
+### Added
 - **Workbench image preview & staging:** Opening an image in the **Transform Workbench** now displays the source image canvas alongside **Extract Text (OCR)**, and running a Rhai image script stages and previews the transformed result (**Transformed / Original** toggle and **Clear preview**) before copying or saving as a new history entry.
 
 ### Changed
@@ -188,7 +196,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/BrunoO/clipboard/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/BrunoO/clipboard/compare/v0.9.5...v1.0.0
 [0.9.5]: https://github.com/BrunoO/clipboard/compare/v0.9.0...v0.9.5
 [0.9.0]: https://github.com/BrunoO/clipboard/compare/v0.8.1...v0.9.0

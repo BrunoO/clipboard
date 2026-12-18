@@ -414,7 +414,10 @@ pub(crate) const fn brand_accent_stops(is_dark: bool) -> [Color32; 3] {
 
 /// Paints a subtle, luminous horizontal gradient accent line along the top of a rectangle.
 /// Represents `CipherClipboard`'s brand signature: cryptographic vault protection meets electric speed.
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "u32::from(c.r()) * pct / 100 is bounded by the original u8 range 0..=255"
+)]
 pub(crate) fn paint_brand_top_accent(painter: &egui::Painter, rect: egui::Rect, is_dark: bool) {
     let height = 2.0_f32;
     if rect.width() <= 0.0 {
@@ -548,7 +551,10 @@ pub(crate) fn refresh_os_accent_color() {
     CACHED_OS_ACCENT.store(packed, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "each component is masked with & 0xFF, bounding it to 0..=255 before u8 cast"
+)]
 fn cached_os_accent_rgb() -> Option<(u8, u8, u8)> {
     let packed = CACHED_OS_ACCENT.load(std::sync::atomic::Ordering::Relaxed);
     if packed == 0 {

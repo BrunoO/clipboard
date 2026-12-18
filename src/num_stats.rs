@@ -265,7 +265,10 @@ fn analyze_token_slice_with_density(
     if raw_tokens.len() < MIN_NUMERIC_VALUES {
         return None;
     }
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "usize values are bounded by MAX_VALUES_PER_SERIES, well within f64 exact-integer range"
+    )]
     let density = raw_tokens.len() as f64 / total_checked as f64;
     if density < min_density {
         return None;

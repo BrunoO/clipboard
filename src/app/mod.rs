@@ -280,7 +280,13 @@ pub(crate) struct AppServices {
     pub(crate) quick_transform_rx: Receiver<()>,
     pub(crate) hotkey_service: Option<HotkeyService>,
     pub(crate) tray_rx: Receiver<TrayAction>,
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_os = "windows"),
+        allow(
+            dead_code,
+            reason = "tray_service is only populated on Windows; unused on macOS/Linux"
+        )
+    )]
     pub(crate) tray_service: Option<TrayService>,
     pub(crate) monitor_shutdown_tx: Sender<()>,
     pub(crate) monitor_handle: Option<std::thread::JoinHandle<()>>,

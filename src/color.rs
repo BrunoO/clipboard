@@ -265,7 +265,11 @@ fn parse_rgb_function(text: &str) -> Option<ParsedColor> {
     Some(ParsedColor::rgba(r, g, b, a))
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "value is clamped to 0..=255 and rounded before cast, so u8 conversion is safe"
+)]
 fn parse_percent_to_byte(percent_str: &str) -> Option<u8> {
     let pct: f32 = percent_str.parse().ok()?;
     if (0.0..=100.0).contains(&pct) {
@@ -280,7 +284,11 @@ fn parse_rgb_component(part: &str) -> Option<u8> {
     }
     let val: f32 = part.parse().ok()?;
     if (0.0..=255.0).contains(&val) {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "value is clamped to 0..=255 and rounded before cast, so u8 conversion is safe"
+        )]
         return Some(val.round() as u8);
     }
     None
@@ -292,11 +300,19 @@ fn parse_alpha_component(part: &str) -> Option<u8> {
     }
     let val: f32 = part.parse().ok()?;
     if (0.0..=1.0).contains(&val) {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "value is multiplied by 255, clamped to 0..=255, and rounded before cast, so u8 conversion is safe"
+        )]
         return Some((val * 255.0).round().clamp(0.0, 255.0) as u8);
     }
     if (0.0..=255.0).contains(&val) {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "value is clamped to 0..=255 and rounded before cast, so u8 conversion is safe"
+        )]
         return Some(val.round() as u8);
     }
     None
