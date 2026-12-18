@@ -24,6 +24,10 @@ pub(super) enum ItemAction {
         item_id: i64,
         script_filename: String,
     },
+    RunImageTransform {
+        item_id: i64,
+        transform: crate::image_transform::ImageTransform,
+    },
     OpenBrowser(String),
     ToggleSecret(i64, bool),
     ToggleRevealSecret(i64),
@@ -685,6 +689,9 @@ impl ClipboardApp {
                 item_id,
                 script_filename,
             } => self.run_image_script(item_id, &script_filename, ctx),
+            ItemAction::RunImageTransform { item_id, transform } => {
+                self.run_image_transform(item_id, transform, ctx);
+            }
             ItemAction::OpenBrowser(url) => self.open_url_in_browser(&url),
             ItemAction::ToggleSecret(id, make_secret) => {
                 self.set_item_secret_state(id, make_secret);

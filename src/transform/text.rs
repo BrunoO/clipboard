@@ -180,7 +180,7 @@ pub(super) fn strip_url_tracking_params(input: &str) -> Result<String, Transform
 const BASE64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Encodes binary bytes as standard Base64 with padding.
-pub(super) fn base64_encode(input: &[u8]) -> String {
+pub(crate) fn base64_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     let (chunks, remainder) = input.as_chunks::<3>();
     for chunk in chunks {

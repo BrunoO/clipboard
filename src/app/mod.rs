@@ -2055,6 +2055,37 @@ impl ClipboardApp {
         }
     }
 
+    fn run_image_transform(
+        &mut self,
+        id: i64,
+        transform: crate::image_transform::ImageTransform,
+        ctx: &egui::Context,
+    ) {
+        let Some(png_bytes) = self.load_image_bytes_or_toast(id) else {
+            return;
+        };
+        match transform.apply(&png_bytes) {
+            Ok(crate::image_transform::ImageTransformOutput::Image {
+                width,
+                height,
+                rgba,
+            }) => {
+                let toast = transform.toast_success();
+                self.copy_rgba_to_clipboard(width, height, &rgba, &toast, ctx);
+            }
+            Ok(crate::image_transform::ImageTransformOutput::Text(text)) => {
+                let toast = transform.toast_success();
+                let dismiss = self.settings.hide_on_copy;
+                self.copy_transformed_to_clipboard(&text, &toast, false, dismiss, ctx);
+            }
+            Err(err) => self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::fmt1(&crate::i18n::current().card.transform_failed, &err)
+            )),
+        }
+    }
+
     fn run_image_script(&mut self, id: i64, script_filename: &str, ctx: &egui::Context) {
         if let Some((width, height, rgba, _name, toast)) =
             self.execute_image_script_by_filename(id, script_filename)

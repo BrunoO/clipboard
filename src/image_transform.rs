@@ -3,6 +3,8 @@
 //! All operations remain 100% safe Rust and guard output dimensions against `MAX_IMAGE_PIXELS`
 //! so user scripts and built-in presets cannot allocate unbounded image buffers.
 
+use crate::db::{ClipboardItem, ItemKind};
+use crate::icons;
 use crate::media;
 use image::RgbaImage;
 
@@ -124,6 +126,10 @@ impl TransformImage {
             px[2] = dot_channel(b_row, r, g, b);
         }
         Ok(())
+    }
+
+    pub(crate) fn daltonize(&mut self, simulation: &[f64; 9], correction: &[f64; 9]) {
+        apply_daltonize(&mut self.inner, simulation, correction);
     }
 
     pub(crate) fn flip_horizontal(&mut self) {
@@ -409,6 +415,29 @@ fn clamp_i64_u8(v: i64) -> u8 {
     u8::try_from(v.clamp(0, 255)).unwrap_or(0)
 }
 
+fn apply_daltonize(img: &mut RgbaImage, simulation: &[f64; 9], correction: &[f64; 9]) {
+    for px in img.pixels_mut() {
+        let r = f64::from(px[0]);
+        let g = f64::from(px[1]);
+        let b = f64::from(px[2]);
+        let sim_r = simulation[0].mul_add(r, simulation[1].mul_add(g, simulation[2] * b));
+        let sim_g = simulation[3].mul_add(r, simulation[4].mul_add(g, simulation[5] * b));
+        let sim_b = simulation[6].mul_add(r, simulation[7].mul_add(g, simulation[8] * b));
+        let err_r = r - sim_r;
+        let err_g = g - sim_g;
+        let err_b = b - sim_b;
+        let out_r =
+            r + correction[0].mul_add(err_r, correction[1].mul_add(err_g, correction[2] * err_b));
+        let out_g =
+            g + correction[3].mul_add(err_r, correction[4].mul_add(err_g, correction[5] * err_b));
+        let out_b =
+            b + correction[6].mul_add(err_r, correction[7].mul_add(err_g, correction[8] * err_b));
+        px[0] = clamp_u8(out_r);
+        px[1] = clamp_u8(out_g);
+        px[2] = clamp_u8(out_b);
+    }
+}
+
 fn clamp_image_rect(
     img_w: u32,
     img_h: u32,
@@ -563,9 +592,251 @@ fn apply_pixelate_region(img: &mut RgbaImage, x0: u32, y0: u32, x1: u32, y1: u32
     }
 }
 
+/// Categories for organizing built-in image actions in menus and the Workbench catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageTransformCategory {
+    ResizeOptimize,
+    CleanupFraming,
+    Orientation,
+    Accessibility,
+    DeveloperExport,
+}
+
+impl ImageTransformCategory {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::ResizeOptimize,
+        Self::CleanupFraming,
+        Self::Orientation,
+        Self::Accessibility,
+        Self::DeveloperExport,
+    ];
+
+    #[must_use]
+    pub(crate) fn label(self) -> &'static str {
+        let cats = &crate::i18n::current().image_transform_categories;
+        match self {
+            Self::ResizeOptimize => &cats.resize_optimize,
+            Self::CleanupFraming => &cats.cleanup_framing,
+            Self::Orientation => &cats.orientation,
+            Self::Accessibility => &cats.accessibility,
+            Self::DeveloperExport => &cats.developer_export,
+        }
+    }
+}
+
+/// Result of executing a built-in image action.
+pub(crate) enum ImageTransformOutput {
+    Image {
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    },
+    Text(String),
+}
+
+macro_rules! define_image_transforms {
+    (
+        $(
+            $variant:ident : $category:ident,
+            label($label:ident), tooltip($tooltip:ident)
+        ),* $(,)?
+    ) => {
+        /// Built-in one-click image actions, reusable from the card menu, Workbench, and Quick Look.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum ImageTransform {
+            $( $variant, )*
+        }
+
+        impl ImageTransform {
+            pub(crate) const ALL: &[Self] = &[ $( Self::$variant, )* ];
+
+            #[must_use]
+            pub(crate) fn label(self) -> &'static str {
+                let tr = &crate::i18n::current().image_transforms;
+                match self {
+                    $( Self::$variant => &tr.$label, )*
+                }
+            }
+
+            #[must_use]
+            pub(crate) const fn category(self) -> ImageTransformCategory {
+                match self {
+                    $( Self::$variant => ImageTransformCategory::$category, )*
+                }
+            }
+
+            #[must_use]
+            pub(crate) fn tooltip(self) -> &'static str {
+                let tt = &crate::i18n::current().image_transform_tooltips;
+                match self {
+                    $( Self::$variant => &tt.$tooltip, )*
+                }
+            }
+        }
+    };
+}
+
+define_image_transforms!(
+    DownscaleRetina50: ResizeOptimize,
+        label(downscale_retina_50), tooltip(downscale_retina_50),
+    FitMax1280: ResizeOptimize,
+        label(fit_max_1280), tooltip(fit_max_1280),
+    FitMax800: ResizeOptimize,
+        label(fit_max_800), tooltip(fit_max_800),
+    AutoTrimBorders: CleanupFraming,
+        label(auto_trim_borders), tooltip(auto_trim_borders),
+    PresentationFrame: CleanupFraming,
+        label(presentation_frame), tooltip(presentation_frame),
+    FlattenWhite: CleanupFraming,
+        label(flatten_white), tooltip(flatten_white),
+    FlattenDark: CleanupFraming,
+        label(flatten_dark), tooltip(flatten_dark),
+    Rotate90Cw: Orientation,
+        label(rotate_90_cw), tooltip(rotate_90_cw),
+    Rotate90Ccw: Orientation,
+        label(rotate_90_ccw), tooltip(rotate_90_ccw),
+    FlipHorizontal: Orientation,
+        label(flip_horizontal), tooltip(flip_horizontal),
+    Grayscale: Accessibility,
+        label(grayscale), tooltip(grayscale),
+    WhiteboardBw: Accessibility,
+        label(whiteboard_bw), tooltip(whiteboard_bw),
+    InvertColors: Accessibility,
+        label(invert_colors), tooltip(invert_colors),
+    SimulateDeuteranopia: Accessibility,
+        label(simulate_deuteranopia), tooltip(simulate_deuteranopia),
+    SimulateProtanopia: Accessibility,
+        label(simulate_protanopia), tooltip(simulate_protanopia),
+    SimulateTritanopia: Accessibility,
+        label(simulate_tritanopia), tooltip(simulate_tritanopia),
+    DaltonizeDeuteranopia: Accessibility,
+        label(daltonize_deuteranopia), tooltip(daltonize_deuteranopia),
+    DaltonizeProtanopia: Accessibility,
+        label(daltonize_protanopia), tooltip(daltonize_protanopia),
+    DaltonizeTritanopia: Accessibility,
+        label(daltonize_tritanopia), tooltip(daltonize_tritanopia),
+    CopyBase64DataUri: DeveloperExport,
+        label(copy_base64_data_uri), tooltip(copy_base64_data_uri),
+);
+
+const SIM_DEUTERANOPIA: [f64; 9] = [0.625, 0.375, 0.0, 0.700, 0.300, 0.0, 0.0, 0.300, 0.700];
+const SIM_PROTANOPIA: [f64; 9] = [0.567, 0.433, 0.0, 0.558, 0.442, 0.0, 0.0, 0.242, 0.758];
+const SIM_TRITANOPIA: [f64; 9] = [0.950, 0.050, 0.0, 0.0, 0.433, 0.567, 0.0, 0.475, 0.525];
+const CORRECTION_RED_GREEN: [f64; 9] = [0.0, 0.0, 0.0, 0.7, 1.0, 0.0, 0.7, 0.0, 1.0];
+const CORRECTION_BLUE_YELLOW: [f64; 9] = [1.0, 0.7, 0.7, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+impl ImageTransform {
+    /// Whether this action is relevant for `item` (only image entries with suitable dimensions).
+    #[must_use]
+    pub(crate) fn applies_to(self, item: &ClipboardItem) -> bool {
+        if item.kind != ItemKind::Image {
+            return false;
+        }
+        let width = item.width.unwrap_or(0);
+        let height = item.height.unwrap_or(0);
+        match self {
+            Self::DownscaleRetina50 => width >= 1200 || height >= 1200,
+            Self::FitMax1280 => width > 1280 || height > 1280,
+            Self::FitMax800 => width > 800 || height > 800,
+            Self::PresentationFrame => {
+                let padded_w = width.saturating_add(48);
+                let padded_h = height.saturating_add(48);
+                padded_w > 0
+                    && padded_h > 0
+                    && (padded_w as usize).saturating_mul(padded_h as usize)
+                        <= media::MAX_IMAGE_PIXELS
+            }
+            _ => true,
+        }
+    }
+
+    /// Confirmation toast shown after copying this action's output.
+    #[must_use]
+    pub(crate) fn toast_success(self) -> String {
+        format!(
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::fmt1(
+                &crate::i18n::current().toasts.copied_script_result,
+                self.label()
+            )
+        )
+    }
+
+    /// Executes this built-in action on PNG bytes without mutating the stored original.
+    pub(crate) fn apply(self, png_bytes: &[u8]) -> Result<ImageTransformOutput, String> {
+        if self == Self::CopyBase64DataUri {
+            let encoded = crate::transform::base64_encode(png_bytes);
+            return Ok(ImageTransformOutput::Text(format!(
+                "data:image/png;base64,{encoded}"
+            )));
+        }
+
+        let mut img = TransformImage::from_png(png_bytes)?;
+        match self {
+            Self::DownscaleRetina50 => {
+                img.scale(0.5)?;
+                img.sharpen(1.0, 2)?;
+            }
+            Self::FitMax1280 => img.resize_to_fit(1280, 1280)?,
+            Self::FitMax800 => img.resize_to_fit(800, 800)?,
+            Self::AutoTrimBorders => img.auto_crop(8),
+            Self::PresentationFrame => {
+                img.pad(24, 0, 0, 0, 0)?;
+                img.round_corners(16);
+            }
+            Self::FlattenWhite => img.flatten(255, 255, 255),
+            Self::FlattenDark => img.flatten(30, 30, 30),
+            Self::Rotate90Cw => img.rotate90(),
+            Self::Rotate90Ccw => img.rotate270(),
+            Self::FlipHorizontal => img.flip_horizontal(),
+            Self::Grayscale => img.grayscale(),
+            Self::WhiteboardBw => {
+                img.contrast(25.0);
+                img.threshold(150);
+            }
+            Self::InvertColors => img.invert(),
+            Self::SimulateDeuteranopia => img.color_matrix(&SIM_DEUTERANOPIA)?,
+            Self::SimulateProtanopia => img.color_matrix(&SIM_PROTANOPIA)?,
+            Self::SimulateTritanopia => img.color_matrix(&SIM_TRITANOPIA)?,
+            Self::DaltonizeDeuteranopia => {
+                img.daltonize(&SIM_DEUTERANOPIA, &CORRECTION_RED_GREEN);
+            }
+            Self::DaltonizeProtanopia => {
+                img.daltonize(&SIM_PROTANOPIA, &CORRECTION_RED_GREEN);
+            }
+            Self::DaltonizeTritanopia => {
+                img.daltonize(&SIM_TRITANOPIA, &CORRECTION_BLUE_YELLOW);
+            }
+            Self::CopyBase64DataUri => unreachable!(),
+        }
+        let (width, height, rgba) = img.into_rgba_parts();
+        Ok(ImageTransformOutput::Image {
+            width,
+            height,
+            rgba,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn png_rgba(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
+        media::rgba_to_png(width, height, rgba).unwrap()
+    }
+
+    fn run_image(transform: ImageTransform, png: &[u8]) -> (usize, usize, Vec<u8>) {
+        match transform.apply(png).unwrap() {
+            ImageTransformOutput::Image {
+                width,
+                height,
+                rgba,
+            } => (width, height, rgba),
+            ImageTransformOutput::Text(_) => panic!("expected image output"),
+        }
+    }
 
     #[test]
     fn test_transform_image_dimensions_and_get_pixel() {
@@ -574,5 +845,110 @@ mod tests {
         assert_eq!((img.width(), img.height()), (2, 1));
         assert_eq!(img.get_pixel(1, 0), Ok([5, 6, 7, 8]));
         assert!(img.get_pixel(2, 0).is_err());
+    }
+
+    #[test]
+    fn test_builtin_image_transform_applicability_and_metadata() {
+        let small = crate::test_support::image_item(800, 600);
+        assert!(!ImageTransform::DownscaleRetina50.applies_to(&small));
+        assert!(!ImageTransform::FitMax1280.applies_to(&small));
+        assert!(!ImageTransform::FitMax800.applies_to(&small));
+        assert!(ImageTransform::PresentationFrame.applies_to(&small));
+        assert!(ImageTransform::CopyBase64DataUri.applies_to(&small));
+
+        let hd = crate::test_support::image_item(1280, 1000);
+        assert!(ImageTransform::DownscaleRetina50.applies_to(&hd));
+        assert!(!ImageTransform::FitMax1280.applies_to(&hd));
+        assert!(ImageTransform::FitMax800.applies_to(&hd));
+
+        let wide = crate::test_support::image_item(1281, 900);
+        assert!(ImageTransform::FitMax1280.applies_to(&wide));
+
+        let text = crate::test_support::text_item("not an image");
+        for transform in ImageTransform::ALL {
+            assert!(!transform.applies_to(&text));
+            assert_ne!(transform.label(), "");
+            assert_ne!(transform.tooltip(), "");
+            assert_ne!(transform.category().label(), "");
+        }
+    }
+
+    #[test]
+    fn test_builtin_resize_orientation_and_cleanup_actions() {
+        let large = png_rgba(1200, 800, &vec![255_u8; 1200 * 800 * 4]);
+        let (w, h, _) = run_image(ImageTransform::DownscaleRetina50, &large);
+        assert_eq!((w, h), (600, 400));
+
+        let wide = png_rgba(1400, 700, &vec![255_u8; 1400 * 700 * 4]);
+        let (w, h, _) = run_image(ImageTransform::FitMax1280, &wide);
+        assert_eq!((w, h), (1280, 640));
+        let (w, h, _) = run_image(ImageTransform::FitMax800, &wide);
+        assert_eq!((w, h), (800, 400));
+
+        // 2x1 horizontal pixels: red left, green right.
+        let two = png_rgba(2, 1, &[255, 0, 0, 255, 0, 255, 0, 255]);
+        let (w, h, cw) = run_image(ImageTransform::Rotate90Cw, &two);
+        assert_eq!((w, h), (1, 2));
+        assert_eq!(&cw[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&cw[4..8], &[0, 255, 0, 255]);
+        let (_, _, ccw) = run_image(ImageTransform::Rotate90Ccw, &two);
+        assert_eq!(&ccw[0..4], &[0, 255, 0, 255]);
+        assert_eq!(&ccw[4..8], &[255, 0, 0, 255]);
+        let (w, h, flipped) = run_image(ImageTransform::FlipHorizontal, &two);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(&flipped[0..4], &[0, 255, 0, 255]);
+        assert_eq!(&flipped[4..8], &[255, 0, 0, 255]);
+
+        // 3x3 white with a red center: auto-trim keeps only the center pixel.
+        let mut bordered = vec![255_u8; 3 * 3 * 4];
+        bordered[16..20].copy_from_slice(&[255, 0, 0, 255]);
+        let bordered_png = png_rgba(3, 3, &bordered);
+        let (w, h, cropped) = run_image(ImageTransform::AutoTrimBorders, &bordered_png);
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(cropped, [255, 0, 0, 255]);
+
+        // Presentation frame adds 24 px transparent padding and rounds corners.
+        let opaque = png_rgba(4, 4, &[255, 0, 0, 255].repeat(4 * 4));
+        let (w, h, framed) = run_image(ImageTransform::PresentationFrame, &opaque);
+        assert_eq!((w, h), (52, 52));
+        assert_eq!(framed[3], 0);
+        let center = ((26 * 52) + 26) * 4;
+        assert_eq!(&framed[center..center + 4], &[255, 0, 0, 255]);
+
+        let semi = png_rgba(1, 1, &[255, 0, 0, 128]);
+        let (_, _, white) = run_image(ImageTransform::FlattenWhite, &semi);
+        assert_eq!(white, [255, 127, 127, 255]);
+        let (_, _, dark) = run_image(ImageTransform::FlattenDark, &semi);
+        assert_eq!(dark[3], 255);
+        assert_ne!(dark, white);
+    }
+
+    #[test]
+    fn test_builtin_tone_colorblind_and_data_uri_actions() {
+        let pixel = png_rgba(1, 1, &[10, 20, 30, 40]);
+        let (_, _, inverted) = run_image(ImageTransform::InvertColors, &pixel);
+        assert_eq!(inverted, [245, 235, 225, 40]);
+        let (_, _, gray) = run_image(ImageTransform::Grayscale, &pixel);
+        assert_eq!(gray[0], gray[1]);
+        assert_eq!(gray[1], gray[2]);
+        assert_eq!(gray[3], 40);
+        let (_, _, bw) = run_image(ImageTransform::WhiteboardBw, &pixel);
+        assert!(matches!(bw[0], 0 | 255));
+        assert_eq!(bw[0], bw[1]);
+        assert_eq!(bw[1], bw[2]);
+
+        let red = png_rgba(1, 1, &[255, 0, 0, 255]);
+        let (_, _, sim) = run_image(ImageTransform::SimulateDeuteranopia, &red);
+        assert_eq!(sim, [159, 179, 0, 255]);
+        let (_, _, daltonized) = run_image(ImageTransform::DaltonizeDeuteranopia, &red);
+        assert_eq!(daltonized[3], 255);
+        assert_ne!(daltonized, sim);
+        assert_ne!(daltonized, red);
+
+        let uri = match ImageTransform::CopyBase64DataUri.apply(b"abc").unwrap() {
+            ImageTransformOutput::Text(text) => text,
+            ImageTransformOutput::Image { .. } => panic!("expected text output"),
+        };
+        assert_eq!(uri, "data:image/png;base64,YWJj");
     }
 }

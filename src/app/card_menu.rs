@@ -135,6 +135,11 @@ impl ClipboardApp {
             ItemAction::None
         };
 
+        let transform_action = Self::render_image_transforms_menu(ui, item);
+        if !matches!(transform_action, ItemAction::None) {
+            action = transform_action;
+        }
+
         let image_scripts: Vec<&crate::script::CustomScript> = scripts
             .map(|reg| {
                 reg.scripts()
@@ -177,6 +182,53 @@ impl ClipboardApp {
         }
 
         ui.separator();
+        action
+    }
+
+    pub(super) fn render_image_transforms_menu(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+    ) -> ItemAction {
+        use crate::image_transform::{ImageTransform, ImageTransformCategory};
+
+        let card = &crate::i18n::current().card;
+        let mut action = ItemAction::None;
+        ui.menu_button(&card.image_transforms, |ui| {
+            ui.set_max_width(360.0);
+            let mut first_group = true;
+            for category in ImageTransformCategory::ALL {
+                let transforms: Vec<ImageTransform> = ImageTransform::ALL
+                    .iter()
+                    .copied()
+                    .filter(|t| t.category() == category && t.applies_to(item))
+                    .collect();
+                if transforms.is_empty() {
+                    continue;
+                }
+                if !first_group {
+                    ui.separator();
+                }
+                first_group = false;
+                ui.label(
+                    egui::RichText::new(category.label())
+                        .small()
+                        .strong()
+                        .weak(),
+                );
+                for transform in transforms {
+                    let resp = ui
+                        .button(icons::button_label_job(ui, icons::IMAGE, transform.label()))
+                        .on_hover_text(transform.tooltip());
+                    if resp.clicked() {
+                        ui.close();
+                        action = ItemAction::RunImageTransform {
+                            item_id: item.id,
+                            transform,
+                        };
+                    }
+                }
+            }
+        });
         action
     }
 

@@ -94,6 +94,9 @@ pub(crate) struct Translations {
     pub(crate) transform_category_tooltips: TransformCategoryStrings,
     pub(crate) transform_tooltips: TransformTooltipStrings,
     pub(crate) transform_toasts: TransformToastStrings,
+    pub(crate) image_transform_categories: ImageTransformCategoryStrings,
+    pub(crate) image_transforms: ImageTransformStrings,
+    pub(crate) image_transform_tooltips: ImageTransformTooltipStrings,
     pub(crate) toasts: ToastStrings,
     pub(crate) hotkeys: HotkeyStrings,
     pub(crate) changelog: ChangelogStrings,
@@ -319,6 +322,7 @@ pub(crate) struct CardStrings {
     pub(crate) forget_image_text: String,
     pub(crate) forget_image_text_tooltip: String,
     pub(crate) image_scripts: String,
+    pub(crate) image_transforms: String,
     pub(crate) menu_paste_next_here: String,
     pub(crate) menu_form_queue: String,
     pub(crate) menu_form_queue_tooltip: String,
@@ -981,6 +985,48 @@ define_transform_strings!(TransformToastStrings {
     copied_summary_template,
     quote_path_for_shell,
 });
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ImageTransformCategoryStrings {
+    pub(crate) resize_optimize: String,
+    pub(crate) cleanup_framing: String,
+    pub(crate) orientation: String,
+    pub(crate) accessibility: String,
+    pub(crate) developer_export: String,
+}
+
+macro_rules! define_image_transform_strings {
+    ($name:ident) => {
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(crate) struct $name {
+            pub(crate) downscale_retina_50: String,
+            pub(crate) fit_max_1280: String,
+            pub(crate) fit_max_800: String,
+            pub(crate) auto_trim_borders: String,
+            pub(crate) presentation_frame: String,
+            pub(crate) flatten_white: String,
+            pub(crate) flatten_dark: String,
+            pub(crate) rotate_90_cw: String,
+            pub(crate) rotate_90_ccw: String,
+            pub(crate) flip_horizontal: String,
+            pub(crate) grayscale: String,
+            pub(crate) whiteboard_bw: String,
+            pub(crate) invert_colors: String,
+            pub(crate) simulate_deuteranopia: String,
+            pub(crate) simulate_protanopia: String,
+            pub(crate) simulate_tritanopia: String,
+            pub(crate) daltonize_deuteranopia: String,
+            pub(crate) daltonize_protanopia: String,
+            pub(crate) daltonize_tritanopia: String,
+            pub(crate) copy_base64_data_uri: String,
+        }
+    };
+}
+
+define_image_transform_strings!(ImageTransformStrings);
+define_image_transform_strings!(ImageTransformTooltipStrings);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1002,6 +1002,10 @@ impl ClipboardApp {
                 });
             }
         });
+        let transform_action = Self::render_image_transforms_menu(ui, item);
+        if !matches!(transform_action, ItemAction::None) {
+            action = transform_action;
+        }
         ui.add_space(4.0);
 
         let has_ocr_or_qr = item.ocr_text.is_some() || !item.qr_payloads.is_empty();

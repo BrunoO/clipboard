@@ -24,7 +24,7 @@ pub(crate) use cleanup::{
     format_preview_snippet, has_strippable_formatting, strip_ansi, strip_source_formatting,
 };
 pub(crate) use excel::{extract_form_mode_cells, parse_tabular_preview, tabular_dimensions};
-pub(crate) use text::{collapse_whitespace, unwrap_lines};
+pub(crate) use text::{base64_encode, collapse_whitespace, unwrap_lines};
 
 use ai::{
     add_line_numbers_detailed, prepare_code_for_ai_detailed, prepare_log_for_ai_detailed,
@@ -44,8 +44,8 @@ use powerbi::{
     power_query_step_outline_detailed, pq_has_let_steps,
 };
 use text::{
-    base64_decode, base64_encode, deduplicate_lines, extract_emails_detailed,
-    extract_urls_detailed, has_html_entities, has_smart_quotes, has_tracking_params, html_encode,
+    base64_decode, deduplicate_lines, extract_emails_detailed, extract_urls_detailed,
+    has_html_entities, has_smart_quotes, has_tracking_params, html_encode,
     is_extractable_email_text, is_extractable_url_text, is_iso_timestamp_or_date,
     is_json_heuristic, is_likely_base64_text, is_likely_file_path_list,
     is_likely_json_escaped_string, is_likely_url_encoded, is_splittable_delimited_list,
