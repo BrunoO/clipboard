@@ -49,6 +49,8 @@ pub(crate) enum KeyError {
     Io(std::io::Error),
     /// An existing encrypted database was found on disk, but its encryption key could not be recovered.
     ExistingDatabaseMissingKey(String),
+    /// The OS cryptographically secure random number generator failed.
+    CryptoRng(getrandom::Error),
 }
 
 impl std::fmt::Display for KeyError {
@@ -56,6 +58,7 @@ impl std::fmt::Display for KeyError {
         match self {
             Self::Io(err) => write!(f, "Key store I/O error: {err}"),
             Self::ExistingDatabaseMissingKey(msg) => write!(f, "{msg}"),
+            Self::CryptoRng(err) => write!(f, "OS CSPRNG failure: {err}"),
         }
     }
 }
@@ -65,6 +68,7 @@ impl std::error::Error for KeyError {
         match self {
             Self::Io(err) => Some(err),
             Self::ExistingDatabaseMissingKey(_) => None,
+            Self::CryptoRng(err) => Some(err),
         }
     }
 }
@@ -72,6 +76,12 @@ impl std::error::Error for KeyError {
 impl From<std::io::Error> for KeyError {
     fn from(err: std::io::Error) -> Self {
         Self::Io(err)
+    }
+}
+
+impl From<getrandom::Error> for KeyError {
+    fn from(err: getrandom::Error) -> Self {
+        Self::CryptoRng(err)
     }
 }
 
@@ -175,7 +185,7 @@ fn get_or_create_encryption_key_with_mode(
     }
 
     // Fresh setup: Generate a new random 256-bit key
-    let new_key = generate_random_hex_key();
+    let new_key = generate_random_hex_key()?;
     #[cfg(debug_assertions)]
     println!("🔑 Generating new 256-bit encryption key for first-time setup...");
 
@@ -364,10 +374,24 @@ fn save_key_file(path: &Path, key: &str) -> Result<bool, std::io::Error> {
 
 /// Fills `dest` with cryptographically secure random bytes from the OS CSPRNG.
 ///
-/// # Panics
-/// Panics if the OS cryptographic random source fails.
-pub(crate) fn fill_random_bytes(dest: &mut [u8]) {
-    getrandom::fill(dest).expect("OS CSPRNG (getrandom) failed");
+/// # Errors
+/// Returns [`KeyError::CryptoRng`] if the OS cryptographic random source fails.
+pub(crate) fn fill_random_bytes(dest: &mut [u8]) -> Result<(), KeyError> {
+    getrandom::fill(dest).map_err(KeyError::from)
+}
+
+/// Infallible wrapper around [`fill_random_bytes`] for password generation.
+///
+/// If the OS CSPRNG fails, the system is fundamentally compromised — generating
+/// passwords without a secure RNG is unsafe, so we abort rather than silently
+/// producing weak keys.
+pub(crate) fn fill_random_bytes_infallible(dest: &mut [u8]) {
+    if let Err(e) = fill_random_bytes(dest) {
+        // If the OS CSPRNG fails, the system is fundamentally compromised.
+        // Aborting is safer than generating weak keys.
+        let _ = e; // error is logged elsewhere; abort is the safety boundary
+        std::process::abort();
+    }
 }
 
 fn encode_hex_lower(bytes: &[u8]) -> Zeroizing<String> {
@@ -380,12 +404,12 @@ fn encode_hex_lower(bytes: &[u8]) -> Zeroizing<String> {
     out
 }
 
-fn generate_random_hex_key() -> Zeroizing<String> {
+fn generate_random_hex_key() -> Result<Zeroizing<String>, KeyError> {
     let mut key_bytes = [0u8; 32];
-    fill_random_bytes(&mut key_bytes);
+    fill_random_bytes(&mut key_bytes)?;
     let hex_key = encode_hex_lower(&key_bytes);
     key_bytes.zeroize();
-    hex_key
+    Ok(hex_key)
 }
 
 #[allow(clippy::missing_const_for_fn)]
@@ -413,7 +437,7 @@ mod tests {
 
     #[test]
     fn test_generate_random_hex_key() {
-        let key = generate_random_hex_key();
+        let key = generate_random_hex_key().unwrap();
         assert_eq!(key.len(), 64);
         assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
     }

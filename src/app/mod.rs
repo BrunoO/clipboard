@@ -938,16 +938,15 @@ impl ClipboardApp {
             match crate::crypto::get_or_create_encryption_key(&self.data_dir, true) {
                 Ok(key) => key,
                 Err(error) => {
-                    crate::logging::log_message(
-                        "ERROR",
-                        &format!("Backup export failed to load encryption key: {error}"),
-                    );
+                    let err = anyhow::Error::from(error)
+                        .context("failed to load encryption key for backup export");
+                    crate::logging::log_message("ERROR", &format!("{err}"));
                     self.show_error_toast(&format!(
                         "{} {}",
                         icons::WARNING,
                         crate::i18n::fmt1(
                             &crate::i18n::current().toasts.backup_export_failed,
-                            &error
+                            &err
                         )
                     ));
                     return;
@@ -1006,11 +1005,10 @@ impl ClipboardApp {
             match crate::crypto::get_or_create_encryption_key(&self.data_dir, true) {
                 Ok(key) => key,
                 Err(error) => {
-                    crate::logging::log_message(
-                        "ERROR",
-                        &format!("Restore validation failed to load encryption key: {error}"),
-                    );
-                    self.show_error_toast(&format!("{} {error}", icons::WARNING));
+                    let err = anyhow::Error::from(error)
+                        .context("failed to load encryption key for restore validation");
+                    crate::logging::log_message("ERROR", &format!("{err}"));
+                    self.show_error_toast(&format!("{} {err}", icons::WARNING));
                     return;
                 }
             };

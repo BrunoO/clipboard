@@ -218,7 +218,7 @@ fn random_index(upper: usize) -> usize {
     let threshold = upper_u64.wrapping_neg() % upper_u64;
     loop {
         let mut buf = [0u8; 8];
-        crate::crypto::fill_random_bytes(&mut buf);
+        crate::crypto::fill_random_bytes_infallible(&mut buf);
         let value = u64::from_ne_bytes(buf);
         if value >= threshold {
             return usize::try_from(value % upper_u64).expect("remainder < upper fits in usize");
