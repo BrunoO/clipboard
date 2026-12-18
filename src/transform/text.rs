@@ -92,7 +92,7 @@ pub(super) fn straighten_quotes(input: &str) -> String {
         .chars()
         .map(|c| match c {
             '“' | '”' | '„' | '«' | '»' => '"',
-            '‘' | '’' | '‚' => '\'',
+            '‘'..='‚' => '\'',
             other => other,
         })
         .collect()
