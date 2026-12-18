@@ -1068,3 +1068,100 @@ fn test_sha256_hash_known_vectors() {
     assert!(TextTransform::Sha256Hash.applies_to(&crate::test_support::text_item("abc")));
     assert!(!TextTransform::Sha256Hash.applies_to(&crate::test_support::text_item("   ")));
 }
+
+#[test]
+fn test_tier2_line_and_quote_transforms() {
+    let spaced = "  alpha   beta\t\r\n\tline two  \n  \nend\t";
+    let spaced_item = crate::test_support::text_item(spaced);
+    assert!(TextTransform::TrimEachLine.applies_to(&spaced_item));
+    assert_eq!(
+        TextTransform::TrimEachLine.apply(spaced).unwrap(),
+        "alpha   beta\r\nline two\n\nend"
+    );
+    assert!(
+        !TextTransform::TrimEachLine.applies_to(&crate::test_support::text_item("already\nclean"))
+    );
+
+    let quotes = "“Hello” «monde» „ok“ ‘a’ ‚b‚";
+    assert!(TextTransform::StraightenQuotes.applies_to(&crate::test_support::text_item(quotes)));
+    assert_eq!(
+        TextTransform::StraightenQuotes.apply(quotes).unwrap(),
+        "\"Hello\" \"monde\" \"ok\" 'a' 'b'"
+    );
+    assert!(!TextTransform::StraightenQuotes
+        .applies_to(&crate::test_support::text_item("\"plain\" 'quotes'")));
+
+    let sort_input = "Beta\nAlpha\nalpha\nGamma";
+    assert!(TextTransform::SortLinesDesc.applies_to(&crate::test_support::text_item(sort_input)));
+    assert_eq!(
+        TextTransform::SortLinesDesc.apply(sort_input).unwrap(),
+        "Gamma\nBeta\nAlpha\nalpha"
+    );
+    assert!(
+        !TextTransform::SortLinesDesc.applies_to(&crate::test_support::text_item("single line"))
+    );
+
+    let reverse_input = "one\ntwo\nthree";
+    assert!(TextTransform::ReverseLines.applies_to(&crate::test_support::text_item(reverse_input)));
+    assert_eq!(
+        TextTransform::ReverseLines.apply(reverse_input).unwrap(),
+        "three\ntwo\none"
+    );
+    assert!(!TextTransform::ReverseLines.applies_to(&crate::test_support::text_item("single line")));
+}
+
+#[test]
+fn test_tier2_extract_urls_and_emails() {
+    let url_text = "See https://example.com/path), http://foo.test/a(b)c, and (https://paren.example/x). Also ftp://ignored.test. Again https://example.com/path.";
+    let url_item = crate::test_support::text_item(url_text);
+    assert!(TextTransform::ExtractUrls.applies_to(&url_item));
+    let urls = TextTransform::ExtractUrls
+        .apply_with_summary(url_text)
+        .unwrap();
+    assert_eq!(
+        urls.text,
+        "https://example.com/path\nhttp://foo.test/a(b)c\nhttps://paren.example/x\nhttps://example.com/path"
+    );
+    assert_eq!(urls.summary.as_deref(), Some("4 URLs"));
+    assert_eq!(
+        TextTransform::ExtractUrls
+            .apply_with_summary("just https://example.com")
+            .unwrap()
+            .summary
+            .as_deref(),
+        Some("1 URL")
+    );
+    assert!(!TextTransform::ExtractUrls
+        .applies_to(&crate::test_support::text_item("https://example.com/a")));
+    assert!(
+        !TextTransform::ExtractUrls.applies_to(&crate::test_support::text_item("no links here"))
+    );
+    assert!(!TextTransform::ExtractUrls
+        .applies_to(&crate::test_support::text_item("ftp://example.com/file")));
+
+    let email_text = "Contact alice@example.com, bob+tag@sub.example.co.uk. Invalid: foo@bar, user@@example.com, @nope.com. Also (carol@example.org) and mailto:dave@example.net.";
+    let email_item = crate::test_support::text_item(email_text);
+    assert!(TextTransform::ExtractEmails.applies_to(&email_item));
+    let emails = TextTransform::ExtractEmails
+        .apply_with_summary(email_text)
+        .unwrap();
+    assert_eq!(
+        emails.text,
+        "alice@example.com\nbob+tag@sub.example.co.uk\ncarol@example.org\ndave@example.net"
+    );
+    assert_eq!(emails.summary.as_deref(), Some("4 emails"));
+    assert_eq!(
+        TextTransform::ExtractEmails
+            .apply_with_summary("just alice@example.com")
+            .unwrap()
+            .summary
+            .as_deref(),
+        Some("1 email")
+    );
+    assert!(!TextTransform::ExtractEmails
+        .applies_to(&crate::test_support::text_item("alice@example.com")));
+    assert!(
+        !TextTransform::ExtractEmails.applies_to(&crate::test_support::text_item("no email here"))
+    );
+    assert!(!TextTransform::ExtractEmails.applies_to(&crate::test_support::text_item("foo@bar")));
+}

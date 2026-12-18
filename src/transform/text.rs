@@ -43,6 +43,61 @@ pub(super) fn sort_lines_asc(input: &str) -> String {
     lines.join("\n")
 }
 
+/// Sorts lines reverse-alphabetically, case-insensitively, keeping equal-key lines stable.
+pub(super) fn sort_lines_desc(input: &str) -> String {
+    let mut lines: Vec<&str> = input.lines().collect();
+    lines.sort_by_key(|a| std::cmp::Reverse(a.to_lowercase()));
+    lines.join("\n")
+}
+
+/// Reverses the order of lines while preserving each line's content.
+pub(super) fn reverse_lines(input: &str) -> String {
+    let mut lines: Vec<&str> = input.lines().collect();
+    lines.reverse();
+    lines.join("\n")
+}
+
+const fn is_horizontal_whitespace(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\n' | '\r')
+}
+
+/// Trims leading/trailing horizontal whitespace per line while preserving line endings.
+pub(super) fn trim_each_line(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for chunk in input.split_inclusive('\n') {
+        if let Some(line) = chunk.strip_suffix("\r\n") {
+            out.push_str(line.trim_matches(is_horizontal_whitespace));
+            out.push_str("\r\n");
+        } else if let Some(line) = chunk.strip_suffix('\n') {
+            out.push_str(line.trim_matches(is_horizontal_whitespace));
+            out.push('\n');
+        } else {
+            out.push_str(chunk.trim_matches(is_horizontal_whitespace));
+        }
+    }
+    out
+}
+
+const fn is_smart_quote(c: char) -> bool {
+    matches!(c, '“' | '”' | '„' | '«' | '»' | '‘' | '’' | '‚')
+}
+
+pub(super) fn has_smart_quotes(text: &str) -> bool {
+    text.chars().any(is_smart_quote)
+}
+
+/// Converts typographic curly quotes and guillemets into plain ASCII quotes.
+pub(super) fn straighten_quotes(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            '“' | '”' | '„' | '«' | '»' => '"',
+            '‘' | '’' | '‚' => '\'',
+            other => other,
+        })
+        .collect()
+}
+
 /// Deduplicates lines preserving their first occurrence.
 pub(super) fn deduplicate_lines(input: &str) -> String {
     let mut seen = std::collections::HashSet::new();
@@ -602,6 +657,187 @@ pub(super) fn is_likely_json_escaped_string(text: &str) -> bool {
         return false;
     }
     json_unescape_string(text).is_ok_and(|decoded| decoded != text)
+}
+
+// ============================================================================
+// URL & Email Extraction
+// ============================================================================
+
+fn parse_http_url(raw: &str) -> Option<url::Url> {
+    let parsed = url::Url::parse(raw).ok()?;
+    (matches!(parsed.scheme(), "http" | "https") && parsed.has_host()).then_some(parsed)
+}
+
+fn trim_url_trailing_punctuation(mut candidate: &str) -> &str {
+    while let Some(last) = candidate.chars().next_back() {
+        let should_trim = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' => true,
+            ')' => candidate.matches('(').count() < candidate.matches(')').count(),
+            ']' => candidate.matches('[').count() < candidate.matches(']').count(),
+            '}' => candidate.matches('{').count() < candidate.matches('}').count(),
+            _ => false,
+        };
+        if !should_trim {
+            break;
+        }
+        let new_len = candidate.len() - last.len_utf8();
+        candidate = &candidate[..new_len];
+    }
+    candidate
+}
+
+fn extract_urls(input: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let bytes = input.as_bytes();
+    let mut cursor = 0;
+    while cursor < input.len() {
+        let rest = &bytes[cursor..];
+        let scheme_len = if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"https://") {
+            Some(8)
+        } else if rest.len() >= 7 && rest[..7].eq_ignore_ascii_case(b"http://") {
+            Some(7)
+        } else {
+            None
+        };
+        if let Some(scheme_len) = scheme_len {
+            let boundary_ok = cursor == 0
+                || input[..cursor]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_');
+            if boundary_ok {
+                let start = cursor;
+                let mut end = cursor + scheme_len;
+                while end < input.len() {
+                    let ch = input[end..].chars().next().unwrap_or('\0');
+                    if ch.is_whitespace() || ch.is_control() || matches!(ch, '"' | '\'' | '<' | '>')
+                    {
+                        break;
+                    }
+                    end += ch.len_utf8();
+                }
+                let candidate = trim_url_trailing_punctuation(&input[start..end]);
+                if parse_http_url(candidate).is_some() {
+                    urls.push(candidate.to_string());
+                    cursor = end;
+                    continue;
+                }
+            }
+        }
+        cursor += input[cursor..].chars().next().map_or(1, char::len_utf8);
+    }
+    urls
+}
+
+/// Returns true when text contains at least one extractable URL and is not just a bare URL.
+pub(super) fn is_extractable_url_text(text: &str) -> bool {
+    let urls = extract_urls(text);
+    if urls.is_empty() {
+        return false;
+    }
+    !(urls.len() == 1 && urls[0] == text.trim())
+}
+
+/// Extracts all valid `http`/`https` URLs from free-form text, one per line.
+pub(super) fn extract_urls_detailed(input: &str) -> TransformOutput {
+    let urls = extract_urls(input);
+    let count = urls.len();
+    TransformOutput {
+        text: urls.join("\n"),
+        summary: Some(format_count(count, "URL", "URLs")),
+    }
+}
+
+const fn is_email_local_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-')
+}
+
+const fn is_email_domain_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '-')
+}
+
+fn is_valid_email(candidate: &str) -> bool {
+    let Some((local, domain)) = candidate.split_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+    {
+        return false;
+    }
+    if domain.is_empty() || domain.len() > 253 || domain.contains("..") {
+        return false;
+    }
+    let mut labels = domain.split('.');
+    let last_label = domain.rsplit('.').next().unwrap_or_default();
+    if domain.split('.').count() < 2
+        || last_label.len() < 2
+        || !last_label.chars().all(|c| c.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    labels.all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn extract_emails(input: &str) -> Vec<String> {
+    let mut emails = Vec::new();
+    for (idx, ch) in input.char_indices() {
+        if ch != '@' {
+            continue;
+        }
+        let mut start = idx;
+        while start > 0 {
+            let prev = input[..start].chars().next_back().unwrap_or('\0');
+            if is_email_local_char(prev) {
+                start -= prev.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let mut end = idx + ch.len_utf8();
+        while end < input.len() {
+            let next = input[end..].chars().next().unwrap_or('\0');
+            if is_email_domain_char(next) {
+                end += next.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let domain = input[idx + ch.len_utf8()..end].trim_end_matches('.');
+        let candidate = &input[start..idx + ch.len_utf8() + domain.len()];
+        if start < idx && is_valid_email(candidate) {
+            emails.push(candidate.to_string());
+        }
+    }
+    emails
+}
+
+/// Returns true when text contains at least one extractable email and is not just a bare email.
+pub(super) fn is_extractable_email_text(text: &str) -> bool {
+    let emails = extract_emails(text);
+    if emails.is_empty() {
+        return false;
+    }
+    !(emails.len() == 1 && emails[0] == text.trim())
+}
+
+/// Extracts all valid email addresses from free-form text, one per line.
+pub(super) fn extract_emails_detailed(input: &str) -> TransformOutput {
+    let emails = extract_emails(input);
+    let count = emails.len();
+    TransformOutput {
+        text: emails.join("\n"),
+        summary: Some(format_count(count, "email", "emails")),
+    }
 }
 
 // ============================================================================

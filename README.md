@@ -121,9 +121,9 @@ Open the `⋯` menu on any text clipboard card to copy a transformed version wit
 <details>
 <summary><strong>Cleanup, Case/Lines &amp; Developer/URL Tools</strong></summary>
 
-* **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace.
-* **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `Sentence case`, `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, sort, deduplicate, remove empty lines, join with commas/semicolons, **Split to Lines (`, / ;`)**, and **List → SQL `IN (...)`** (auto-detects numeric vs. single-quoted values).
-* **Developer & URL:** Prettify/minify/**Sort JSON Keys**, **JSON Escape / Unescape String**, **HTML Entities Encode / Decode**, Base64 encode/decode, **SHA-256 Hash**, **Unix Timestamp ↔ ISO-8601** (seconds, ms, µs), OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), **URL Encode / Decode**, and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
+* **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace, **Trim Each Line**, and **Straighten Quotes** (curly quotes/guillemets → plain ASCII).
+* **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `Sentence case`, `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, sort (`A–Z` / `Z–A`), reverse line order, deduplicate, remove empty lines, join with commas/semicolons, **Split to Lines (`, / ;`)**, **List → SQL `IN (...)`** (auto-detects numeric vs. single-quoted values), and **Extract Emails** (one per line).
+* **Developer & URL:** Prettify/minify/**Sort JSON Keys**, **JSON Escape / Unescape String**, **HTML Entities Encode / Decode**, Base64 encode/decode, **SHA-256 Hash**, **Unix Timestamp ↔ ISO-8601** (seconds, ms, µs), OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), **Extract URLs**, **URL Encode / Decode**, and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
 
 </details>
 

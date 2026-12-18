@@ -44,15 +44,17 @@ use powerbi::{
     power_query_step_outline_detailed, pq_has_let_steps,
 };
 use text::{
-    base64_decode, base64_encode, deduplicate_lines, has_html_entities, has_tracking_params,
-    html_encode, is_iso_timestamp_or_date, is_json_heuristic, is_likely_base64_text,
-    is_likely_file_path_list, is_likely_json_escaped_string, is_likely_url_encoded,
-    is_splittable_delimited_list, is_unix_timestamp, iso_to_unix_timestamp_detailed,
-    join_with_comma, join_with_semicolon, json_escape_string, json_minify, json_sort_keys,
-    json_unescape_string, list_to_sql_in_detailed, needs_html_encoding, needs_json_escaping,
-    quote_paths_for_shell_detailed, remove_empty_lines, sha256_hex, sort_lines_asc,
-    split_to_lines_detailed, strip_url_tracking_params, to_camel_case, to_kebab_case,
-    to_pascal_case, to_screaming_snake_case, to_sentence_case, to_snake_case, to_title_case,
+    base64_decode, base64_encode, deduplicate_lines, extract_emails_detailed,
+    extract_urls_detailed, has_html_entities, has_smart_quotes, has_tracking_params, html_encode,
+    is_extractable_email_text, is_extractable_url_text, is_iso_timestamp_or_date,
+    is_json_heuristic, is_likely_base64_text, is_likely_file_path_list,
+    is_likely_json_escaped_string, is_likely_url_encoded, is_splittable_delimited_list,
+    is_unix_timestamp, iso_to_unix_timestamp_detailed, join_with_comma, join_with_semicolon,
+    json_escape_string, json_minify, json_sort_keys, json_unescape_string, list_to_sql_in_detailed,
+    needs_html_encoding, needs_json_escaping, quote_paths_for_shell_detailed, remove_empty_lines,
+    reverse_lines, sha256_hex, sort_lines_asc, sort_lines_desc, split_to_lines_detailed,
+    straighten_quotes, strip_url_tracking_params, to_camel_case, to_kebab_case, to_pascal_case,
+    to_screaming_snake_case, to_sentence_case, to_snake_case, to_title_case, trim_each_line,
     unix_timestamp_to_iso_detailed, url_decode, url_encode,
 };
 
@@ -255,6 +257,8 @@ define_text_transforms!(
         StripFormatting: "strip_formatting", Cleanup, label(strip_formatting), tooltip(strip_formatting), toast(strip_formatting),
         UnwrapLines: "unwrap_lines", Cleanup, label(unwrap_lines), tooltip(unwrap_lines), toast(unwrap_lines),
         CollapseWhitespace: "collapse_whitespace", Cleanup, label(collapse_whitespace), tooltip(collapse_whitespace), toast(collapse_whitespace),
+        TrimEachLine: "trim_each_line", Cleanup, label(trim_each_line), tooltip(trim_each_line), toast(trim_each_line),
+        StraightenQuotes: "straighten_quotes", Cleanup, label(straighten_quotes), tooltip(straighten_quotes), toast(straighten_quotes),
         // Case
         Uppercase: "uppercase", Case, label(uppercase), tooltip(uppercase), toast(uppercase),
         Lowercase: "lowercase", Case, label(lowercase), tooltip(lowercase), toast(lowercase),
@@ -267,12 +271,15 @@ define_text_transforms!(
         KebabCase: "kebab_case", Case, label(kebab_case), tooltip(kebab_case), toast(kebab_case),
         // Lines
         SortLinesAsc: "sort_lines_asc", Lines, label(sort_lines_asc), tooltip(sort_lines_asc), toast(sort_lines_asc),
+        SortLinesDesc: "sort_lines_desc", Lines, label(sort_lines_desc), tooltip(sort_lines_desc), toast(sort_lines_desc),
+        ReverseLines: "reverse_lines", Lines, label(reverse_lines), tooltip(reverse_lines), toast(reverse_lines),
         DeduplicateLines: "deduplicate_lines", Lines, label(deduplicate_lines), tooltip(deduplicate_lines), toast(deduplicate_lines),
         RemoveEmptyLines: "remove_empty_lines", Lines, label(remove_empty_lines), tooltip(remove_empty_lines), toast(remove_empty_lines),
         JoinWithComma: "join_with_comma", Lines, label(join_with_comma), tooltip(join_with_comma), toast(join_with_comma),
         JoinWithSemicolon: "join_with_semicolon", Lines, label(join_with_semicolon), tooltip(join_with_semicolon), toast(join_with_semicolon),
         SplitToLines: "split_to_lines", Lines, label(split_to_lines), tooltip(split_to_lines), toast(split_to_lines),
         ListToSqlIn: "list_to_sql_in", Lines, label(list_to_sql_in), tooltip(list_to_sql_in), toast(list_to_sql_in),
+        ExtractEmails: "extract_emails", Lines, label(extract_emails), tooltip(extract_emails), toast(extract_emails),
         // Developer & Encode
         JsonPrettify: "json_prettify", Developer, label(json_prettify), tooltip(json_prettify), toast(json_prettify),
         JsonMinify: "json_minify", Developer, label(json_minify), tooltip(json_minify), toast(json_minify),
@@ -288,6 +295,7 @@ define_text_transforms!(
         IsoToUnixTimestamp: "iso_to_unix_timestamp", Developer, label(iso_to_unix_timestamp), tooltip(iso_to_unix_timestamp), toast(iso_to_unix_timestamp),
         QuotePathForShell: "quote_path_for_shell", Developer, label(quote_path_for_shell), tooltip(quote_path_for_shell_posix), toast(quote_path_for_shell),
         // URL
+        ExtractUrls: "extract_urls", Url, label(extract_urls), tooltip(extract_urls), toast(extract_urls),
         StripTrackingParams: "strip_tracking_params", Url, label(strip_tracking_params), tooltip(strip_tracking_params), toast(strip_tracking_params),
         UrlEncode: "url_encode", Url, label(url_encode), tooltip(url_encode), toast(url_encode),
         UrlDecode: "url_decode", Url, label(url_decode), tooltip(url_decode), toast(url_decode),
@@ -343,6 +351,8 @@ impl TextTransform {
             Self::AddLineNumbers
             | Self::UnwrapLines
             | Self::SortLinesAsc
+            | Self::SortLinesDesc
+            | Self::ReverseLines
             | Self::DeduplicateLines
             | Self::RemoveEmptyLines
             | Self::JoinWithComma
@@ -351,6 +361,10 @@ impl TextTransform {
                 !matches!(item.kind, ItemKind::Code | ItemKind::Url)
                     && is_splittable_delimited_list(text)
             }
+            Self::TrimEachLine => trim_each_line(text) != text.as_str(),
+            Self::StraightenQuotes => has_smart_quotes(text),
+            Self::ExtractEmails => is_extractable_email_text(text),
+            Self::ExtractUrls => is_extractable_url_text(text),
             Self::CollapseWhitespace => text.chars().any(char::is_whitespace),
             Self::PrepareCodeForAi
             | Self::Uppercase
@@ -426,6 +440,8 @@ impl TextTransform {
             Self::StripFormatting => Ok(TransformOutput::text(strip_source_formatting(input))),
             Self::UnwrapLines => Ok(TransformOutput::text(unwrap_lines(input))),
             Self::CollapseWhitespace => Ok(TransformOutput::text(collapse_whitespace(input))),
+            Self::TrimEachLine => Ok(TransformOutput::text(trim_each_line(input))),
+            Self::StraightenQuotes => Ok(TransformOutput::text(straighten_quotes(input))),
             Self::Uppercase => Ok(TransformOutput::text(input.to_uppercase())),
             Self::Lowercase => Ok(TransformOutput::text(input.to_lowercase())),
             Self::TitleCase => Ok(TransformOutput::text(to_title_case(input))),
@@ -436,12 +452,15 @@ impl TextTransform {
             Self::ScreamingSnakeCase => Ok(TransformOutput::text(to_screaming_snake_case(input))),
             Self::KebabCase => Ok(TransformOutput::text(to_kebab_case(input))),
             Self::SortLinesAsc => Ok(TransformOutput::text(sort_lines_asc(input))),
+            Self::SortLinesDesc => Ok(TransformOutput::text(sort_lines_desc(input))),
+            Self::ReverseLines => Ok(TransformOutput::text(reverse_lines(input))),
             Self::DeduplicateLines => Ok(TransformOutput::text(deduplicate_lines(input))),
             Self::RemoveEmptyLines => Ok(TransformOutput::text(remove_empty_lines(input))),
             Self::JoinWithComma => Ok(TransformOutput::text(join_with_comma(input))),
             Self::JoinWithSemicolon => Ok(TransformOutput::text(join_with_semicolon(input))),
             Self::SplitToLines => Ok(split_to_lines_detailed(input)),
             Self::ListToSqlIn => list_to_sql_in_detailed(input),
+            Self::ExtractEmails => Ok(extract_emails_detailed(input)),
             Self::JsonPrettify => crate::code::format_json(input)
                 .ok_or(TransformError::InvalidJson)
                 .map(TransformOutput::text),
@@ -466,6 +485,7 @@ impl TextTransform {
             }
             Self::UrlEncode => Ok(TransformOutput::text(url_encode(input))),
             Self::UrlDecode => url_decode(input).map(TransformOutput::text),
+            Self::ExtractUrls => Ok(extract_urls_detailed(input)),
         }
     }
 
