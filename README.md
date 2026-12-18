@@ -305,6 +305,41 @@ If an encrypted database already exists but its key cannot be found, startup **f
 
 Deleting the app data directory — `~/Library/Application Support/cipherclipboard/` (macOS), `%LOCALAPPDATA%\cipherclipboard\` (Windows), or `~/.local/share/cipherclipboard/` (Linux) — removes the database and fallback key and **permanently destroys your history**. Do this only when you intentionally want to start fresh.
 
+#### Migrating an existing macOS vault to a new Mac
+The encrypted database and its key are stored separately: the database lives in `~/Library/Application Support/cipherclipboard/clipboard_history.db`, while the key normally lives in the macOS **login Keychain** as a generic password (service `cipherclipboard`, account `db_encryption_key`). Copying the application data folder or restoring a database backup does **not** transfer that Keychain entry. If the new Mac has the database but not the key, startup fails closed with an error like `An existing encrypted database was found ... but its encryption key could not be found.` Do not delete the database or generate a new key if you want to keep the old history.
+
+1. **On the old Mac**, unlock the login Keychain and export the key:
+
+   ```bash
+   security find-generic-password -s cipherclipboard -a db_encryption_key -w
+   ```
+
+   You can also open **Keychain Access**, search for `cipherclipboard` or `db_encryption_key`, and copy the password. The key is normally **64 lowercase hexadecimal characters**. If the old Mac used the local fallback instead, retrieve the value from the hidden file `~/Library/Application Support/cipherclipboard/.encryption_key` (for example with `cat`). Transfer the key through a password manager or encrypted local transfer; treat it as a secret and avoid chat, email, or synced clipboards.
+
+2. **On the new Mac**, unlock the login Keychain and add the entry (the `-w` option prompts for the secret without putting it in shell history):
+
+   ```bash
+   security add-generic-password -U -a db_encryption_key -s cipherclipboard -w
+   ```
+
+   Paste the key at the prompt and press Return. Longer term, you can also add a generic password manually in **Keychain Access** with the same service and account. Verify the entry exists without printing it:
+
+   ```bash
+   security find-generic-password -s cipherclipboard -a db_encryption_key >/dev/null && echo "Keychain entry found"
+   ```
+
+3. **Restart CipherClipboard**, and choose **Always Allow** if macOS prompts for Keychain access. If the entry is present but the key does not match the database, decryption fails rather than reporting a missing key—double-check that you copied the complete key without extra characters.
+
+If the old Mac's Keychain and `.encryption_key` fallback are both unavailable, the history cannot be decrypted. To preserve it for a possible future recovery while starting fresh, move the old database files aside instead of deleting them:
+
+```bash
+cd "$HOME/Library/Application Support/cipherclipboard"
+mkdir -p locked-vault
+mv clipboard_history.db clipboard_history.db-wal clipboard_history.db-shm locked-vault/ 2>/dev/null || true
+```
+
+Restarting with `clipboard_history.db` absent creates a new database and key; keep the `locked-vault/` files and future backups together with the matching key.
+
 #### Backup & Restore
 Use **Settings → Vault & Security → Export…** to create a consistent encrypted copy of `clipboard_history.db`. The backup stays encrypted with the same SQLCipher key, so restoring it on another machine requires the original encryption key.
 
