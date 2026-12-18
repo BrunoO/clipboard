@@ -122,8 +122,8 @@ Open the `⋯` menu on any text clipboard card to copy a transformed version wit
 <summary><strong>Cleanup, Case/Lines &amp; Developer/URL Tools</strong></summary>
 
 * **Cleanup:** Strip formatting (HTML, Markdown, ANSI, zero-width chars), unwrap hard line breaks, collapse whitespace.
-* **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `camelCase`, `snake_case`, `kebab-case`, sort, deduplicate, remove empty lines, join with commas.
-* **Developer & URL:** Prettify/minify JSON, Base64 encode/decode, OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
+* **Case & Lines:** `UPPERCASE`, `lowercase`, `Title Case`, `camelCase`, `snake_case`, `kebab-case`, sort, deduplicate, remove empty lines, join with commas/semicolons, **Split to Lines (`, / ;`)**, and **List → SQL `IN (...)`** (auto-detects numeric vs. single-quoted values).
+* **Developer & URL:** Prettify/minify JSON, **JSON Escape / Unescape String**, Base64 encode/decode, **Unix Timestamp ↔ ISO-8601** (seconds, ms, µs), OS-aware **Quote Path for Shell** (POSIX single quotes on macOS/Linux, double quotes on Windows), **URL Encode / Decode**, and strip URL tracking parameters (`utm_*`, `fbclid`, `gclid`, etc.).
 
 </details>
 

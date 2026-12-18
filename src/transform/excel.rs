@@ -434,7 +434,7 @@ fn looks_like_delimited_list(items: &[String]) -> bool {
 
 /// Extracts clean list items from a comma-, semicolon-, or newline-separated list for Excel
 /// conversion. Rejects multi-column TSV tables, Markdown pipe tables, and ordinary prose.
-fn parse_list_items(input: &str) -> Option<Vec<String>> {
+pub(super) fn parse_list_items(input: &str) -> Option<Vec<String>> {
     let normalized = strip_invisible_and_normalize_newlines(input);
     let trimmed = normalized.trim();
     if trimmed.is_empty() || trimmed.contains('\t') || parse_markdown_table(trimmed).is_some() {

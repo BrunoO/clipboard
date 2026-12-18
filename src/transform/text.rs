@@ -468,3 +468,282 @@ fn quote_single_path(path: &str, style: crate::platform::ShellPathStyle) -> Stri
         }
     }
 }
+
+// ============================================================================
+// Delimited Split & SQL IN List
+// ============================================================================
+
+fn dominant_list_delimiter(text: &str) -> char {
+    let commas = text.matches(',').count();
+    let semis = text.matches(';').count();
+    if semis > commas {
+        ';'
+    } else {
+        ','
+    }
+}
+
+/// Returns true if `text` is a single-line comma- or semicolon-delimited list with at least 2 items.
+pub(super) fn is_splittable_delimited_list(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.contains("://")
+        || is_json_heuristic(trimmed)
+    {
+        return false;
+    }
+    if !trimmed.contains(',') && !trimmed.contains(';') {
+        return false;
+    }
+    let delim = dominant_list_delimiter(trimmed);
+    trimmed
+        .split(delim)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .count()
+        >= 2
+}
+
+/// Splits a comma- or semicolon-delimited single-line list into one trimmed item per line.
+pub(super) fn split_to_lines_detailed(input: &str) -> TransformOutput {
+    let delim = dominant_list_delimiter(input);
+    let items: Vec<&str> = input
+        .split(delim)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .collect();
+    let count = items.len();
+    TransformOutput {
+        text: items.join("\n"),
+        summary: Some(format_count(count, "line", "lines")),
+    }
+}
+
+/// Returns true when `s` is a plain SQL numeric literal without leading zeros (so IDs like `007` stay quoted).
+fn is_plain_sql_number(s: &str) -> bool {
+    let unsigned = s.strip_prefix('-').unwrap_or(s);
+    if unsigned.is_empty() {
+        return false;
+    }
+    let (int_part, frac_part) = match unsigned.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (unsigned, None),
+    };
+    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if int_part.len() > 1 && int_part.starts_with('0') {
+        return false;
+    }
+    if let Some(frac) = frac_part {
+        if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Formats a list of values as a SQL `('a', 'b', 'c')` or numeric `(1, 2, 3)` `IN` clause tuple.
+pub(super) fn list_to_sql_in_detailed(input: &str) -> Result<TransformOutput, TransformError> {
+    let items = super::excel::parse_list_items(input).ok_or(TransformError::InvalidTable)?;
+    let count = items.len();
+    let all_numeric = items.iter().all(|item| is_plain_sql_number(item));
+    let (text, mode) = if all_numeric {
+        (format!("({})", items.join(", ")), "numeric")
+    } else {
+        let quoted: Vec<String> = items
+            .iter()
+            .map(|item| format!("'{}'", item.replace('\'', "''")))
+            .collect();
+        (format!("({})", quoted.join(", ")), "quoted")
+    };
+    Ok(TransformOutput {
+        text,
+        summary: Some(format!(
+            "{} ({mode})",
+            format_count(count, "value", "values")
+        )),
+    })
+}
+
+// ============================================================================
+// JSON String Escape / Unescape
+// ============================================================================
+
+/// Returns true if `text` contains characters that require escaping inside a JSON string literal.
+pub(super) fn needs_json_escaping(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\n' | '\r' | '\t' | '"' | '\\') || (c as u32) < 0x20)
+}
+
+/// Escapes `input` for embedding inside a JSON string (without outer quotes).
+pub(super) fn json_escape_string(input: &str) -> Result<String, TransformError> {
+    let serialized =
+        serde_json::to_string(input).map_err(|e| TransformError::ExecutionFailed(e.to_string()))?;
+    Ok(serialized[1..serialized.len() - 1].to_string())
+}
+
+/// Unescapes a JSON string literal (either wrapped in `"..."` or bare escaped content).
+pub(super) fn json_unescape_string(input: &str) -> Result<String, TransformError> {
+    let trimmed = input.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        serde_json::from_str::<String>(trimmed).map_err(|_| TransformError::InvalidJson)
+    } else {
+        let wrapped = format!("\"{input}\"");
+        serde_json::from_str::<String>(&wrapped).map_err(|_| TransformError::InvalidJson)
+    }
+}
+
+/// Returns true if `text` contains valid JSON escape sequences that decode to a different string.
+pub(super) fn is_likely_json_escaped_string(text: &str) -> bool {
+    if !text.contains('\\') || is_json_heuristic(text) {
+        return false;
+    }
+    json_unescape_string(text).is_ok_and(|decoded| decoded != text)
+}
+
+// ============================================================================
+// URL Percent-Encode / Percent-Decode
+// ============================================================================
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+/// Percent-encodes UTF-8 bytes per RFC 3986 (leaving `A-Za-z0-9-_.~` unencoded).
+pub(super) fn url_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX_UPPER[(b >> 4) as usize] as char);
+            out.push(HEX_UPPER[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Percent-decodes `%XX` sequences in `input` into a UTF-8 string.
+pub(super) fn url_decode(input: &str) -> Result<String, TransformError> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err(TransformError::InvalidUrl);
+            }
+            let hi = hex_nibble(bytes[i + 1]).ok_or(TransformError::InvalidUrl)?;
+            let lo = hex_nibble(bytes[i + 2]).ok_or(TransformError::InvalidUrl)?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| TransformError::InvalidUtf8)
+}
+
+/// Returns true if `text` contains at least one `%HH` triplet and percent-decodes cleanly.
+pub(super) fn is_likely_url_encoded(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let has_triplet = bytes
+        .windows(3)
+        .any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit());
+    has_triplet && url_decode(text).is_ok_and(|decoded| decoded != text)
+}
+
+// ============================================================================
+// Unix Timestamp <-> ISO-8601 Date
+// ============================================================================
+
+fn parse_unix_timestamp(text: &str) -> Option<(jiff::Timestamp, &'static str)> {
+    let trimmed = text.trim();
+    if !trimmed.bytes().all(|b| b.is_ascii_digit()) || trimmed.starts_with('0') {
+        return None;
+    }
+    let val: i64 = trimmed.parse().ok()?;
+    match trimmed.len() {
+        10 => jiff::Timestamp::from_second(val)
+            .ok()
+            .map(|ts| (ts, "UTC (from seconds)")),
+        13 => jiff::Timestamp::from_millisecond(val)
+            .ok()
+            .map(|ts| (ts, "UTC (from milliseconds)")),
+        16 => jiff::Timestamp::from_microsecond(val)
+            .ok()
+            .map(|ts| (ts, "UTC (from microseconds)")),
+        _ => None,
+    }
+}
+
+/// Returns true if `text` is a 10-digit (s), 13-digit (ms), or 16-digit (µs) Unix epoch timestamp.
+pub(super) fn is_unix_timestamp(text: &str) -> bool {
+    parse_unix_timestamp(text).is_some()
+}
+
+/// Converts a Unix epoch timestamp (s / ms / µs) to an ISO-8601 UTC string.
+pub(super) fn unix_timestamp_to_iso_detailed(
+    input: &str,
+) -> Result<TransformOutput, TransformError> {
+    let (ts, unit) = parse_unix_timestamp(input).ok_or(TransformError::InvalidTimestamp)?;
+    Ok(TransformOutput {
+        text: ts.to_string(),
+        summary: Some(unit.to_string()),
+    })
+}
+
+fn parse_iso_to_timestamp(text: &str) -> Option<(jiff::Timestamp, &'static str)> {
+    let trimmed = text.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 10 || bytes.len() > 40 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if let Ok(ts) = trimmed.parse::<jiff::Timestamp>() {
+        return Some((ts, "Unix seconds"));
+    }
+    if let Ok(zoned) = trimmed.parse::<jiff::ZonedDateTime>() {
+        return Some((zoned.timestamp(), "Unix seconds"));
+    }
+    if let Ok(dt) = trimmed.parse::<jiff::civil::DateTime>() {
+        return jiff::tz::Offset::UTC
+            .to_timestamp(dt)
+            .ok()
+            .map(|ts| (ts, "Unix seconds (UTC)"));
+    }
+    if let Ok(date) = trimmed.parse::<jiff::civil::Date>() {
+        return jiff::tz::Offset::UTC
+            .to_timestamp(date.at(0, 0, 0, 0))
+            .ok()
+            .map(|ts| (ts, "Unix seconds (00:00 UTC)"));
+    }
+    None
+}
+
+/// Returns true if `text` is an ISO-8601 date (`YYYY-MM-DD`) or timestamp.
+pub(super) fn is_iso_timestamp_or_date(text: &str) -> bool {
+    parse_iso_to_timestamp(text).is_some()
+}
+
+/// Converts an ISO-8601 date or timestamp to Unix epoch seconds.
+pub(super) fn iso_to_unix_timestamp_detailed(
+    input: &str,
+) -> Result<TransformOutput, TransformError> {
+    let (ts, unit) = parse_iso_to_timestamp(input).ok_or(TransformError::InvalidTimestamp)?;
+    Ok(TransformOutput {
+        text: ts.as_second().to_string(),
+        summary: Some(unit.to_string()),
+    })
+}

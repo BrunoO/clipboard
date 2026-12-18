@@ -832,3 +832,167 @@ fn test_text_transform_metadata_ids_and_labels_are_consistent() {
         assert!(t.toast_success().contains(icons::CHECK));
     }
 }
+
+#[test]
+fn test_split_to_lines_and_applicability() {
+    let comma_item = crate::test_support::text_item("alpha, beta, gamma");
+    assert!(TextTransform::SplitToLines.applies_to(&comma_item));
+    let out = TextTransform::SplitToLines
+        .apply_with_summary(&comma_item.content)
+        .unwrap();
+    assert_eq!(out.text, "alpha\nbeta\ngamma");
+    assert_eq!(out.summary.as_deref(), Some("3 lines"));
+
+    let semi_item = crate::test_support::text_item("a@x.com; b@x.com; c@x.com;");
+    assert!(TextTransform::SplitToLines.applies_to(&semi_item));
+    assert_eq!(
+        TextTransform::SplitToLines
+            .apply(&semi_item.content)
+            .unwrap(),
+        "a@x.com\nb@x.com\nc@x.com"
+    );
+
+    // Multiline, JSON arrays, URLs, and single values do not trigger SplitToLines
+    assert!(!TextTransform::SplitToLines.applies_to(&crate::test_support::text_item("a\nb")));
+    assert!(
+        !TextTransform::SplitToLines.applies_to(&crate::test_support::text_item(r#"["a", "b"]"#))
+    );
+    assert!(
+        !TextTransform::SplitToLines.applies_to(&crate::test_support::text_item(
+            "https://example.com/?a=1,2"
+        ))
+    );
+    assert!(!TextTransform::SplitToLines.applies_to(&crate::test_support::text_item("only_one")));
+}
+
+#[test]
+fn test_list_to_sql_in_quoted_numeric_and_leading_zeros() {
+    let names = crate::test_support::text_item("Alice\nBob\nO'Connor");
+    assert!(TextTransform::ListToSqlIn.applies_to(&names));
+    let out = TextTransform::ListToSqlIn
+        .apply_with_summary(&names.content)
+        .unwrap();
+    assert_eq!(out.text, "('Alice', 'Bob', 'O''Connor')");
+    assert_eq!(out.summary.as_deref(), Some("3 values (quoted)"));
+
+    let nums = crate::test_support::text_item("101\n202\n-3.5\n0");
+    assert!(TextTransform::ListToSqlIn.applies_to(&nums));
+    let out = TextTransform::ListToSqlIn
+        .apply_with_summary(&nums.content)
+        .unwrap();
+    assert_eq!(out.text, "(101, 202, -3.5, 0)");
+    assert_eq!(out.summary.as_deref(), Some("4 values (numeric)"));
+
+    // Leading-zero codes (ZIP/IDs) must remain quoted
+    let zip_codes = crate::test_support::text_item("007, 042, 100");
+    assert_eq!(
+        TextTransform::ListToSqlIn
+            .apply(&zip_codes.content)
+            .unwrap(),
+        "('007', '042', '100')"
+    );
+}
+
+#[test]
+fn test_json_escape_and_unescape_roundtrip_and_guards() {
+    let raw = "line 1\n\t\"quoted\" \\ path";
+    let raw_item = crate::test_support::text_item(raw);
+    assert!(TextTransform::JsonEscape.applies_to(&raw_item));
+    assert!(!TextTransform::JsonEscape.applies_to(&crate::test_support::text_item("plain text")));
+
+    let escaped = TextTransform::JsonEscape.apply(raw).unwrap();
+    assert_eq!(escaped, r#"line 1\n\t\"quoted\" \\ path"#);
+
+    let escaped_item = crate::test_support::text_item(&escaped);
+    assert!(TextTransform::JsonUnescape.applies_to(&escaped_item));
+    assert_eq!(TextTransform::JsonUnescape.apply(&escaped).unwrap(), raw);
+
+    // Also unescapes full quoted JSON string literals
+    let quoted_literal = r#""hello\nworld""#;
+    assert!(TextTransform::JsonUnescape.applies_to(&crate::test_support::text_item(quoted_literal)));
+    assert_eq!(
+        TextTransform::JsonUnescape.apply(quoted_literal).unwrap(),
+        "hello\nworld"
+    );
+
+    // Rejects Windows paths and full JSON objects
+    assert!(!TextTransform::JsonUnescape
+        .applies_to(&crate::test_support::text_item(r"C:\Users\Alice\file.txt")));
+    assert!(!TextTransform::JsonUnescape
+        .applies_to(&crate::test_support::text_item(r#"{"msg":"a\nb"}"#)));
+}
+
+#[test]
+fn test_url_encode_and_decode_roundtrip_and_guards() {
+    let raw = "hello world & café=100%";
+    let encoded = TextTransform::UrlEncode.apply(raw).unwrap();
+    assert_eq!(encoded, "hello%20world%20%26%20caf%C3%A9%3D100%25");
+
+    let encoded_item = crate::test_support::text_item(&encoded);
+    assert!(TextTransform::UrlDecode.applies_to(&encoded_item));
+    assert_eq!(TextTransform::UrlDecode.apply(&encoded).unwrap(), raw);
+
+    // Plain percentage without hex digits must not trigger UrlDecode
+    assert!(!TextTransform::UrlDecode.applies_to(&crate::test_support::text_item("100% complete")));
+    assert!(TextTransform::UrlDecode.apply("bad%ZZescape").is_err());
+    assert!(TextTransform::UrlDecode.apply("truncated%2").is_err());
+}
+
+#[test]
+fn test_unix_timestamp_and_iso_conversions() {
+    // 10-digit seconds
+    let sec_item = crate::test_support::text_item("1700000000");
+    assert!(TextTransform::UnixTimestampToIso.applies_to(&sec_item));
+    assert!(!TextTransform::IsoToUnixTimestamp.applies_to(&sec_item));
+    let out = TextTransform::UnixTimestampToIso
+        .apply_with_summary("1700000000")
+        .unwrap();
+    assert_eq!(out.text, "2023-11-14T22:13:20Z");
+    assert_eq!(out.summary.as_deref(), Some("UTC (from seconds)"));
+
+    // 13-digit milliseconds
+    let ms_out = TextTransform::UnixTimestampToIso
+        .apply_with_summary("1700000000123")
+        .unwrap();
+    assert_eq!(ms_out.text, "2023-11-14T22:13:20.123Z");
+    assert_eq!(ms_out.summary.as_deref(), Some("UTC (from milliseconds)"));
+
+    // 16-digit microseconds
+    assert!(TextTransform::UnixTimestampToIso
+        .applies_to(&crate::test_support::text_item("1700000000123456")));
+
+    // Reject short numbers and leading-zero phone numbers
+    assert!(!TextTransform::UnixTimestampToIso.applies_to(&crate::test_support::text_item("2026")));
+    assert!(!TextTransform::UnixTimestampToIso
+        .applies_to(&crate::test_support::text_item("0612345678")));
+
+    // ISO-8601 timestamp, naive datetime, and date -> Unix seconds
+    let iso_item = crate::test_support::text_item("2023-11-14T22:13:20Z");
+    assert!(TextTransform::IsoToUnixTimestamp.applies_to(&iso_item));
+    assert_eq!(
+        TextTransform::IsoToUnixTimestamp
+            .apply("2023-11-14T22:13:20Z")
+            .unwrap(),
+        "1700000000"
+    );
+    assert_eq!(
+        TextTransform::IsoToUnixTimestamp
+            .apply("2023-11-14T23:13:20+01:00")
+            .unwrap(),
+        "1700000000"
+    );
+    assert_eq!(
+        TextTransform::IsoToUnixTimestamp
+            .apply("2023-11-14 22:13:20")
+            .unwrap(),
+        "1700000000"
+    );
+    assert_eq!(
+        TextTransform::IsoToUnixTimestamp
+            .apply("2023-11-14")
+            .unwrap(),
+        "1699920000"
+    );
+    assert!(!TextTransform::IsoToUnixTimestamp
+        .applies_to(&crate::test_support::text_item("not-a-date-at-all")));
+}

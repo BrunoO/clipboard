@@ -936,11 +936,19 @@ macro_rules! define_transform_strings {
             pub(crate) remove_empty_lines: String,
             pub(crate) join_with_comma: String,
             pub(crate) join_with_semicolon: String,
+            pub(crate) split_to_lines: String,
+            pub(crate) list_to_sql_in: String,
             pub(crate) json_prettify: String,
             pub(crate) json_minify: String,
+            pub(crate) json_escape: String,
+            pub(crate) json_unescape: String,
             pub(crate) base64_encode: String,
             pub(crate) base64_decode: String,
+            pub(crate) unix_timestamp_to_iso: String,
+            pub(crate) iso_to_unix_timestamp: String,
             pub(crate) strip_tracking_params: String,
+            pub(crate) url_encode: String,
+            pub(crate) url_decode: String,
             $(pub(crate) $extra: String,)*
         }
     };

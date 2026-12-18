@@ -43,10 +43,14 @@ use powerbi::{
     power_query_step_outline_detailed, pq_has_let_steps,
 };
 use text::{
-    base64_decode, base64_encode, deduplicate_lines, has_tracking_params, is_json_heuristic,
-    is_likely_base64_text, is_likely_file_path_list, join_with_comma, join_with_semicolon,
-    json_minify, quote_paths_for_shell_detailed, remove_empty_lines, sort_lines_asc,
-    strip_url_tracking_params, to_camel_case, to_kebab_case, to_snake_case, to_title_case,
+    base64_decode, base64_encode, deduplicate_lines, has_tracking_params, is_iso_timestamp_or_date,
+    is_json_heuristic, is_likely_base64_text, is_likely_file_path_list,
+    is_likely_json_escaped_string, is_likely_url_encoded, is_splittable_delimited_list,
+    is_unix_timestamp, iso_to_unix_timestamp_detailed, join_with_comma, join_with_semicolon,
+    json_escape_string, json_minify, json_unescape_string, list_to_sql_in_detailed,
+    needs_json_escaping, quote_paths_for_shell_detailed, remove_empty_lines, sort_lines_asc,
+    split_to_lines_detailed, strip_url_tracking_params, to_camel_case, to_kebab_case,
+    to_snake_case, to_title_case, unix_timestamp_to_iso_detailed, url_decode, url_encode,
 };
 
 /// Categories for organizing transformations in menus and palettes.
@@ -121,6 +125,7 @@ pub(crate) enum TransformError {
     InvalidUtf8,
     InvalidUrl,
     InvalidTable,
+    InvalidTimestamp,
     ExecutionFailed(String),
 }
 
@@ -132,6 +137,7 @@ impl std::fmt::Display for TransformError {
             Self::InvalidUtf8 => write!(f, "Decoded payload is not valid UTF-8"),
             Self::InvalidUrl => write!(f, "Invalid URL format"),
             Self::InvalidTable => write!(f, "Input is not a valid TSV or CSV table"),
+            Self::InvalidTimestamp => write!(f, "Invalid Unix timestamp or ISO-8601 date"),
             Self::ExecutionFailed(msg) => write!(f, "{msg}"),
         }
     }
@@ -259,14 +265,22 @@ define_text_transforms!(
         RemoveEmptyLines: "remove_empty_lines", Lines, label(remove_empty_lines), tooltip(remove_empty_lines), toast(remove_empty_lines),
         JoinWithComma: "join_with_comma", Lines, label(join_with_comma), tooltip(join_with_comma), toast(join_with_comma),
         JoinWithSemicolon: "join_with_semicolon", Lines, label(join_with_semicolon), tooltip(join_with_semicolon), toast(join_with_semicolon),
+        SplitToLines: "split_to_lines", Lines, label(split_to_lines), tooltip(split_to_lines), toast(split_to_lines),
+        ListToSqlIn: "list_to_sql_in", Lines, label(list_to_sql_in), tooltip(list_to_sql_in), toast(list_to_sql_in),
         // Developer & Encode
         JsonPrettify: "json_prettify", Developer, label(json_prettify), tooltip(json_prettify), toast(json_prettify),
         JsonMinify: "json_minify", Developer, label(json_minify), tooltip(json_minify), toast(json_minify),
+        JsonEscape: "json_escape", Developer, label(json_escape), tooltip(json_escape), toast(json_escape),
+        JsonUnescape: "json_unescape", Developer, label(json_unescape), tooltip(json_unescape), toast(json_unescape),
         Base64Encode: "base64_encode", Developer, label(base64_encode), tooltip(base64_encode), toast(base64_encode),
         Base64Decode: "base64_decode", Developer, label(base64_decode), tooltip(base64_decode), toast(base64_decode),
+        UnixTimestampToIso: "unix_timestamp_to_iso", Developer, label(unix_timestamp_to_iso), tooltip(unix_timestamp_to_iso), toast(unix_timestamp_to_iso),
+        IsoToUnixTimestamp: "iso_to_unix_timestamp", Developer, label(iso_to_unix_timestamp), tooltip(iso_to_unix_timestamp), toast(iso_to_unix_timestamp),
         QuotePathForShell: "quote_path_for_shell", Developer, label(quote_path_for_shell), tooltip(quote_path_for_shell_posix), toast(quote_path_for_shell),
         // URL
         StripTrackingParams: "strip_tracking_params", Url, label(strip_tracking_params), tooltip(strip_tracking_params), toast(strip_tracking_params),
+        UrlEncode: "url_encode", Url, label(url_encode), tooltip(url_encode), toast(url_encode),
+        UrlDecode: "url_decode", Url, label(url_decode), tooltip(url_decode), toast(url_decode),
 );
 
 impl TextTransform {
@@ -297,7 +311,7 @@ impl TextTransform {
             Self::ExcelTranspose => is_excel_transposable(text, item.is_excel),
             Self::ExcelTrimCleanCells => is_excel_cleanable(text, item.is_excel),
             Self::ExcelDeduplicateRows => is_excel_deduplicatable(text, item.is_excel),
-            Self::ListToExcelColumn | Self::ListToExcelRow => {
+            Self::ListToExcelColumn | Self::ListToExcelRow | Self::ListToSqlIn => {
                 !matches!(item.kind, ItemKind::Code | ItemKind::Url) && is_convertible_list(text)
             }
             Self::MarkdownTableToExcel => parse_markdown_table(text).is_some(),
@@ -323,6 +337,10 @@ impl TextTransform {
             | Self::RemoveEmptyLines
             | Self::JoinWithComma
             | Self::JoinWithSemicolon => text.contains('\n'),
+            Self::SplitToLines => {
+                !matches!(item.kind, ItemKind::Code | ItemKind::Url)
+                    && is_splittable_delimited_list(text)
+            }
             Self::CollapseWhitespace => text.chars().any(char::is_whitespace),
             Self::PrepareCodeForAi
             | Self::Uppercase
@@ -331,14 +349,20 @@ impl TextTransform {
             | Self::CamelCase
             | Self::SnakeCase
             | Self::KebabCase
-            | Self::Base64Encode => !text.trim().is_empty(),
+            | Self::Base64Encode
+            | Self::UrlEncode => !text.trim().is_empty(),
             Self::JsonPrettify | Self::JsonMinify => {
                 item.code_language() == Some(crate::code::CodeLanguage::Json)
                     || is_json_heuristic(text)
             }
+            Self::JsonEscape => needs_json_escaping(text),
+            Self::JsonUnescape => is_likely_json_escaped_string(text),
             Self::Base64Decode => is_likely_base64_text(text),
+            Self::UnixTimestampToIso => is_unix_timestamp(text),
+            Self::IsoToUnixTimestamp => is_iso_timestamp_or_date(text),
             Self::QuotePathForShell => is_likely_file_path_list(text),
             Self::StripTrackingParams => has_tracking_params(text),
+            Self::UrlDecode => is_likely_url_encoded(text),
         }
     }
 
@@ -397,10 +421,14 @@ impl TextTransform {
             Self::RemoveEmptyLines => Ok(TransformOutput::text(remove_empty_lines(input))),
             Self::JoinWithComma => Ok(TransformOutput::text(join_with_comma(input))),
             Self::JoinWithSemicolon => Ok(TransformOutput::text(join_with_semicolon(input))),
+            Self::SplitToLines => Ok(split_to_lines_detailed(input)),
+            Self::ListToSqlIn => list_to_sql_in_detailed(input),
             Self::JsonPrettify => crate::code::format_json(input)
                 .ok_or(TransformError::InvalidJson)
                 .map(TransformOutput::text),
             Self::JsonMinify => json_minify(input).map(TransformOutput::text),
+            Self::JsonEscape => json_escape_string(input).map(TransformOutput::text),
+            Self::JsonUnescape => json_unescape_string(input).map(TransformOutput::text),
             Self::Base64Encode => Ok(TransformOutput::text(base64_encode(input.as_bytes()))),
             Self::Base64Decode => {
                 let bytes = base64_decode(input.trim())?;
@@ -408,9 +436,13 @@ impl TextTransform {
                     .map(TransformOutput::text)
                     .map_err(|_| TransformError::InvalidUtf8)
             }
+            Self::UnixTimestampToIso => unix_timestamp_to_iso_detailed(input),
+            Self::IsoToUnixTimestamp => iso_to_unix_timestamp_detailed(input),
             Self::StripTrackingParams => {
                 strip_url_tracking_params(input).map(TransformOutput::text)
             }
+            Self::UrlEncode => Ok(TransformOutput::text(url_encode(input))),
+            Self::UrlDecode => url_decode(input).map(TransformOutput::text),
         }
     }
 
