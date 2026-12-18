@@ -80,7 +80,7 @@ pub(crate) enum AppLanguage {
 ### 3.3 Never Translate Persisted or Machine Identifiers
 Keep the following strictly in English regardless of UI language:
 - SQLite `kind` column values (`"text"`, `"code"`, `"url"`, `"color"`, `"secret"`, `"image"`, `"files"`).
-- `TextTransform::id()` values (`"prepare_code_for_ai"`, `"dax_prettify"`, etc.) used by Quick Transform settings and serialization.
+- `TextTransform::id()` and `ImageTransform::id()` values (`"prepare_code_for_ai"`, `"dax_prettify"`, `"copy_base64_data_uri"`, etc.) used by Quick Transform settings and serialization.
 - `settings.json` field names and `AppSettings` serde tags.
 - Code language technical names (`Rust`, `C++`, `SQL`, `DAX`, `Power Query`, `JSON`, `YAML`, `TOML`) and file extensions.
 

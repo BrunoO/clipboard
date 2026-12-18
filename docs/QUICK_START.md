@@ -47,12 +47,14 @@ when you no longer need it; it will not be added again.
 - **Source app:** Cards show `via <app>` when the app you copied from is known
   (macOS, Windows, X11 — not Wayland). Type the app name in search to filter,
   or toggle it in **Settings → Vault & Security**.
-- **Images:** Open an image card’s `⋯` menu and choose **Scan QR** to display
-  detected contents. Web links include explicit **Open** and **Copy** buttons.
-  Image text and QR payloads are also indexed in the background so search can
-  find screenshots by their contents; use **Re-index image** or **Forget
-  extracted text** in the same menu, or configure the index in
-  **Settings → Vault & Security**.
+- **Images:** Open an image card’s `⋯` menu (or Quick Look) to apply built-in
+  image actions or custom image scripts—such as resizing, rotating, grayscale,
+  color-blindness presets, or **Copy as Base64 Data URI**—without overwriting
+  the stored original. Choose **Scan QR** to display detected contents; web
+  links include explicit **Open** and **Copy** buttons. Image text and QR
+  payloads are also indexed in the background so search can find screenshots by
+  their contents; use **Re-index image** or **Forget extracted text** in the
+  same menu, or configure the index in **Settings → Vault & Security**.
 - **Code and text:** Open the `⋯` menu for tools such as formatting cleanup,
   case changes, line operations, JSON/DAX/Power Query formatting, Base64, URL
   cleanup, or **Prepare for AI**. Use the **`¶`** toolbar button (or **Settings
@@ -60,8 +62,9 @@ when you no longer need it; it will not be added again.
   zero-width spaces without changing what gets copied. These transforms make a
   copy of the transformed text; the saved original stays unchanged. You can also
   bind a **Quick Transform** global shortcut in **Settings → Global Shortcuts**
-  (defaults to **Prepare Code for AI** for text, with an optional image script)
-  to transform and auto-paste in one step.
+  (defaults to **Prepare Code for AI** for text, with an optional built-in
+  image action or image script for images) to transform and auto-paste in one
+  step.
 - **Colors:** Copy a color value such as `#4f46e5` to see its color preview and
   related color values.
 - **Secrets:** Possible passwords and tokens are masked automatically. Reveal
@@ -93,9 +96,11 @@ spreadsheet cells and tabular entries.
   AI assistant, replace its final placeholder, then save the generated `.rhai`
   file in `<app_data>/transforms/`. Browse or share community scripts in
   [`contrib/rhai-scripts/`](../contrib/rhai-scripts/).
-- **Workbench** lets you transform text in steps, run Find & Replace (`⌘/Ctrl+H`)
-  with one-click special and invisible character chips (NBSP, tabs, CRLF,
-  zero-width chars), and run on-device OCR on supported platforms.
+- **Workbench** lets you transform text in steps, chain built-in image actions
+  or image scripts on an image stage (with Undo/Redo), run Find & Replace
+  (`⌘/Ctrl+H`) with one-click special and invisible character chips (NBSP, tabs,
+  CRLF, zero-width chars), and run on-device OCR on supported platforms. Copy
+  as Base64 Data URI turns a staged image into a text step.
 - **Settings → Vault & Security** lets you adjust the unpinned storage limit,
   choose whether images are indexed for search (QR and OCR), record or display
   the source application of copied items, clear the image index or the stored

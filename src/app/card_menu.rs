@@ -140,6 +140,24 @@ impl ClipboardApp {
             action = transform_action;
         }
 
+        let script_action = Self::render_image_scripts_menu(ui, item, scripts);
+        if !matches!(script_action, ItemAction::None) {
+            action = script_action;
+        }
+
+        ui.separator();
+        action
+    }
+
+    pub(super) fn render_image_scripts_menu(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        scripts: Option<&crate::script::ScriptRegistry>,
+    ) -> ItemAction {
+        if item.kind != ItemKind::Image {
+            return ItemAction::None;
+        }
+        let card = &crate::i18n::current().card;
         let image_scripts: Vec<&crate::script::CustomScript> = scripts
             .map(|reg| {
                 reg.scripts()
@@ -151,10 +169,44 @@ impl ClipboardApp {
                     .collect()
             })
             .unwrap_or_default();
+        if image_scripts.is_empty() {
+            return ItemAction::None;
+        }
 
-        if !image_scripts.is_empty() {
-            ui.menu_button(&card.image_scripts, |ui| {
-                for script in image_scripts {
+        let categories = [
+            crate::transform::TransformCategory::AiPrompt,
+            crate::transform::TransformCategory::Excel,
+            crate::transform::TransformCategory::PowerBi,
+            crate::transform::TransformCategory::Cleanup,
+            crate::transform::TransformCategory::Case,
+            crate::transform::TransformCategory::Lines,
+            crate::transform::TransformCategory::Developer,
+            crate::transform::TransformCategory::Url,
+            crate::transform::TransformCategory::Custom,
+        ];
+        let populated: Vec<_> = categories
+            .iter()
+            .copied()
+            .filter(|cat| image_scripts.iter().any(|s| s.category == *cat))
+            .collect();
+        let show_headings = populated.len() > 1;
+
+        let mut action = ItemAction::None;
+        ui.menu_button(&card.image_scripts, |ui| {
+            ui.set_max_width(360.0);
+            let mut first_group = true;
+            for cat in populated {
+                if show_headings {
+                    if !first_group {
+                        ui.separator();
+                    }
+                    first_group = false;
+                    ui.label(egui::RichText::new(cat.label()).small().strong().weak());
+                }
+                for script in &image_scripts {
+                    if script.category != cat {
+                        continue;
+                    }
                     let label = icons::button_label_job(ui, icons::CODE, &script.name);
                     let resp = ui.button(label);
                     let clicked = resp.clicked();
@@ -178,10 +230,27 @@ impl ClipboardApp {
                         };
                     }
                 }
-            });
-        }
+            }
+        });
+        action
+    }
 
-        ui.separator();
+    pub(super) fn render_text_transforms_menu(
+        ui: &mut egui::Ui,
+        item: &ClipboardItem,
+        is_revealed: bool,
+        scripts: Option<&crate::script::ScriptRegistry>,
+    ) -> ItemAction {
+        let card = &crate::i18n::current().card;
+        let mut action = ItemAction::None;
+        ui.menu_button(&card.menu_transforms, |ui| {
+            ui.set_max_width(360.0);
+            let section_action =
+                Self::render_transform_menu_text_sections(ui, item, is_revealed, scripts);
+            if !matches!(section_action, ItemAction::None) {
+                action = section_action;
+            }
+        });
         action
     }
 

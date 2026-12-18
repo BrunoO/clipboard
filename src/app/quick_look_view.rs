@@ -399,7 +399,15 @@ impl ClipboardApp {
         item: &ClipboardItem,
         is_dark: bool,
     ) -> ItemAction {
-        match item.kind {
+        let mut action = ItemAction::None;
+        if matches!(
+            item.kind,
+            ItemKind::Text | ItemKind::Code | ItemKind::Url | ItemKind::Color
+        ) {
+            action = Self::render_text_transforms_menu(ui, item, true, Some(&self.script_registry));
+            ui.add_space(4.0);
+        }
+        let body_action = match item.kind {
             ItemKind::Code => {
                 self.render_quick_look_code(ui, ctx, item, is_dark);
                 ItemAction::None
@@ -413,7 +421,11 @@ impl ClipboardApp {
                 Self::render_quick_look_files(ui, item, is_dark);
                 ItemAction::None
             }
+        };
+        if !matches!(body_action, ItemAction::None) {
+            action = body_action;
         }
+        action
     }
 
     fn ensure_cached_code_preview(
@@ -1009,6 +1021,10 @@ impl ClipboardApp {
         let transform_action = Self::render_image_transforms_menu(ui, item);
         if !matches!(transform_action, ItemAction::None) {
             action = transform_action;
+        }
+        let script_action = Self::render_image_scripts_menu(ui, item, Some(&self.script_registry));
+        if !matches!(script_action, ItemAction::None) {
+            action = script_action;
         }
         ui.add_space(4.0);
 

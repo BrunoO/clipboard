@@ -637,7 +637,7 @@ pub(crate) enum ImageTransformOutput {
 macro_rules! define_image_transforms {
     (
         $(
-            $variant:ident : $category:ident,
+            $variant:ident : $id:literal, $category:ident,
             label($label:ident), tooltip($tooltip:ident)
         ),* $(,)?
     ) => {
@@ -649,6 +649,20 @@ macro_rules! define_image_transforms {
 
         impl ImageTransform {
             pub(crate) const ALL: &[Self] = &[ $( Self::$variant, )* ];
+
+            /// Unique machine identifier for this action (never localized).
+            #[must_use]
+            pub(crate) const fn id(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $id, )*
+                }
+            }
+
+            /// Resolves a built-in image action from its stable machine identifier.
+            #[must_use]
+            pub(crate) fn from_id(id: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|t| t.id() == id)
+            }
 
             #[must_use]
             pub(crate) fn label(self) -> &'static str {
@@ -677,45 +691,45 @@ macro_rules! define_image_transforms {
 }
 
 define_image_transforms!(
-    DownscaleRetina50: ResizeOptimize,
+    DownscaleRetina50: "downscale_retina_50", ResizeOptimize,
         label(downscale_retina_50), tooltip(downscale_retina_50),
-    FitMax1280: ResizeOptimize,
+    FitMax1280: "fit_max_1280", ResizeOptimize,
         label(fit_max_1280), tooltip(fit_max_1280),
-    FitMax800: ResizeOptimize,
+    FitMax800: "fit_max_800", ResizeOptimize,
         label(fit_max_800), tooltip(fit_max_800),
-    AutoTrimBorders: CleanupFraming,
+    AutoTrimBorders: "auto_trim_borders", CleanupFraming,
         label(auto_trim_borders), tooltip(auto_trim_borders),
-    PresentationFrame: CleanupFraming,
+    PresentationFrame: "presentation_frame", CleanupFraming,
         label(presentation_frame), tooltip(presentation_frame),
-    FlattenWhite: CleanupFraming,
+    FlattenWhite: "flatten_white", CleanupFraming,
         label(flatten_white), tooltip(flatten_white),
-    FlattenDark: CleanupFraming,
+    FlattenDark: "flatten_dark", CleanupFraming,
         label(flatten_dark), tooltip(flatten_dark),
-    Rotate90Cw: Orientation,
+    Rotate90Cw: "rotate_90_cw", Orientation,
         label(rotate_90_cw), tooltip(rotate_90_cw),
-    Rotate90Ccw: Orientation,
+    Rotate90Ccw: "rotate_90_ccw", Orientation,
         label(rotate_90_ccw), tooltip(rotate_90_ccw),
-    FlipHorizontal: Orientation,
+    FlipHorizontal: "flip_horizontal", Orientation,
         label(flip_horizontal), tooltip(flip_horizontal),
-    Grayscale: Accessibility,
+    Grayscale: "grayscale", Accessibility,
         label(grayscale), tooltip(grayscale),
-    WhiteboardBw: Accessibility,
+    WhiteboardBw: "whiteboard_bw", Accessibility,
         label(whiteboard_bw), tooltip(whiteboard_bw),
-    InvertColors: Accessibility,
+    InvertColors: "invert_colors", Accessibility,
         label(invert_colors), tooltip(invert_colors),
-    SimulateDeuteranopia: Accessibility,
+    SimulateDeuteranopia: "simulate_deuteranopia", Accessibility,
         label(simulate_deuteranopia), tooltip(simulate_deuteranopia),
-    SimulateProtanopia: Accessibility,
+    SimulateProtanopia: "simulate_protanopia", Accessibility,
         label(simulate_protanopia), tooltip(simulate_protanopia),
-    SimulateTritanopia: Accessibility,
+    SimulateTritanopia: "simulate_tritanopia", Accessibility,
         label(simulate_tritanopia), tooltip(simulate_tritanopia),
-    DaltonizeDeuteranopia: Accessibility,
+    DaltonizeDeuteranopia: "daltonize_deuteranopia", Accessibility,
         label(daltonize_deuteranopia), tooltip(daltonize_deuteranopia),
-    DaltonizeProtanopia: Accessibility,
+    DaltonizeProtanopia: "daltonize_protanopia", Accessibility,
         label(daltonize_protanopia), tooltip(daltonize_protanopia),
-    DaltonizeTritanopia: Accessibility,
+    DaltonizeTritanopia: "daltonize_tritanopia", Accessibility,
         label(daltonize_tritanopia), tooltip(daltonize_tritanopia),
-    CopyBase64DataUri: DeveloperExport,
+    CopyBase64DataUri: "copy_base64_data_uri", DeveloperExport,
         label(copy_base64_data_uri), tooltip(copy_base64_data_uri),
 );
 
@@ -871,6 +885,11 @@ mod tests {
             assert_ne!(transform.tooltip(), "");
             assert_ne!(transform.category().label(), "");
         }
+        for transform in ImageTransform::ALL {
+            assert_ne!(transform.id(), "");
+            assert_eq!(ImageTransform::from_id(transform.id()), Some(*transform));
+        }
+        assert_eq!(ImageTransform::from_id("not_a_real_action"), None);
     }
 
     #[test]

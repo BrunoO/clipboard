@@ -710,6 +710,9 @@ impl ClipboardApp {
         clicked_action: &mut Option<CatalogAction>,
         first_match: &mut Option<CatalogAction>,
     ) -> bool {
+        if !self.workbench.is_image_stage() {
+            return false;
+        }
         let WorkbenchSource::ImageOcr { id: image_id, .. } = self.workbench.source else {
             return false;
         };
@@ -719,7 +722,7 @@ impl ClipboardApp {
             let matching: Vec<(ImageTransform, bool)> = ImageTransform::ALL
                 .iter()
                 .copied()
-                .filter(|t| *t != ImageTransform::CopyBase64DataUri && t.category() == category)
+                .filter(|t| t.category() == category)
                 .filter_map(|t| {
                     let applies = self.workbench.is_image_transform_applicable(t);
                     if !show_all && !applies {
@@ -761,7 +764,19 @@ impl ClipboardApp {
                     applies,
                     is_dark,
                 );
-                let hover_tooltip = if applies {
+                let hover_tooltip = if transform == ImageTransform::CopyBase64DataUri {
+                    if applies {
+                        transform.tooltip().to_string()
+                    } else if transform.tooltip().is_empty() {
+                        crate::i18n::current().workbench.not_auto_image.clone()
+                    } else {
+                        format!(
+                            "{}\n{}",
+                            transform.tooltip(),
+                            crate::i18n::current().workbench.not_auto_image
+                        )
+                    }
+                } else if applies {
                     format!(
                         "{}\n{}",
                         transform.tooltip(),
@@ -804,6 +819,9 @@ impl ClipboardApp {
         clicked_action: &mut Option<CatalogAction>,
         first_match: &mut Option<CatalogAction>,
     ) -> bool {
+        if !self.workbench.is_image_stage() {
+            return false;
+        }
         let WorkbenchSource::ImageOcr { id: image_id, .. } = self.workbench.source else {
             return false;
         };
@@ -1727,14 +1745,15 @@ impl ClipboardApp {
             let Some(staged) = self.workbench.staged_image.clone() else {
                 return;
             };
-            self.copy_rgba_to_clipboard(
+            let copied = self.copy_rgba_to_clipboard(
                 staged.width,
                 staged.height,
                 &staged.rgba,
                 &staged.toast_success,
+                close_after,
                 ctx,
             );
-            if close_after {
+            if copied && close_after {
                 self.active_view = ActiveView::History;
             }
             return;

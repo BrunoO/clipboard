@@ -745,11 +745,13 @@ impl WorkbenchState {
             texture: Some(texture),
         });
         self.confirm_reset = false;
+        self.bump_buffer_rev();
     }
 
     pub(crate) fn clear_staged_image(&mut self) {
         self.staged_image = None;
         self.confirm_reset = false;
+        self.bump_buffer_rev();
         if matches!(self.source, WorkbenchSource::ImageOcr { .. }) {
             self.status =
                 WorkbenchStatus::Info(crate::i18n::current().workbench.status_image_loaded.clone());
@@ -855,46 +857,51 @@ impl WorkbenchState {
             return;
         }
 
-        let (image_script_filenames, image_transforms): (Vec<String>, Vec<ImageTransform>) =
-            if let WorkbenchSource::ImageOcr { id, width, height } = self.source {
-                let synthetic_img = ClipboardItem {
-                    id,
-                    kind: ItemKind::Image,
-                    content: String::new(),
-                    width,
-                    height,
-                    created_at: String::new(),
-                    embedded_colors: Vec::new(),
-                    file_refs: Vec::new(),
-                    label: None,
-                    notes: None,
-                    is_pinned: false,
-                    is_excel: false,
-                    ..Default::default()
-                };
-                let image_script_filenames = scripts
-                    .scripts()
-                    .iter()
-                    .filter(|s| {
-                        s.target == ScriptTarget::Image
-                            && scripts.applies_to(s, &synthetic_img, true)
-                    })
-                    .map(|s| s.filename.clone())
-                    .collect();
-                let image_transforms = ImageTransform::ALL
-                    .iter()
-                    .copied()
-                    .filter(|t| {
-                        !matches!(t, ImageTransform::CopyBase64DataUri)
-                            && t.applies_to(&synthetic_img)
-                    })
-                    .collect();
-                (image_script_filenames, image_transforms)
-            } else {
-                (Vec::new(), Vec::new())
-            };
-
         if self.is_image_stage() {
+            let (image_script_filenames, image_transforms): (Vec<String>, Vec<ImageTransform>) =
+                if let WorkbenchSource::ImageOcr { id, width, height } = self.source {
+                    let (width, height) =
+                        self.staged_image
+                            .as_ref()
+                            .map_or((width, height), |staged| {
+                                (
+                                    u32::try_from(staged.width).ok(),
+                                    u32::try_from(staged.height).ok(),
+                                )
+                            });
+                    let synthetic_img = ClipboardItem {
+                        id,
+                        kind: ItemKind::Image,
+                        content: String::new(),
+                        width,
+                        height,
+                        created_at: String::new(),
+                        embedded_colors: Vec::new(),
+                        file_refs: Vec::new(),
+                        label: None,
+                        notes: None,
+                        is_pinned: false,
+                        is_excel: false,
+                        ..Default::default()
+                    };
+                    let image_script_filenames = scripts
+                        .scripts()
+                        .iter()
+                        .filter(|s| {
+                            s.target == ScriptTarget::Image
+                                && scripts.applies_to(s, &synthetic_img, true)
+                        })
+                        .map(|s| s.filename.clone())
+                        .collect();
+                    let image_transforms = ImageTransform::ALL
+                        .iter()
+                        .copied()
+                        .filter(|t| t.applies_to(&synthetic_img))
+                        .collect();
+                    (image_script_filenames, image_transforms)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
             self.applicability_cache = Some(ApplicabilityCache {
                 rev: self.buffer_rev,
                 builtins: Vec::new(),
@@ -912,7 +919,7 @@ impl WorkbenchState {
             .collect();
 
         let allow_script_probe = !self.is_secret || self.reveal_secret;
-        let mut script_filenames: Vec<String> = if allow_script_probe {
+        let script_filenames: Vec<String> = if allow_script_probe {
             scripts
                 .scripts()
                 .iter()
@@ -925,13 +932,12 @@ impl WorkbenchState {
         } else {
             Vec::new()
         };
-        script_filenames.extend(image_script_filenames);
 
         synthetic.content.zeroize();
         self.applicability_cache = Some(ApplicabilityCache {
             rev: self.buffer_rev,
             builtins,
-            image_transforms,
+            image_transforms: Vec::new(),
             script_filenames,
         });
     }
@@ -1287,9 +1293,66 @@ mod tests {
         assert!(
             !wb.is_image_transform_applicable(crate::image_transform::ImageTransform::FitMax1280)
         );
+        assert!(wb.is_image_transform_applicable(
+            crate::image_transform::ImageTransform::CopyBase64DataUri
+        ));
+
+        // Staged image dimensions override the original source dimensions and
+        // invalidate the cached applicability list via buffer_rev.
+        let ctx = eframe::egui::Context::default();
+        wb.set_staged_image(
+            640,
+            400,
+            vec![0_u8; 640 * 400 * 4],
+            "Fit".to_string(),
+            "Copied Fit".to_string(),
+            &ctx,
+        );
+        wb.refresh_applicability(&scripts);
+        assert!(!wb.is_image_transform_applicable(
+            crate::image_transform::ImageTransform::DownscaleRetina50
+        ));
+        assert!(
+            !wb.is_image_transform_applicable(crate::image_transform::ImageTransform::FitMax800)
+        );
+        assert!(wb.is_image_transform_applicable(
+            crate::image_transform::ImageTransform::CopyBase64DataUri
+        ));
+
+        // Clearing the staged image returns to source dimensions.
+        wb.clear_staged_image();
+        wb.refresh_applicability(&scripts);
+        assert!(wb.is_image_transform_applicable(crate::image_transform::ImageTransform::FitMax800));
+    }
+
+    #[test]
+    fn test_workbench_image_applicability_gated_to_image_stage_after_ocr_and_undo() {
+        let scripts = ScriptRegistry::empty_for_tests();
+        let ctx = eframe::egui::Context::default();
+        let mut wb = WorkbenchState::default();
+        let mut item = sample_item(88, ItemKind::Image, "");
+        item.width = Some(1200);
+        item.height = Some(800);
+        wb.load_item(&item, false);
+        wb.refresh_applicability(&scripts);
+        assert!(wb.is_image_stage());
+        assert!(wb.is_image_transform_applicable(crate::image_transform::ImageTransform::Grayscale));
+
+        let sid = wb.session_id;
+        assert!(wb.complete_ocr(sid, Ok("OCR body".to_string())));
+        assert!(!wb.is_image_stage());
+        wb.refresh_applicability(&scripts);
+        assert!(
+            !wb.is_image_transform_applicable(crate::image_transform::ImageTransform::Grayscale)
+        );
         assert!(!wb.is_image_transform_applicable(
             crate::image_transform::ImageTransform::CopyBase64DataUri
         ));
+
+        assert!(wb.undo(&ctx));
+        assert!(wb.is_image_stage());
+        wb.refresh_applicability(&scripts);
+        assert!(wb.is_image_transform_applicable(crate::image_transform::ImageTransform::Grayscale));
     }
     use super::*;
 

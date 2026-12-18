@@ -1,10 +1,14 @@
-# Image Transformations & Rhai Image Scripting Ideas
+# Image Transformations & Rhai Image Scripting
 
 CipherClipboard supports sandboxed Rhai scripts for copied images alongside text scripts. Image scripts live in `<app_data>/transforms/*.rhai`, define `fn transform_image(img)` (and optionally `fn applies_to(width, height)`), and operate on a sandboxed `Image` handle backed by native Rust pixel/geometry operations bounded by `MAX_IMAGE_PIXELS` (40 MP).
 
 A bundled demo script (`black_and_white.rhai`) is seeded on first run and can be restored from **Settings → Restore Demo Scripts**.
 
-**Status:** The Rhai image API, script runner, and bundled demo are implemented. The built-in actions proposed below and the API extensions in “Potential Future `Image` API Extensions” are ideas, not shipped features.
+**Status:** Implemented. Built-in image actions (resize/downscale/fit, auto-trim, presentation frame, flatten white/dark, rotate/flip, grayscale, whiteboard B&W, invert, color-blindness simulation and daltonization presets, and Copy as Base64 Data URI), the Rhai image API, script runner, and bundled demo are available.
+
+- **Where to use them:** image card `⋯`/context menus, Quick Look, the Transform Workbench image catalog (chainable image steps with Undo/Redo), and the **Quick Transform (image)** setting in **Settings → Global Shortcuts** (`builtin:<id>` or `script:<filename>`).
+- **Text-output action:** `Copy as Base64 Data URI` produces a `data:image/png;base64,...` text payload; in the Workbench it pushes a text step and switches to the text stage.
+- The remaining catalog entries below are ideas for additional built-ins or custom Rhai scripts, not claims that every listed pipeline is built in.
 
 ---
 
@@ -12,26 +16,26 @@ A bundled demo script (`black_and_white.rhai`) is seeded on first run and can be
 
 | Category | Methods |
 | :--- | :--- |
-| **Inspection** | `img.width()`, `img.height()` |
-| **Color & Tone** | `img.grayscale()`, `img.threshold(level)`, `img.invert()`, `img.brighten(v)`, `img.contrast(v)`, `img.hue_rotate(deg)`, `img.color_matrix(m)` (3×3 or 3×4) |
-| **Geometry** | `img.flip_horizontal()`, `img.flip_vertical()`, `img.rotate90()`, `img.rotate180()`, `img.rotate270()`, `img.resize(w, h)`, `img.scale(factor)`, `img.crop(x, y, w, h)` |
-| **Filters & Privacy** | `img.blur(sigma)`, `img.pixelate(block_size)` |
+| **Inspection** | `img.width()`, `img.height()`, `img.get_pixel(x, y)` |
+| **Color & Tone** | `img.grayscale()`, `img.threshold(level)`, `img.invert()`, `img.brighten(v)`, `img.contrast(v)`, `img.hue_rotate(deg)`, `img.color_matrix(m)` (3×3 or 3×4), `img.flatten(r, g, b)` |
+| **Geometry** | `img.flip_horizontal()`, `img.flip_vertical()`, `img.rotate90()`, `img.rotate180()`, `img.rotate270()`, `img.resize(w, h)`, `img.resize_to_fit(max_w, max_h)`, `img.scale(factor)`, `img.crop(x, y, w, h)` |
+| **Layout** | `img.pad(px, r, g, b, a)`, `img.auto_crop(tolerance)`, `img.round_corners(radius)` |
+| **Filters & Privacy** | `img.blur(sigma)`, `img.sharpen(sigma, threshold)`, `img.pixelate(block_size)`, `img.pixelate_rect(x, y, w, h, block_size)`, `img.fill_rect(x, y, w, h, r, g, b, a)` |
 
 ---
 
 ## Built-In App Features vs. Rhai Scripts
 
 > [!NOTE]
-> While Rhai scripts make it easy to prototype and customize image workflows, **several of the ideas below should probably be implemented directly into CipherClipboard as built-in image actions (no scripting required)**.
+> While Rhai scripts make it easy to prototype and customize image workflows, many broadly useful actions are shipped directly in CipherClipboard as built-in image actions (no scripting required). Future candidates are marked below.
 
-### Strong Candidates for Built-In Implementation
-These are broadly useful, discoverable, or benefit from native UI controls rather than asking users to manage `.rhai` files:
-
-- **Accessibility & Vision Presets**: Color-blindness enhancement (Deuteranopia / Protanopia / Tritanopia daltonization), color-blindness preview simulation, and high-contrast dark/light inversion. Built-in presets ensure accessibility works out of the box without setup.
-- **Retina / HiDPI Downscale (50%) & Max-Width Resize**: Everyday screenshot workflow for developers and writers pasting into PRs, tickets, and chat.
-- **Quick Orientation Fixes**: Rotate 90° CW/CCW and flip horizontal/vertical.
-- **Black & White / Whiteboard Scan**: Grayscale and high-contrast 1-bit document/whiteboard cleanup.
-- **Interactive Redaction & Crop** *(requires UI)*: Dragging a rectangle to blur/pixelate sensitive regions or crop a screenshot cannot be expressed ergonomically in a non-interactive script and belongs natively in the app.
+### Shipped Built-In Actions
+- **Accessibility & Vision Presets:** Grayscale, Whiteboard B&W, Invert Colors, Color-Blindness Simulation (deuteranopia/protanopia/tritanopia), and Daltonization correction presets.
+- **Retina / HiDPI Downscale (50%) & Max-Width Resize:** Downscale Retina (50%), Fit to Max 1280 px, and Fit to Max 800 px for screenshots and docs/PR pastes.
+- **Quick Orientation Fixes:** Rotate 90° CW/CCW and Flip Horizontal.
+- **Cleanup & Framing:** Auto-Trim Borders, Presentation Frame, and Flatten White/Dark.
+- **Developer Export:** Copy as Base64 Data URI (`data:image/png;base64,...`) to the text clipboard.
+- **Interactive Redaction & Crop** *(future, requires UI)*: Dragging a rectangle to blur/pixelate/crop sensitive regions is still a candidate for native UI controls.
 
 ### Best Kept as Custom Rhai Scripts
 These are niche, subjective, or workflow-specific pipelines where user customization shines:
@@ -47,9 +51,9 @@ These are niche, subjective, or workflow-specific pipelines where user customiza
 
 ### 1. Accessibility & Vision
 
-- **Color-Blindness Enhancement (Deuteranopia / Protanopia Daltonization)** *(Built-in candidate)*
+- **Color-Blindness Enhancement (Deuteranopia / Protanopia / Tritanopia Daltonization)** *(Shipped built-in preset)*
   Remaps red/green channel differences into luminance and blue-channel separation via `color_matrix(...)` so red/green charts, git diffs, status badges, and heatmaps become distinguishable.
-- **Color-Blindness Simulator (Deuteranopia / Protanopia / Tritanopia)** *(Built-in candidate)*
+- **Color-Blindness Simulator (Deuteranopia / Protanopia / Tritanopia)** *(Shipped built-in preset)*
   Applies Brettel/Viénot simulation matrices via `color_matrix(...)` so designers and engineers can immediately verify whether a copied UI mockup or chart is readable for color-blind users.
   ```rhai
   // @name: Simulate Deuteranopia
@@ -63,16 +67,16 @@ These are niche, subjective, or workflow-specific pipelines where user customiza
       ])
   }
   ```
-- **High-Contrast Dark/Light Inversion** *(Built-in candidate)*
+- **High-Contrast Dark/Light Inversion** *(Shipped built-in: Invert Colors)*
   `img.invert().contrast(20.0)` — flips bright white screenshots (PDFs, whiteboards, legacy tools) into dark-mode-friendly images before pasting into dark docs or slide decks.
-- **Low-Vision High-Contrast Boost** *(Built-in candidate)*
+- **Low-Vision High-Contrast Boost** *(Future candidate)*
   `img.contrast(35.0).brighten(10)` — boosts contrast on faint UI text, pale diagrams, or low-contrast scans.
 - **Blue-Light / Warm Comfort Tint**
   Reduces the blue channel via `img.color_matrix([1.0, 0.0, 0.0, 0.0, 0.92, 0.0, 0.0, 0.0, 0.78])` for late-night reading or softer presentation visuals.
 
 ### 2. Developers, QA & Technical Writers
 
-- **Retina / HiDPI Downscale (50%)** *(Built-in candidate)*
+- **Retina / HiDPI Downscale (50%)** *(Shipped built-in: Downscale Retina 50%)*
   Shrinks 2× macOS/Windows HiDPI screenshots before pasting into GitHub PRs, Jira, or Slack.
   ```rhai
   // @name: Downscale Retina (50%)
@@ -88,9 +92,9 @@ These are niche, subjective, or workflow-specific pipelines where user customiza
   ```
 - **PR / Docs Standard Width (Max 1024px)**
   Proportionally downscales wide 4K captures to a consistent documentation width (`factor = 1024.0 / img.width()`).
-- **Print-Friendly / Ink-Saver Diagram** *(Built-in candidate)*
+- **Print-Friendly / Ink-Saver Diagram** *(Future candidate)*
   `img.grayscale().contrast(30.0).brighten(15)` — converts dark-theme IDE or terminal screenshots into crisp monochrome diagrams suitable for papers and printing.
-- **Pure 1-Bit Whiteboard / Receipt Scan** *(Built-in candidate)*
+- **Pure 1-Bit Whiteboard / Receipt Scan** *(Shipped built-in: Whiteboard B&W)*
   `img.contrast(25.0).threshold(150)` — turns photographed whiteboards, receipts, or handwritten notes into clean black-on-white scans.
 
 ### 3. Privacy & Redaction
@@ -104,8 +108,8 @@ These are niche, subjective, or workflow-specific pipelines where user customiza
 
 ### 4. Everyday Productivity, Design & Social Media
 
-- **Quick Orientation Fixes** *(Built-in candidate)*
-  One-click `rotate90()`, `rotate270()`, `flip_horizontal()` (un-mirroring webcam snapshots), and `flip_vertical()`.
+- **Quick Orientation Fixes** *(Shipped built-in: Rotate 90° CW/CCW and Flip Horizontal)*
+  One-click `rotate90()`, `rotate270()`, and `flip_horizontal()` (un-mirroring webcam snapshots); `flip_vertical()` remains available through Rhai scripts.
 - **Center Square Crop (1:1 Avatar / Icon)**
   Crops the largest centered square (`side = min(w, h)`) for profile pictures, thumbnails, or icons.
 - **16:9 Slide Crop**
@@ -118,10 +122,6 @@ These are niche, subjective, or workflow-specific pipelines where user customiza
 
 ---
 
-## Potential Future `Image` API Extensions
+## Future `Image` API Extensions
 
-If image scripting is expanded further, a few additional native primitives would unlock more workflows while keeping scripts fast and sandboxed:
-
-- `pad(px, r, g, b, a)` — add uniform padding/margins around tight screenshots before sharing.
-- `sharpen()` — crisp up text after downscaling HiDPI screenshots.
-- `auto_trim(tolerance)` — automatically trim uniform solid-color borders around cropped UI elements.
+The layout/filter primitives previously listed here (`pad`, `sharpen`) are now implemented and exposed to Rhai scripts (see the API table above). Additional ideas such as interactive redaction regions or UI-driven crop overlays would require native UI rather than scripting primitives.

@@ -2,7 +2,7 @@
 
 ## Status
 
-**Status: Implemented (W1–W3).** The current app has a Transform Workbench with a searchable transform/script catalog, chained steps, undo/redo, editing, copy/finalize actions, OCR routing, and save-as-new-entry. Optional W4 ideas—diff view, named pipelines/favorites, and replacing the original—remain deferred.
+**Status: Implemented (W1–W3, plus image action/script chaining).** The current app has a Transform Workbench with a searchable transform/script catalog, chained text and image steps, undo/redo, editing, copy/finalize actions, OCR routing, and save-as-new-entry. Optional W4 ideas—diff view, named pipelines/favorites, and replacing the original—remain deferred.
 
 ## 1. Overview
 
@@ -28,16 +28,16 @@ Add a dedicated **Transform Workbench** view where a user loads content (from a 
 |---|---|---|
 | History model | Clipboard records stored in SQLCipher, including text, image, files, annotations, pin state, and Excel metadata | `src/db/mod.rs` |
 | Views | `ActiveView` includes History, Generator, Settings, and Workbench; `ui()` routes to panel renderers | `src/app/mod.rs`, `src/app/chrome_view.rs` |
-| Transform engine | Pure built-in text transforms and bounded Rhai text/image scripts | `src/transform/`, `src/script.rs` |
+| Transform engine | Pure built-in text and image actions and bounded Rhai text/image scripts | `src/transform/`, `src/image_transform.rs`, `src/script.rs` |
 | Workbench state | Detached source snapshots; zeroizing step/editor buffers; cached applicability; undo/redo; OCR session routing | `src/app/workbench.rs` |
-| Workbench UI | Searchable catalog, built-in/custom/image scripts, editable output, step history, Copy/Copy & Close/Save as new entry | `src/app/workbench_view.rs` |
-| Card transforms | Applicable built-ins and scripts in card/context menus; hover previews for eligible content | `src/app/card_menu.rs`, `src/app/card_view.rs` |
+| Workbench UI | Searchable catalog for text transforms/scripts plus built-in image actions/image scripts on image stages, editable text output, image preview, step history, Copy/Copy & Close/Save as new entry | `src/app/workbench_view.rs` |
+| Card transforms | Applicable text/image built-ins and scripts in card/context menus and Quick Look; hover previews for eligible text content | `src/app/card_menu.rs`, `src/app/quick_look_view.rs`, `src/app/card_view.rs` |
 | Clipboard finalization | Copy behavior accepts an explicit dismiss option and routes secret output through the protected secret-copy path | `src/app/mod.rs` |
 | OCR | Named background worker; results route either to the clipboard or to a Workbench session, with stale-session rejection and secret detection | `src/app/mod.rs`, `src/app/workbench.rs`, `src/platform/` |
 
 ## 3. Goals
 
-- **Successive transformations:** apply multiple built-in transforms and custom scripts to the same working buffer.
+- **Successive transformations:** apply multiple built-in text/image transforms and custom scripts, across text and staged-image steps.
 - **Inspectable results:** show current output, transform summary, errors, and source/step context.
 - **Undo/Redo:** reversible step history for transforms and committed manual edits.
 - **Non-destructive default:** do not mutate original history records unless the user explicitly saves/replaces (replace deferred).
@@ -48,7 +48,7 @@ Add a dedicated **Transform Workbench** view where a user loads content (from a 
 ## 4. Non-goals (MVP)
 
 - Not a full IDE/editor or file editor.
-- Not image editing; image support is OCR-to-text ingestion only.
+- Not a pixel-level paint/annotation editor; image support chains built-in image actions and image scripts while an image stage is active, plus OCR-to-text ingestion.
 - Not automatic capture-time transform pipelines.
 - Not destructive in-place replacement of original history entries.
 - Not collaborative/shared workbench state.
@@ -112,10 +112,13 @@ Add `ActiveView::Workbench` alongside `History`, `Generator`, and `Settings`.
 
 ### 5.4 Image/OCR flow
 
-- If source is `ItemKind::Image`, initial state shows image metadata/preview and an `Extract Text (OCR)` action.
-- OCR runs through the existing background OCR path; result creates a text step/buffer.
-- After OCR, normal text transform flow applies.
-- If OCR unsupported/fails, show inline error; no text step created.
+- If source is `ItemKind::Image`, initial state shows image metadata/preview, built-in image actions/image scripts, and an `Extract Text (OCR)` action.
+- While the image stage is active, built-in image actions and custom image scripts run against the currently staged raster (or the original stored PNG at step 0). Each non-no-op action pushes an image snapshot step; Undo/Redo and timeline jumps restore the corresponding raster snapshot.
+- Applicability for image actions/scripts uses the staged image dimensions when present, otherwise the source dimensions; the cache is invalidated whenever the staged image changes.
+- No-op image actions/scripts report a no-changes status and do not add a step or stage a new image.
+- `Copy as Base64 Data URI` is text-producing: it pushes a text step with the `data:image/png;base64,...` output and clears the staged image, switching the session to the text stage. Subsequent work uses normal text transforms/scripts/editing; image actions are hidden because the active stage is text.
+- OCR runs through the existing background OCR path; result creates a text step/buffer. Image actions/scripts are hidden on the resulting text stage until the user navigates back to an image step.
+- If OCR unsupported/fails, show inline error; no text step created. Image action/script failures also surface inline without mutating the buffer or adding a step.
 
 ## 6. Data and state model
 
@@ -204,7 +207,7 @@ pub(crate) enum WorkbenchStatus {
 
 ### 7.1 Transform applicability
 
-- Default: show transforms/scripts where `applies_to` returns true for the **current buffer context**.
+- Default: show transforms/scripts where `applies_to` returns true for the **current buffer context**. For image entries, image actions/scripts are applicable only while the current step is an image stage and evaluate against staged image dimensions (falling back to source dimensions).
 - `Show all transforms` toggle bypasses applicability filtering only.
 - Forced transforms still run normal validation and may fail with inline `TransformError` / script error; failures do not create steps.
 
@@ -363,6 +366,8 @@ These are mandatory per `AGENTS.md` and docs in repo:
 |---|---|
 | Transform fails (`InvalidJson`, `InvalidBase64`, etc.) | Inline error, no new step, buffer unchanged. |
 | Script fails | Inline script error, no new step. |
+| Image action/script is a no-op | Inline no-changes status, no new step, staged image unchanged. |
+| Image source after OCR | Image actions/scripts hidden on the text stage; Undo/jump to the image step re-enables them. |
 | Script returns very large output | Accept only within safe limits; otherwise error/warn and do not corrupt state. |
 | OCR unsupported/fails | Show inline status/error; keep image source loaded. |
 | Source deleted while Workbench open | Continue on detached snapshot; disable Reload original. |

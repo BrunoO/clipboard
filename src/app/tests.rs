@@ -737,7 +737,7 @@ fn test_quick_transform_payload_respects_entry_types_and_bypasses_applies_to() {
     };
     assert!(app.build_quick_transform_payload(&files_item).is_err());
 
-    // 4. Image entry with no image script configured returns a clear guidance error.
+    // 4. Image entry with no image action/script configured returns a clear guidance error.
     let image_item = crate::db::ClipboardItem {
         kind: crate::db::ItemKind::Image,
         ..files_item
@@ -746,7 +746,73 @@ fn test_quick_transform_payload_respects_entry_types_and_bypasses_applies_to() {
         .build_quick_transform_payload(&image_item)
         .err()
         .expect("unconfigured image transform should error");
-    assert!(img_err.contains("No Quick Transform image script"));
+    assert!(img_err.contains("No Quick Transform image action or script"));
+}
+
+#[test]
+fn test_quick_transform_builtin_image_actions_and_display_labels() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let red = [
+        255_u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+    ];
+    let png = crate::media::rgba_to_png(2, 2, &red).expect("encode 2x2 png");
+    let id = app.db.insert_image(2, 2, &png).unwrap().unwrap();
+    let item = app.db.get_item(id).unwrap().unwrap();
+
+    app.settings.quick_transform_image = "builtin:copy_base64_data_uri".to_string();
+    let (label, missing) = app.quick_transform_image_display_label();
+    assert_eq!(
+        label,
+        crate::image_transform::ImageTransform::CopyBase64DataUri.label()
+    );
+    assert!(!missing);
+
+    let payload = app.build_quick_transform_payload(&item).unwrap();
+    match payload {
+        crate::platform::PasteNextPayload::Text { text, conceal } => {
+            assert!(!conceal);
+            assert_eq!(
+                text.as_str(),
+                format!(
+                    "data:image/png;base64,{}",
+                    crate::transform::base64_encode(&png)
+                )
+            );
+        }
+        crate::platform::PasteNextPayload::Image { .. } => panic!("expected text payload"),
+    }
+
+    app.settings.quick_transform_image = "builtin:grayscale".to_string();
+    let payload = app.build_quick_transform_payload(&item).unwrap();
+    match payload {
+        crate::platform::PasteNextPayload::Image {
+            width,
+            height,
+            rgba,
+        } => {
+            assert_eq!((width, height), (2, 2));
+            assert_eq!(&rgba[0..4], &[54, 54, 54, 255]);
+        }
+        crate::platform::PasteNextPayload::Text { .. } => panic!("expected image payload"),
+    }
+
+    app.settings.quick_transform_image = "builtin:not_a_real_action".to_string();
+    let (_, missing) = app.quick_transform_image_display_label();
+    assert!(missing);
+    let err = app
+        .build_quick_transform_payload(&item)
+        .err()
+        .expect("unknown builtin should error");
+    assert!(err.contains("Unknown built-in Quick Transform"));
+
+    app.settings.quick_transform_image = "script:missing.rhai".to_string();
+    let (_, missing) = app.quick_transform_image_display_label();
+    assert!(missing);
+    let err = app
+        .build_quick_transform_payload(&item)
+        .err()
+        .expect("missing script should error");
+    assert!(err.contains("no longer loaded"));
 }
 
 #[test]
@@ -1399,6 +1465,202 @@ fn test_workbench_image_transforms_chain_and_record_steps() {
     assert!(app.workbench.jump_to(&ctx, 0));
     assert!(app.workbench.staged_image.is_none());
     assert!(!app.workbench.can_finalize());
+}
+
+#[test]
+fn test_workbench_copy_base64_data_uri_creates_text_step() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let red = [
+        255_u8, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
+    ];
+    let png = crate::media::rgba_to_png(2, 2, &red).expect("encode 2x2 png");
+    let id = app.db.insert_image(2, 2, &png).unwrap().unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted image")
+        .clone();
+    app.open_workbench_for_item(&item, false);
+    let ctx = egui::Context::default();
+
+    app.run_workbench_image_transform(
+        id,
+        crate::image_transform::ImageTransform::CopyBase64DataUri,
+        &ctx,
+    );
+    assert_eq!(app.workbench.steps.len(), 2);
+    assert_eq!(app.workbench.cursor, 1);
+    assert_eq!(
+        app.workbench.steps[1].origin,
+        super::workbench::StepOrigin::ImageTransform(
+            crate::image_transform::ImageTransform::CopyBase64DataUri
+        )
+    );
+    assert!(app.workbench.steps[1].image.is_none());
+    assert!(!app.workbench.is_image_stage());
+    assert!(app.workbench.staged_image.is_none());
+    assert!(app.workbench.can_finalize());
+    assert_eq!(
+        app.workbench.current_text(),
+        format!(
+            "data:image/png;base64,{}",
+            crate::transform::base64_encode(&png)
+        )
+    );
+    assert!(matches!(
+        app.workbench.status,
+        super::workbench::WorkbenchStatus::Info(_)
+    ));
+
+    // Once the stage is text, image actions are ignored rather than applied to the URI text.
+    let uri_text = app.workbench.current_text().to_string();
+    app.run_workbench_image_transform(id, crate::image_transform::ImageTransform::Grayscale, &ctx);
+    assert_eq!(app.workbench.steps.len(), 2);
+    assert_eq!(app.workbench.cursor, 1);
+    assert_eq!(app.workbench.current_text(), uri_text);
+    assert!(!app.workbench.is_image_stage());
+}
+
+#[test]
+fn test_workbench_image_noop_does_not_add_step() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let black = [0_u8, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+    let png = crate::media::rgba_to_png(2, 2, &black).expect("encode 2x2 png");
+    let id = app.db.insert_image(2, 2, &png).unwrap().unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted image")
+        .clone();
+    app.open_workbench_for_item(&item, false);
+    let ctx = egui::Context::default();
+
+    app.run_workbench_image_transform(id, crate::image_transform::ImageTransform::Grayscale, &ctx);
+    assert_eq!(app.workbench.steps.len(), 1);
+    assert_eq!(app.workbench.cursor, 0);
+    assert!(app.workbench.is_image_stage());
+    assert!(app.workbench.staged_image.is_none());
+    assert!(!app.workbench.can_finalize());
+    assert!(matches!(
+        app.workbench.status,
+        super::workbench::WorkbenchStatus::Info(_)
+    ));
+}
+
+#[test]
+fn test_workbench_image_script_noop_does_not_add_step() {
+    let (mut app, _notify_tx, dir) = test_app_with_channels();
+    let transforms = dir.path().join("transforms");
+    std::fs::create_dir_all(&transforms).unwrap();
+    std::fs::write(
+        transforms.join("identity_image_script.rhai"),
+        r"// @name: Identity Image Script
+// @category: Custom
+// @tooltip: Leaves the image unchanged
+fn transform_image(img) {
+    img
+}
+",
+    )
+    .unwrap();
+    app.script_registry = crate::script::ScriptRegistry::load_from_data_dir(dir.path());
+
+    let black = [0_u8, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+    let png = crate::media::rgba_to_png(2, 2, &black).expect("encode 2x2 png");
+    let id = app.db.insert_image(2, 2, &png).unwrap().unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted image")
+        .clone();
+    app.open_workbench_for_item(&item, false);
+    let ctx = egui::Context::default();
+
+    app.run_workbench_image_script(id, "identity_image_script.rhai", &ctx);
+    assert_eq!(app.workbench.steps.len(), 1);
+    assert_eq!(app.workbench.cursor, 0);
+    assert!(app.workbench.is_image_stage());
+    assert!(app.workbench.staged_image.is_none());
+    assert!(!app.workbench.can_finalize());
+    assert!(matches!(
+        app.workbench.status,
+        super::workbench::WorkbenchStatus::Info(ref msg)
+            if msg.contains("Identity Image Script")
+    ));
+}
+
+#[test]
+fn test_workbench_image_errors_surface_inline() {
+    let (mut app, _notify_tx, dir) = test_app_with_channels();
+    let id = app
+        .db
+        .insert_image(2, 2, b"not a valid png")
+        .unwrap()
+        .unwrap();
+    app.refresh_items();
+    let item = app
+        .items
+        .iter()
+        .find(|i| i.id == id)
+        .expect("inserted image")
+        .clone();
+    app.open_workbench_for_item(&item, false);
+    let ctx = egui::Context::default();
+
+    app.run_workbench_image_transform(id, crate::image_transform::ImageTransform::Grayscale, &ctx);
+    assert_eq!(app.workbench.steps.len(), 1);
+    assert!(matches!(
+        app.workbench.status,
+        super::workbench::WorkbenchStatus::Error(_)
+    ));
+
+    // Missing image script also reports inline rather than silently failing.
+    app.run_workbench_image_script(id, "missing.rhai", &ctx);
+    assert_eq!(app.workbench.steps.len(), 1);
+    assert!(matches!(
+        app.workbench.status,
+        super::workbench::WorkbenchStatus::Error(ref msg) if msg.contains("missing.rhai")
+    ));
+
+    // Script execution errors surface inline with the script name.
+    let transforms = dir.path().join("transforms");
+    std::fs::create_dir_all(&transforms).unwrap();
+    std::fs::write(
+        transforms.join("failing_image_script.rhai"),
+        r#"// @name: Failing Image Script
+// @category: Custom
+// @tooltip: Always fails
+fn transform_image(img) {
+    throw "boom";
+}
+"#,
+    )
+    .unwrap();
+    app.script_registry = crate::script::ScriptRegistry::load_from_data_dir(dir.path());
+    let valid_png = crate::media::rgba_to_png(1, 1, &[0, 0, 0, 255]).unwrap();
+    let valid_id = app.db.insert_image(1, 1, &valid_png).unwrap().unwrap();
+    app.refresh_items();
+    let valid_item = app
+        .items
+        .iter()
+        .find(|i| i.id == valid_id)
+        .expect("inserted valid image")
+        .clone();
+    app.open_workbench_for_item(&valid_item, false);
+    app.run_workbench_image_script(valid_id, "failing_image_script.rhai", &ctx);
+    assert_eq!(app.workbench.steps.len(), 1);
+    assert!(app.workbench.is_image_stage());
+    assert!(matches!(
+        app.workbench.status,
+        super::workbench::WorkbenchStatus::Error(ref msg)
+            if msg.contains("Failing Image Script")
+    ));
 }
 
 #[test]

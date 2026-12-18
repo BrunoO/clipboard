@@ -4,7 +4,7 @@
 
 - **Afficher ou masquer CipherClipboard :** `⌘⇧V` sur macOS ; `Ctrl+Shift+V` sur Windows/Linux.
 - **Coller suivant :** `⌘⌥V` sur macOS ; `Ctrl+Alt+V` sur Windows/Linux. Démarre sur l'élément le plus récent par défaut.
-- **Transformation rapide :** Désactivé par défaut. Configurez un raccourci et vos transformations texte/image préférées dans **Paramètres → Raccourcis** pour transformer et coller en une seule touche.
+- **Transformation rapide :** Désactivé par défaut. Configurez un raccourci, une transformation texte et une action d'image intégrée ou un script image optionnel dans **Paramètres → Raccourcis** pour transformer et coller en une seule touche.
 - **Modifier les raccourcis globaux :** **Paramètres → Raccourcis**.
 
 ## Dans l'historique

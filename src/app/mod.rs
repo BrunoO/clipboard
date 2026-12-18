@@ -31,7 +31,9 @@ pub(crate) use window_state::{
     should_hide_on_blur, should_reopen_on_focus, BlurPolicy, BlurWindowState, FocusActivationState,
     WindowFocusState,
 };
-use workbench::{OcrDestination, StepOrigin, WorkbenchImageSnapshot, WorkbenchState};
+use workbench::{
+    OcrDestination, StepOrigin, WorkbenchImageSnapshot, WorkbenchState, WorkbenchStatus,
+};
 
 use crate::db::{ClipboardItem, Database, ItemKind};
 use crate::hotkey::HotkeyService;
@@ -1413,12 +1415,13 @@ impl ClipboardApp {
                     icons::CHECK,
                     crate::i18n::current().toasts.copied_image
                 );
-                self.copy_rgba_to_clipboard_with_png(
+                let _ = self.copy_rgba_to_clipboard_with_png(
                     width,
                     height,
                     &rgba,
                     Some(png_bytes),
                     &msg,
+                    self.settings.hide_on_copy,
                     ctx,
                 );
             }
@@ -1442,11 +1445,16 @@ impl ClipboardApp {
         height: usize,
         rgba: &[u8],
         toast: &str,
+        dismiss: bool,
         ctx: &egui::Context,
-    ) {
-        self.copy_rgba_to_clipboard_with_png(width, height, rgba, None, toast, ctx);
+    ) -> bool {
+        self.copy_rgba_to_clipboard_with_png(width, height, rgba, None, toast, dismiss, ctx)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "image copy needs dimensions, optional pre-encoded PNG, toast, dismiss policy and context"
+    )]
     fn copy_rgba_to_clipboard_with_png(
         &mut self,
         width: usize,
@@ -1454,15 +1462,16 @@ impl ClipboardApp {
         rgba: &[u8],
         png_bytes: Option<&[u8]>,
         toast: &str,
+        dismiss: bool,
         ctx: &egui::Context,
-    ) {
+    ) -> bool {
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.show_warning_toast(&format!(
                 "{} {}",
                 icons::WARNING,
                 crate::i18n::current().toasts.clipboard_unavailable
             ));
-            return;
+            return false;
         };
         if let Err(e) = crate::platform::write_clipboard_image(cb, width, height, rgba, png_bytes) {
             crate::logging::log_message(
@@ -1474,8 +1483,10 @@ impl ClipboardApp {
                 icons::WARNING,
                 crate::i18n::current().toasts.failed_copy_image
             ));
+            false
         } else {
-            self.finish_copy(ctx, toast, self.settings.hide_on_copy);
+            self.finish_copy(ctx, toast, dismiss);
+            true
         }
     }
 
@@ -2019,68 +2030,53 @@ impl ClipboardApp {
 
     /// Returns the current staged Workbench image encoded as PNG (for chaining image
     /// actions), or falls back to the original stored image bytes at source/OCR steps.
-    fn workbench_image_png_or_source(&mut self, id: i64) -> Option<Vec<u8>> {
-        let encoded = if self.workbench.is_image_stage() {
-            self.workbench
-                .staged_image
-                .as_ref()
-                .map(|staged| crate::media::rgba_to_png(staged.width, staged.height, &staged.rgba))
-        } else {
-            None
-        };
-        if let Some(result) = encoded {
-            match result {
-                Ok(bytes) => return Some(bytes),
-                Err(err) => {
-                    self.show_warning_toast(&format!("{} {err}", icons::WARNING));
-                    return None;
-                }
+    fn workbench_image_png_or_source(&self, id: i64) -> Result<Vec<u8>, String> {
+        if self.workbench.is_image_stage() {
+            if let Some(staged) = self.workbench.staged_image.as_ref() {
+                return crate::media::rgba_to_png(staged.width, staged.height, &staged.rgba)
+                    .map_err(|err| {
+                        crate::i18n::fmt1(&crate::i18n::current().card.transform_failed, &err)
+                    });
             }
         }
-        self.load_image_bytes_or_toast(id)
+        match self.db.get_image_data(id) {
+            Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) => Err(crate::i18n::current().toasts.image_missing.clone()),
+            Err(err) => Err(crate::i18n::fmt1(
+                &crate::i18n::current().toasts.failed_load_image,
+                &err,
+            )),
+        }
     }
 
     fn execute_image_script_on_png(
-        &mut self,
+        &self,
         png_bytes: &[u8],
         script_filename: &str,
-    ) -> Option<(usize, usize, Vec<u8>, String, String)> {
-        let result = {
-            let Some(script) = self
-                .script_registry
-                .scripts()
-                .iter()
-                .find(|s| s.filename == script_filename)
-            else {
-                self.show_warning_toast(&format!(
-                    "{} {}",
-                    icons::WARNING,
-                    crate::i18n::fmt1(
-                        &crate::i18n::current().toasts.script_unloaded,
-                        script_filename
-                    )
-                ));
-                return None;
-            };
-            let toast = script.toast_success();
-            let name = script.name.clone();
-            self.script_registry
-                .execute_image_rgba(script, png_bytes)
-                .map(|(w, h, rgba)| (w, h, rgba, name.clone(), toast))
-                .map_err(|err| (name, err))
+    ) -> Result<(usize, usize, Vec<u8>, String, String), String> {
+        let Some(script) = self
+            .script_registry
+            .scripts()
+            .iter()
+            .find(|s| s.filename == script_filename)
+        else {
+            return Err(crate::i18n::fmt1(
+                &crate::i18n::current().toasts.script_unloaded,
+                script_filename,
+            ));
         };
-
-        match result {
-            Ok(output) => Some(output),
-            Err((name, err)) => {
-                self.show_warning_toast(&format!(
-                    "{} {}",
-                    icons::WARNING,
-                    crate::i18n::fmt2(&crate::i18n::current().toasts.script_failed, &name, &err)
-                ));
-                None
-            }
-        }
+        let toast = script.toast_success();
+        let name = script.name.clone();
+        self.script_registry
+            .execute_image_rgba(script, png_bytes)
+            .map(|(w, h, rgba)| (w, h, rgba, name.clone(), toast))
+            .map_err(|err| {
+                crate::i18n::fmt2(
+                    &crate::i18n::current().workbench.status_script_failed,
+                    &name,
+                    err,
+                )
+            })
     }
 
     fn execute_image_script_by_filename(
@@ -2089,7 +2085,13 @@ impl ClipboardApp {
         script_filename: &str,
     ) -> Option<(usize, usize, Vec<u8>, String, String)> {
         let png_bytes = self.load_image_bytes_or_toast(id)?;
-        self.execute_image_script_on_png(&png_bytes, script_filename)
+        match self.execute_image_script_on_png(&png_bytes, script_filename) {
+            Ok(output) => Some(output),
+            Err(msg) => {
+                self.show_warning_toast(&format!("{} {msg}", icons::WARNING));
+                None
+            }
+        }
     }
 
     fn run_image_transform(
@@ -2108,7 +2110,8 @@ impl ClipboardApp {
                 rgba,
             }) => {
                 let toast = transform.toast_success();
-                self.copy_rgba_to_clipboard(width, height, &rgba, &toast, ctx);
+                let dismiss = self.settings.hide_on_copy;
+                let _ = self.copy_rgba_to_clipboard(width, height, &rgba, &toast, dismiss, ctx);
             }
             Ok(crate::image_transform::ImageTransformOutput::Text(text)) => {
                 let toast = transform.toast_success();
@@ -2127,8 +2130,26 @@ impl ClipboardApp {
         if let Some((width, height, rgba, _name, toast)) =
             self.execute_image_script_by_filename(id, script_filename)
         {
-            self.copy_rgba_to_clipboard(width, height, &rgba, &toast, ctx);
+            let dismiss = self.settings.hide_on_copy;
+            let _ = self.copy_rgba_to_clipboard(width, height, &rgba, &toast, dismiss, ctx);
         }
+    }
+
+    fn workbench_image_matches_output(
+        &self,
+        png_bytes: &[u8],
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+    ) -> bool {
+        if let Some(staged) = self.workbench.staged_image.as_ref() {
+            return staged.width == width
+                && staged.height == height
+                && staged.rgba.as_slice() == rgba;
+        }
+        crate::media::png_to_rgba(png_bytes).is_ok_and(|(w, h, input_rgba)| {
+            w == width && h == height && input_rgba.as_slice() == rgba
+        })
     }
 
     pub(super) fn run_workbench_image_transform(
@@ -2137,8 +2158,15 @@ impl ClipboardApp {
         transform: crate::image_transform::ImageTransform,
         ctx: &egui::Context,
     ) {
-        let Some(png_bytes) = self.workbench_image_png_or_source(id) else {
+        if !self.workbench.is_image_stage() {
             return;
+        }
+        let png_bytes = match self.workbench_image_png_or_source(id) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.workbench.status = WorkbenchStatus::Error(err);
+                return;
+            }
         };
         match transform.apply(&png_bytes) {
             Ok(crate::image_transform::ImageTransformOutput::Image {
@@ -2146,6 +2174,13 @@ impl ClipboardApp {
                 height,
                 rgba,
             }) => {
+                if self.workbench_image_matches_output(&png_bytes, width, height, &rgba) {
+                    self.workbench.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &crate::i18n::current().workbench.status_no_changes,
+                        transform.label(),
+                    ));
+                    return;
+                }
                 let name = transform.label().to_string();
                 let toast = transform.toast_success();
                 let image = WorkbenchImageSnapshot {
@@ -2171,15 +2206,33 @@ impl ClipboardApp {
                 );
             }
             Ok(crate::image_transform::ImageTransformOutput::Text(text)) => {
-                let toast = transform.toast_success();
-                let dismiss = self.settings.hide_on_copy;
-                self.copy_transformed_to_clipboard(&text, &toast, false, dismiss, ctx);
+                let name = transform.label().to_string();
+                let summary = Some(crate::i18n::fmt1(
+                    &crate::i18n::current().workbench.summary_text_chars,
+                    text.chars().count(),
+                ));
+                let changed = self.workbench.push_step(
+                    name.clone(),
+                    StepOrigin::ImageTransform(transform),
+                    text,
+                    summary,
+                );
+                self.workbench.status = if changed {
+                    WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &crate::i18n::current().workbench.status_applied,
+                        &name,
+                    ))
+                } else {
+                    WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &crate::i18n::current().workbench.status_no_changes,
+                        &name,
+                    ))
+                };
             }
-            Err(err) => self.show_warning_toast(&format!(
-                "{} {}",
-                icons::WARNING,
-                crate::i18n::fmt1(&crate::i18n::current().card.transform_failed, &err)
-            )),
+            Err(err) => {
+                let msg = crate::i18n::fmt1(&crate::i18n::current().card.transform_failed, &err);
+                self.workbench.status = WorkbenchStatus::Error(msg);
+            }
         }
     }
 
@@ -2189,35 +2242,52 @@ impl ClipboardApp {
         script_filename: &str,
         ctx: &egui::Context,
     ) {
-        let Some(png_bytes) = self.workbench_image_png_or_source(id) else {
+        if !self.workbench.is_image_stage() {
             return;
+        }
+        let png_bytes = match self.workbench_image_png_or_source(id) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.workbench.status = WorkbenchStatus::Error(err);
+                return;
+            }
         };
-        if let Some((width, height, rgba, name, toast)) =
-            self.execute_image_script_on_png(&png_bytes, script_filename)
-        {
-            let image = WorkbenchImageSnapshot {
-                width,
-                height,
-                rgba,
-                script_name: name.clone(),
-                toast_success: toast,
-            };
-            self.workbench.set_staged_image(
-                image.width,
-                image.height,
-                image.rgba.clone(),
-                image.script_name.clone(),
-                image.toast_success.clone(),
-                ctx,
-            );
-            self.workbench.push_image_step(
-                name,
-                StepOrigin::ImageScript {
-                    filename: script_filename.to_string(),
-                },
-                Some(format!("{width}×{height}")),
-                image,
-            );
+        match self.execute_image_script_on_png(&png_bytes, script_filename) {
+            Ok((width, height, rgba, name, toast)) => {
+                if self.workbench_image_matches_output(&png_bytes, width, height, &rgba) {
+                    self.workbench.status = WorkbenchStatus::Info(crate::i18n::fmt1(
+                        &crate::i18n::current().workbench.status_script_no_changes,
+                        &name,
+                    ));
+                    return;
+                }
+                let image = WorkbenchImageSnapshot {
+                    width,
+                    height,
+                    rgba,
+                    script_name: name.clone(),
+                    toast_success: toast,
+                };
+                self.workbench.set_staged_image(
+                    image.width,
+                    image.height,
+                    image.rgba.clone(),
+                    image.script_name.clone(),
+                    image.toast_success.clone(),
+                    ctx,
+                );
+                self.workbench.push_image_step(
+                    name,
+                    StepOrigin::ImageScript {
+                        filename: script_filename.to_string(),
+                    },
+                    Some(format!("{width}×{height}")),
+                    image,
+                );
+            }
+            Err(err) => {
+                self.workbench.status = WorkbenchStatus::Error(err);
+            }
         }
     }
 
@@ -2616,6 +2686,10 @@ impl ClipboardApp {
     /// returning the clipboard payload ready for auto-paste.
     ///
     /// Preserves vault confidentiality by rejecting `ItemKind::Secret` and `ItemKind::Files`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches per-entry Quick Transform payloads with localized error messages"
+    )]
     fn build_quick_transform_payload(
         &self,
         item: &ClipboardItem,
@@ -2671,44 +2745,86 @@ impl ClipboardApp {
             }
             ItemKind::Image => {
                 let spec = self.settings.quick_transform_image.trim();
-                let Some(filename) = spec.strip_prefix("script:") else {
-                    return Err(crate::i18n::current()
-                        .toasts
-                        .qt_image_not_configured
-                        .clone());
-                };
-                let Some(script) = self.script_registry.scripts().iter().find(|s| {
-                    s.filename == filename && s.target == crate::script::ScriptTarget::Image
-                }) else {
-                    return Err(crate::i18n::fmt1(
-                        &crate::i18n::current().toasts.qt_image_script_missing,
-                        filename,
-                    ));
-                };
-                let png_bytes = self
-                    .db
-                    .get_image_data(item.id)
-                    .map_err(|err| {
-                        crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
-                    })?
-                    .ok_or_else(|| crate::i18n::current().toasts.image_missing.clone())?;
-                let (width, height, rgba) = self
-                    .script_registry
-                    .execute_image_rgba(script, &png_bytes)
-                    .map_err(|err| {
+                if let Some(id) = spec.strip_prefix("builtin:") {
+                    let Some(transform) = crate::image_transform::ImageTransform::from_id(id)
+                    else {
+                        return Err(crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.qt_unknown_builtin,
+                            id,
+                        ));
+                    };
+                    let png_bytes = self.load_image_png_for_quick_transform(item.id)?;
+                    match transform.apply(&png_bytes).map_err(|err| {
                         crate::i18n::fmt2(
-                            &crate::i18n::current().toasts.qt_image_script_failed,
-                            &script.name,
+                            &crate::i18n::current().toasts.qt_transform_failed,
+                            transform.label(),
                             &err,
                         )
-                    })?;
-                Ok(crate::platform::PasteNextPayload::Image {
-                    width,
-                    height,
-                    rgba,
-                })
+                    })? {
+                        crate::image_transform::ImageTransformOutput::Image {
+                            width,
+                            height,
+                            rgba,
+                        } => Ok(crate::platform::PasteNextPayload::Image {
+                            width,
+                            height,
+                            rgba,
+                        }),
+                        crate::image_transform::ImageTransformOutput::Text(text) => {
+                            if text.len() > crate::monitor::MAX_TEXT_LENGTH {
+                                return Err(crate::i18n::current()
+                                    .toasts
+                                    .qt_output_too_large
+                                    .clone());
+                            }
+                            Ok(crate::platform::PasteNextPayload::Text {
+                                text: zeroize::Zeroizing::new(text),
+                                conceal: false,
+                            })
+                        }
+                    }
+                } else if let Some(filename) = spec.strip_prefix("script:") {
+                    let Some(script) = self.script_registry.scripts().iter().find(|s| {
+                        s.filename == filename && s.target == crate::script::ScriptTarget::Image
+                    }) else {
+                        return Err(crate::i18n::fmt1(
+                            &crate::i18n::current().toasts.qt_image_script_missing,
+                            filename,
+                        ));
+                    };
+                    let png_bytes = self.load_image_png_for_quick_transform(item.id)?;
+                    let (width, height, rgba) = self
+                        .script_registry
+                        .execute_image_rgba(script, &png_bytes)
+                        .map_err(|err| {
+                            crate::i18n::fmt2(
+                                &crate::i18n::current().toasts.qt_image_script_failed,
+                                &script.name,
+                                &err,
+                            )
+                        })?;
+                    Ok(crate::platform::PasteNextPayload::Image {
+                        width,
+                        height,
+                        rgba,
+                    })
+                } else {
+                    Err(crate::i18n::current()
+                        .toasts
+                        .qt_image_not_configured
+                        .clone())
+                }
             }
         }
+    }
+
+    fn load_image_png_for_quick_transform(&self, id: i64) -> Result<Vec<u8>, String> {
+        self.db
+            .get_image_data(id)
+            .map_err(|err| {
+                crate::i18n::fmt1(&crate::i18n::current().toasts.failed_load_image, &err)
+            })?
+            .ok_or_else(|| crate::i18n::current().toasts.image_missing.clone())
     }
 
     fn handle_quick_transform_events(&mut self, ctx: &egui::Context) {

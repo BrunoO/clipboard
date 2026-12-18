@@ -51,7 +51,7 @@ impl ClipboardApp {
         )
     }
 
-    pub(super) fn quick_transform_image_display_label(&self) -> (String, bool) {
+    pub(crate) fn quick_transform_image_display_label(&self) -> (String, bool) {
         let spec = self.settings.quick_transform_image.trim();
         if spec.is_empty() {
             return (
@@ -60,6 +60,20 @@ impl ClipboardApp {
                     .quick_transform_image_none
                     .clone(),
                 false,
+            );
+        }
+        if let Some(id) = spec.strip_prefix("builtin:") {
+            if let Some(transform) = crate::image_transform::ImageTransform::from_id(id) {
+                return (transform.label().to_string(), false);
+            }
+            return (
+                crate::i18n::fmt1(
+                    &crate::i18n::current()
+                        .settings
+                        .quick_transform_unknown_transform,
+                    id,
+                ),
+                true,
             );
         }
         if let Some(filename) = spec.strip_prefix("script:") {
@@ -272,6 +286,36 @@ impl ClipboardApp {
         }
     }
 
+    pub(super) fn render_image_transform_category_items(
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        cat: crate::image_transform::ImageTransformCategory,
+        current_spec: &str,
+    ) -> Option<String> {
+        ui.label(
+            egui::RichText::new(cat.label())
+                .size(10.5)
+                .strong()
+                .color(crate::theme::text_secondary(is_dark)),
+        );
+        let mut selected = None;
+        for &transform in crate::image_transform::ImageTransform::ALL
+            .iter()
+            .filter(|t| t.category() == cat)
+        {
+            let spec = format!("builtin:{}", transform.id());
+            let is_sel = current_spec == spec;
+            let resp = ui
+                .selectable_label(is_sel, transform.label())
+                .on_hover_text(transform.tooltip());
+            if resp.clicked() && !is_sel {
+                selected = Some(spec);
+            }
+        }
+        ui.separator();
+        selected
+    }
+
     pub(super) fn render_quick_transform_image_picker(&mut self, ui: &mut egui::Ui, is_dark: bool) {
         let (selected_label, is_missing) = self.quick_transform_image_display_label();
         let image_scripts: Vec<(String, String)> = self
@@ -283,6 +327,7 @@ impl ClipboardApp {
             .collect();
 
         let s = &crate::i18n::current().settings;
+        let wb = &crate::i18n::current().workbench;
         let mut new_spec: Option<String> = None;
         Self::settings_row(
             ui,
@@ -303,14 +348,32 @@ impl ClipboardApp {
                         {
                             new_spec = Some(String::new());
                         }
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(&wb.image_transforms_heading)
+                                .size(10.5)
+                                .strong()
+                                .color(crate::theme::text_secondary(is_dark)),
+                        );
+                        for cat in crate::image_transform::ImageTransformCategory::ALL {
+                            if let Some(spec) = Self::render_image_transform_category_items(
+                                ui,
+                                is_dark,
+                                cat,
+                                &self.settings.quick_transform_image,
+                            ) {
+                                new_spec = Some(spec);
+                            }
+                        }
                         if !image_scripts.is_empty() {
-                            ui.separator();
-                            for (filename, name) in &image_scripts {
-                                let spec = format!("script:{filename}");
-                                let is_sel = self.settings.quick_transform_image == spec;
-                                if ui.selectable_label(is_sel, name).clicked() && !is_sel {
-                                    new_spec = Some(spec);
-                                }
+                            if let Some(spec) = Self::render_script_picker_items(
+                                ui,
+                                is_dark,
+                                Some(&wb.image_scripts_heading),
+                                &image_scripts,
+                                &self.settings.quick_transform_image,
+                            ) {
+                                new_spec = Some(spec);
                             }
                         }
                     });
