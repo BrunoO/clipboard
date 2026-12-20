@@ -113,11 +113,79 @@ pub(crate) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> 
     res
 }
 
+/// Per-format size cap for captured RTF/HTML payloads, checked before allocation
+/// on every platform. Plain text has its own (smaller) cap in `crate::monitor`.
+pub(crate) const MAX_FORMATTED_BYTES: usize = 2_097_152;
+
+/// Opaque RTF/HTML representations captured alongside plain text from the same
+/// clipboard snapshot. Payloads are never parsed or rendered in-app; they are
+/// validated at capture (see [`sanitize_formats`]) and re-published verbatim.
+/// Contents must never be logged — sizes/availability only.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct ClipboardFormats {
+    pub(crate) rtf: Option<Vec<u8>>,
+    pub(crate) html: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for ClipboardFormats {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Redact raw RTF/HTML bytes so clipboard markup never leaks into debug output.
+        let rtf_summary = self
+            .rtf
+            .as_ref()
+            .map(|bytes| format!("[redacted; {} bytes]", bytes.len()));
+        let html_summary = self
+            .html
+            .as_ref()
+            .map(|bytes| format!("[redacted; {} bytes]", bytes.len()));
+        f.debug_struct("ClipboardFormats")
+            .field("rtf", &rtf_summary)
+            .field("html", &html_summary)
+            .finish()
+    }
+}
+
+impl ClipboardFormats {
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rtf.is_none() && self.html.is_none()
+    }
+}
+
+/// RTF payloads must carry the `{\rtf` header and fit the formatted-bytes cap.
+#[must_use]
+pub(crate) fn validate_rtf(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= MAX_FORMATTED_BYTES && bytes.starts_with(b"{\\rtf")
+}
+
+/// HTML payloads are stored verbatim (including any Windows `StartHTML` offset
+/// header, whose byte offsets therefore stay valid on re-publish) and only need
+/// the cap check here.
+#[must_use]
+pub(crate) fn validate_html(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= MAX_FORMATTED_BYTES
+}
+
+/// Drops invalid or oversized payloads format-by-format; a bad format never
+/// discards the plain text or the sibling format.
+#[must_use]
+pub(crate) fn sanitize_formats(formats: ClipboardFormats) -> ClipboardFormats {
+    ClipboardFormats {
+        rtf: formats.rtf.filter(|bytes| validate_rtf(bytes)),
+        html: formats.html.filter(|bytes| validate_html(bytes)),
+    }
+}
+
 /// Result of attempting to read Unicode text from the OS clipboard.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ClipboardTextRead {
-    /// Text payload decoded from the clipboard.
-    Text(String),
+    /// Text payload decoded from the clipboard, plus any RTF/HTML representations
+    /// captured from the same clipboard snapshot (empty on platforms without
+    /// formatted-text capture).
+    Text {
+        text: String,
+        formats: ClipboardFormats,
+    },
     /// Clipboard does not currently advertise text (or payload is empty/oversized).
     NotAvailable,
     /// Clipboard is transiently busy or a delayed-render provider (such as RDP `mstsc.exe`)
@@ -139,11 +207,38 @@ pub(crate) fn read_clipboard_text(clipboard: &mut arboard::Clipboard) -> Clipboa
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let token_before = clipboard_change_token();
         match clipboard.get_text() {
-            Ok(text) => ClipboardTextRead::Text(text),
+            Ok(text) => ClipboardTextRead::Text {
+                text,
+                formats: read_formatted_snapshot(token_before),
+            },
             Err(arboard::Error::ClipboardOccupied) => ClipboardTextRead::Occupied,
             Err(_) => ClipboardTextRead::NotAvailable,
         }
+    }
+}
+
+/// Reads RTF/HTML representations for the clipboard snapshot whose plain text the
+/// caller just decoded. `token_before` is captured *before* `clipboard.get_text()`
+/// and compared against the pasteboard change token *after* reading formats so
+/// formats from a newer clipboard write are dropped rather than attached to stale text.
+/// Non-macOS Unix platforms capture no formats in v1.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn read_formatted_snapshot(token_before: Option<u64>) -> ClipboardFormats {
+    #[cfg(target_os = "macos")]
+    {
+        let formats = super::backend::read_clipboard_formats();
+        let token_after = super::backend::clipboard_change_token();
+        if token_before.is_some() && token_before != token_after {
+            return ClipboardFormats::default();
+        }
+        sanitize_formats(formats)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = token_before;
+        ClipboardFormats::default()
     }
 }
 
@@ -179,6 +274,108 @@ pub(crate) fn write_clipboard_text(
         record_self_clipboard_write();
     }
     res
+}
+
+/// Writes plain text plus any RTF/HTML representations in one clipboard
+/// transaction so the receiving app can pick the richest format it accepts.
+/// Falls back to a plain-only rewrite if the formatted publish fails, so the
+/// clipboard is never left holding formats without their plain counterpart.
+pub(crate) fn write_clipboard_text_formatted(
+    clipboard: &mut arboard::Clipboard,
+    text: &str,
+    formats: &ClipboardFormats,
+) -> Result<(), String> {
+    if formats.is_empty() {
+        return write_clipboard_text(clipboard, text);
+    }
+    #[cfg(target_os = "windows")]
+    let res = {
+        let _ = clipboard;
+        super::backend::write_clipboard_text_formatted(text, formats)
+    };
+    #[cfg(target_os = "macos")]
+    let res = {
+        let _ = clipboard;
+        super::backend::write_clipboard_text_formatted(text, formats)
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let res = {
+        let _ = formats;
+        clipboard
+            .set_text(text.to_owned())
+            .map_err(|error| error.to_string())
+    };
+    match res {
+        Ok(()) => {
+            record_self_clipboard_write();
+            Ok(())
+        }
+        Err(error) => {
+            crate::logging::log_message(
+                "WARN",
+                &format!(
+                    "Formatted clipboard write failed (rtf_bytes={}, html_bytes={}); falling back to plain text",
+                    formats.rtf.as_ref().map_or(0, Vec::len),
+                    formats.html.as_ref().map_or(0, Vec::len)
+                ),
+            );
+            let _ = error;
+            write_clipboard_text(clipboard, text)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        sanitize_formats, validate_html, validate_rtf, ClipboardFormats, MAX_FORMATTED_BYTES,
+    };
+
+    #[test]
+    fn validate_rtf_requires_header_and_cap() {
+        assert!(validate_rtf(br"{\rtf1\ansi hello}"));
+        assert!(!validate_rtf(b""));
+        assert!(!validate_rtf(b"plain text, not rtf"));
+        assert!(!validate_rtf(&vec![b'x'; MAX_FORMATTED_BYTES + 1]));
+    }
+
+    #[test]
+    fn validate_html_requires_nonempty_and_cap() {
+        assert!(validate_html(b"<p>hello</p>"));
+        assert!(!validate_html(b""));
+        assert!(!validate_html(&vec![b'x'; MAX_FORMATTED_BYTES + 1]));
+    }
+
+    #[test]
+    fn sanitize_formats_drops_bad_payloads_independently() {
+        let cleaned = sanitize_formats(ClipboardFormats {
+            rtf: Some(b"not rtf".to_vec()),
+            html: Some(b"<p>kept</p>".to_vec()),
+        });
+        assert_eq!(cleaned.rtf, None);
+        assert_eq!(cleaned.html.as_deref(), Some(b"<p>kept</p>".as_slice()));
+        assert!(!cleaned.is_empty());
+
+        let cleaned = sanitize_formats(ClipboardFormats {
+            rtf: Some(br"{\rtf1 kept}".to_vec()),
+            html: Some(Vec::new()),
+        });
+        assert_eq!(cleaned.rtf.as_deref(), Some(br"{\rtf1 kept}".as_slice()));
+        assert_eq!(cleaned.html, None);
+    }
+
+    #[test]
+    fn clipboard_formats_debug_redacts_payload_bytes() {
+        let formats = ClipboardFormats {
+            rtf: Some(br"{\rtf1 secret-link}".to_vec()),
+            html: Some(b"<a href=\"https://private.example\">secret-link</a>".to_vec()),
+        };
+        let dbg = format!("{formats:?}");
+        assert!(dbg.contains("[redacted; 19 bytes]"), "got {dbg}");
+        assert!(dbg.contains("[redacted; 49 bytes]"), "got {dbg}");
+        assert!(!dbg.contains("secret-link"));
+        assert!(!dbg.contains("private.example"));
+    }
 }
 
 /// Clears the clipboard using the platform's native writer where needed.

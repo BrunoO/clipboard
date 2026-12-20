@@ -1825,7 +1825,7 @@ fn test_source_app_roundtrip_and_search() {
     let db = Database::open(&db_path, &test_hex_key(2)).unwrap();
 
     let id = db
-        .insert_with_excel_source("deploy to prod", false, Some(&slack()))
+        .insert_with_excel_source("deploy to prod", false, Some(&slack()), None)
         .unwrap()
         .unwrap();
 
@@ -1855,13 +1855,13 @@ fn test_source_app_latest_wins_on_text_promotion() {
     let db = Database::open(&db_path, &test_hex_key(3)).unwrap();
 
     let first = db
-        .insert_with_excel_source("same content", false, Some(&slack()))
+        .insert_with_excel_source("same content", false, Some(&slack()), None)
         .unwrap()
         .unwrap();
     db.insert("unrelated").unwrap().unwrap();
     // Re-copy the same text from another app: the promoted row gets the latest source.
     let promoted = db
-        .insert_with_excel_source("same content", false, Some(&firefox()))
+        .insert_with_excel_source("same content", false, Some(&firefox()), None)
         .unwrap()
         .unwrap();
     assert_ne!(promoted, first);
@@ -1869,6 +1869,222 @@ fn test_source_app_latest_wins_on_text_promotion() {
     let item = db.get_item(promoted).unwrap().unwrap();
     assert_eq!(item.source_app.as_deref(), Some("Firefox"));
     assert_eq!(item.source_app_id.as_deref(), Some("org.mozilla.firefox"));
+}
+
+#[test]
+fn test_formatted_text_roundtrip_and_badge_flag() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_roundtrip.db");
+    let db = Database::open(&db_path, &test_hex_key(6)).unwrap();
+
+    let formats = crate::platform::ClipboardFormats {
+        rtf: Some(br"{\rtf1\ansi styled text}".to_vec()),
+        html: Some(b"<html><body><b>styled text</b></body></html>".to_vec()),
+    };
+    let id = db
+        .insert_with_excel_source("styled text", false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+
+    let item = db.get_item(id).unwrap().expect("item should exist");
+    assert!(item.has_formatted_text);
+
+    let fetched = db
+        .formatted_text_for_item(id)
+        .unwrap()
+        .expect("formats should exist");
+    assert_eq!(fetched, formats);
+
+    // Items inserted without formats fetch None and carry no badge.
+    let plain_id = db.insert("plain no formats").unwrap().unwrap();
+    let plain = db.get_item(plain_id).unwrap().unwrap();
+    assert!(!plain.has_formatted_text);
+    assert!(db.formatted_text_for_item(plain_id).unwrap().is_none());
+    assert!(db.formatted_text_for_item(999_999).unwrap().is_none());
+}
+
+#[test]
+fn test_formatted_text_dropped_for_secret_classified_items() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_secret_drop.db");
+    let db = Database::open(&db_path, &test_hex_key(7)).unwrap();
+
+    // Dynamically built so secret scanners do not flag a literal fixture.
+    let secret_like = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+    let formats = crate::platform::ClipboardFormats {
+        rtf: Some(br"{\rtf1\ansi hidden}".to_vec()),
+        html: Some(b"<p>hidden</p>".to_vec()),
+    };
+    let id = db
+        .insert_with_excel_source(&secret_like, false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+
+    let item = db.get_item(id).unwrap().expect("item should exist");
+    assert_eq!(item.kind, ItemKind::Secret);
+    assert!(!item.has_formatted_text);
+    assert!(db.formatted_text_for_item(id).unwrap().is_none());
+}
+
+#[test]
+fn test_formatted_text_promotion_replaces_formats() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_promotion.db");
+    let db = Database::open(&db_path, &test_hex_key(8)).unwrap();
+
+    let first_formats = crate::platform::ClipboardFormats {
+        rtf: Some(br"{\rtf1 v1}".to_vec()),
+        html: None,
+    };
+    let first = db
+        .insert_with_excel_source("versioned clip", false, None, Some(&first_formats))
+        .unwrap()
+        .unwrap();
+    db.insert("unrelated filler").unwrap().unwrap();
+
+    let second_formats = crate::platform::ClipboardFormats {
+        rtf: None,
+        html: Some(b"<p>v2</p>".to_vec()),
+    };
+    let promoted = db
+        .insert_with_excel_source("versioned clip", false, None, Some(&second_formats))
+        .unwrap()
+        .unwrap();
+    assert_ne!(promoted, first);
+
+    let item = db.get_item(promoted).unwrap().unwrap();
+    assert!(item.has_formatted_text);
+    assert_eq!(
+        db.formatted_text_for_item(promoted).unwrap().unwrap(),
+        second_formats
+    );
+    // The old row was deleted by promotion, formats and all.
+    assert!(db.get_item(first).unwrap().is_none());
+}
+
+#[test]
+fn test_schema_migration_adds_formatted_text_columns() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_migration.db");
+    let key = test_hex_key(9);
+
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.pragma_update(None, "key", &key).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clipboard_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL DEFAULT 'text',
+                content TEXT NOT NULL,
+                image_data BLOB,
+                width INTEGER,
+                height INTEGER,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO clipboard_history (kind, content, created_at) VALUES ('text', 'legacy', '2026-01-01 00:00:00');",
+        )
+        .unwrap();
+    }
+
+    let db = Database::open(&db_path, &key).unwrap();
+    let items = db.get_recent(10, None).unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].has_formatted_text);
+    assert!(db.formatted_text_for_item(items[0].id).unwrap().is_none());
+}
+
+#[test]
+fn test_marking_item_secret_clears_formatted_text_blobs() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_mark_secret.db");
+    let db = Database::open(&db_path, &test_hex_key(10)).unwrap();
+
+    let formats = crate::platform::ClipboardFormats {
+        rtf: Some(br"{\rtf1\ansi styled}".to_vec()),
+        html: Some(b"<a href=\"https://internal.example\">styled</a>".to_vec()),
+    };
+    let id = db
+        .insert_with_excel_source("ordinary text", false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+    assert!(db.get_item(id).unwrap().unwrap().has_formatted_text);
+    assert!(db.formatted_text_for_item(id).unwrap().is_some());
+
+    db.set_item_secret(id, true).unwrap();
+    let masked = db.get_item(id).unwrap().unwrap();
+    assert_eq!(masked.kind, ItemKind::Secret);
+    assert!(!masked.has_formatted_text);
+    assert!(db.formatted_text_for_item(id).unwrap().is_none());
+
+    // Unmarking back to text leaves the wiped blobs permanently cleared.
+    db.set_item_secret(id, false).unwrap();
+    let unmarked = db.get_item(id).unwrap().unwrap();
+    assert_eq!(unmarked.kind, ItemKind::Text);
+    assert!(!unmarked.has_formatted_text);
+    assert!(db.formatted_text_for_item(id).unwrap().is_none());
+}
+
+#[test]
+fn test_formatted_text_blobs_count_toward_unpinned_budget_and_pruning() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_budget.db");
+    let db = Database::open(&db_path, &test_hex_key(11)).unwrap();
+
+    let rtf_blob = {
+        let mut v = br"{\rtf1 ".to_vec();
+        v.resize(1_000, b'a');
+        v.push(b'}');
+        v
+    };
+    let html_blob = vec![b'h'; 1_000];
+    let formats = crate::platform::ClipboardFormats {
+        rtf: Some(rtf_blob.clone()),
+        html: Some(html_blob.clone()),
+    };
+
+    // Budget fits one ~2 KiB formatted item, not two.
+    db.set_max_db_bytes(3_000);
+    let first = db
+        .insert_with_excel_source("clip-one", false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+    let expected_first_bytes = u64::try_from(8 + rtf_blob.len() + html_blob.len()).unwrap();
+    assert_eq!(db.unpinned_bytes_total().unwrap(), expected_first_bytes);
+
+    let second = db
+        .insert_with_excel_source("clip-two", false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+    assert!(db.get_item(first).unwrap().is_none());
+    assert!(db.get_item(second).unwrap().is_some());
+    assert_eq!(db.unpinned_bytes_total().unwrap(), expected_first_bytes);
+}
+
+#[test]
+fn test_delete_with_snapshot_undo_preserves_formatted_text() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("formatted_delete_undo.db");
+    let db = Database::open(&db_path, &test_hex_key(12)).unwrap();
+
+    let formats = crate::platform::ClipboardFormats {
+        rtf: Some(br"{\rtf1\ansi undo styled}".to_vec()),
+        html: Some(b"<p>undo styled</p>".to_vec()),
+    };
+    let id = db
+        .insert_with_excel_source("undo styled", false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+
+    let snapshot = db.delete_with_snapshot(id).unwrap().expect("snapshot");
+    assert_eq!(snapshot.content_rtf, formats.rtf);
+    assert_eq!(snapshot.content_html, formats.html);
+    assert!(db.get_item(id).unwrap().is_none());
+
+    db.restore_deleted_snapshot(&snapshot).unwrap();
+    let item = db.get_item(id).unwrap().expect("restored");
+    assert!(item.has_formatted_text);
+    assert_eq!(db.formatted_text_for_item(id).unwrap(), Some(formats));
 }
 
 #[test]
@@ -1918,11 +2134,11 @@ fn test_clear_source_apps() {
     let db = Database::open(&db_path, &test_hex_key(6)).unwrap();
 
     let a = db
-        .insert_with_excel_source("one", false, Some(&slack()))
+        .insert_with_excel_source("one", false, Some(&slack()), None)
         .unwrap()
         .unwrap();
     let b = db
-        .insert_with_excel_source("two", false, Some(&firefox()))
+        .insert_with_excel_source("two", false, Some(&firefox()), None)
         .unwrap()
         .unwrap();
     assert_eq!(db.clear_source_apps().unwrap(), 2);

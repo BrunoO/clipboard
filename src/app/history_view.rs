@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 pub(super) enum ItemAction {
     None,
     CopyText(String),
+    /// Verbatim copy of a history item by id, publishing stored RTF/HTML
+    /// representations when available (see `copy_item_text_to_clipboard`).
+    CopyItemText(i64),
     CopySecret(String),
     CopyTransformed {
         content: String,
@@ -387,6 +390,7 @@ impl ClipboardApp {
         matches!(
             action,
             ItemAction::CopyText(_)
+                | ItemAction::CopyItemText(_)
                 | ItemAction::CopySecret(_)
                 | ItemAction::CopyTransformed { .. }
                 | ItemAction::CopyColor(_, _)
@@ -658,6 +662,11 @@ impl ClipboardApp {
     pub(super) fn dispatch_item_action(&mut self, action: ItemAction, ctx: &egui::Context) {
         match action {
             ItemAction::CopyText(content) => self.copy_text_to_clipboard(&content, ctx),
+            ItemAction::CopyItemText(id) => {
+                if let Some(item) = self.items.iter().find(|i| i.id == id).cloned() {
+                    self.copy_item_text_to_clipboard(&item, ctx);
+                }
+            }
             ItemAction::CopySecret(secret) => self.copy_secret_to_clipboard(&secret, ctx),
             ItemAction::CopyTransformed {
                 content,

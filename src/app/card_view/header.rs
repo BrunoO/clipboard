@@ -108,6 +108,18 @@ impl ClipboardApp {
         .on_hover_text(&card.identical_tooltip);
     }
 
+    pub(super) fn render_formatted_badge(ui: &mut egui::Ui, is_dark: bool) {
+        let card = &crate::i18n::current().card;
+        let label = format!("• {}", card.formatted);
+        ui.label(
+            egui::RichText::new(label)
+                .size(10.0_f32)
+                .color(crate::theme::text_secondary(is_dark))
+                .strong(),
+        )
+        .on_hover_text(&card.formatted_tooltip);
+    }
+
     /// Computes the `via …` segment for the card metadata line, applying the decluttering
     /// rules from `docs/FEATURE_SOURCE_APP.md`: hidden in Minimal mode and when the
     /// display toggle is off, hidden for self-copies, and truncated.
@@ -188,6 +200,9 @@ impl ClipboardApp {
             }
             if let Some(repeat_count) = state.duplicate_match {
                 Self::render_identical_badge(ui, repeat_count, state.is_dark, true);
+            }
+            if item.has_formatted_text && !state.is_minimal {
+                Self::render_formatted_badge(ui, state.is_dark);
             }
         });
     }
@@ -821,7 +836,7 @@ impl ClipboardApp {
     pub(in crate::app) fn item_copy_action(item: &ClipboardItem) -> ItemAction {
         match item.kind {
             ItemKind::Text | ItemKind::Url | ItemKind::Code | ItemKind::Color => {
-                ItemAction::CopyText(item.content.clone())
+                ItemAction::CopyItemText(item.id)
             }
             ItemKind::Secret => ItemAction::CopySecret(item.content.clone()),
             ItemKind::Image => ItemAction::CopyImage(item.id),

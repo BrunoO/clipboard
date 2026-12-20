@@ -1184,7 +1184,7 @@ impl ClipboardApp {
             return;
         };
         if let Some(cb) = &mut self.clipboard_writer {
-            if let crate::platform::ClipboardTextRead::Text(current) =
+            if let crate::platform::ClipboardTextRead::Text { text: current, .. } =
                 crate::platform::read_clipboard_text(cb)
             {
                 if current == *expected_secret {
@@ -1252,6 +1252,67 @@ impl ClipboardApp {
         };
         if let Err(e) = crate::platform::write_clipboard_text(cb, content) {
             crate::logging::log_message("WARN", &format!("Failed to write text to clipboard: {e}"));
+            self.show_error_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.failed_copy_text
+            ));
+            false
+        } else {
+            self.finish_copy(ctx, toast, dismiss);
+            true
+        }
+    }
+
+    /// Verbatim copy of a history item: publishes stored RTF/HTML representations
+    /// alongside plain text when the user setting is on and the item carries them.
+    /// Secrets and format-less items take the plain path.
+    fn copy_item_text_to_clipboard(
+        &mut self,
+        item: &crate::db::ClipboardItem,
+        ctx: &egui::Context,
+    ) {
+        let msg = format!(
+            "{} {}",
+            icons::CHECK,
+            crate::i18n::current().toasts.copied_text
+        );
+        let _ = self.copy_item_text_with_options(item, &msg, self.settings.hide_on_copy, ctx);
+    }
+
+    fn copy_item_text_with_options(
+        &mut self,
+        item: &crate::db::ClipboardItem,
+        toast: &str,
+        dismiss: bool,
+        ctx: &egui::Context,
+    ) -> bool {
+        let formats = if self.settings.preserve_formatting
+            && item.kind != crate::db::ItemKind::Secret
+            && item.has_formatted_text
+        {
+            self.db
+                .formatted_text_for_item(item.id)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        } else {
+            crate::platform::ClipboardFormats::default()
+        };
+        let Some(cb) = self.ensure_clipboard_writer() else {
+            self.show_warning_toast(&format!(
+                "{} {}",
+                icons::WARNING,
+                crate::i18n::current().toasts.clipboard_unavailable
+            ));
+            return false;
+        };
+        if let Err(e) = crate::platform::write_clipboard_text_formatted(cb, &item.content, &formats)
+        {
+            crate::logging::log_message(
+                "WARN",
+                &format!("Failed to write formatted text to clipboard: {e}"),
+            );
             self.show_error_toast(&format!(
                 "{} {}",
                 icons::WARNING,
@@ -2314,7 +2375,7 @@ impl ClipboardApp {
                 ItemKind::Image => ItemAction::CopyImage(item.id),
                 ItemKind::Files => ItemAction::CopyFiles(item.content.clone()),
                 ItemKind::Secret => ItemAction::CopySecret(item.content.clone()),
-                _ => ItemAction::CopyText(item.content.clone()),
+                _ => ItemAction::CopyItemText(item.id),
             });
             match copy_action {
                 Some(ItemAction::CopyImage(id)) => self.copy_image_by_id(id, ctx),
@@ -2322,7 +2383,11 @@ impl ClipboardApp {
                     self.copy_files_to_clipboard(&serialized, ctx);
                 }
                 Some(ItemAction::CopySecret(secret)) => self.copy_secret_to_clipboard(&secret, ctx),
-                Some(ItemAction::CopyText(text)) => self.copy_text_to_clipboard(&text, ctx),
+                Some(ItemAction::CopyItemText(id)) => {
+                    if let Some(item) = self.items.iter().find(|i| i.id == id).cloned() {
+                        self.copy_item_text_to_clipboard(&item, ctx);
+                    }
+                }
                 _ => {}
             }
         }

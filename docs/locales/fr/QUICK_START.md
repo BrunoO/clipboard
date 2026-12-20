@@ -7,7 +7,7 @@ Bienvenue ! CipherClipboard mémorise discrètement tout ce que vous copiez afin
 1. Copiez du texte, un lien, un extrait de code, une couleur ou une image dans n'importe quelle application.
 2. Ouvrez CipherClipboard. L'élément copié apparaît en haut de la liste.
 3. Utilisez la barre de recherche pour retrouver un ancien élément. Les mots séparés par des espaces doivent tous correspondre (contenu, libellés, notes et application source, par exemple `chrome facture`), et les `"expressions entre guillemets"` recherchent le texte exact. Les onglets filtrent par type : **Texte**, **Liens**, **Code**, **Couleurs**, **Images** et **Épinglés**.
-4. Sélectionnez un élément ou cliquez sur **Copier** pour le remettre dans le presse-papiers, puis collez-le dans votre application.
+4. Sélectionnez un élément ou cliquez sur **Copier** pour le remettre dans le presse-papiers, puis collez-le dans votre application. Les éléments marqués **Formaté** conservent leur mise en forme d'origine dans les applications de texte riche ; `Shift+Entrée` copie toujours en texte brut (vous pouvez désactiver la mise en forme dans **Paramètres → Général → Comportement**).
 
 CipherClipboard fonctionne en arrière-plan. Utilisez le raccourci **Afficher / masquer la fenêtre** : `⌘⇧V` sur macOS ou `Ctrl+Shift+V` sur Windows/Linux. Vous pouvez modifier ou désactiver les raccourcis dans **Paramètres → Raccourcis**, et activer **Lancer au démarrage** dans **Paramètres → Général**. Consultez la carte épinglée **Raccourcis clavier** pour la liste complète.
 

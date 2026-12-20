@@ -388,7 +388,7 @@ impl ClipboardApp {
             ItemKind::Image => ItemAction::CopyImage(item.id),
             ItemKind::Secret => ItemAction::CopySecret(item.content.clone()),
             ItemKind::Files => ItemAction::CopyFiles(item.content.clone()),
-            _ => ItemAction::CopyText(item.content.clone()),
+            _ => ItemAction::CopyItemText(item.id),
         }
     }
 

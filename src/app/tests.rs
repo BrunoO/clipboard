@@ -851,12 +851,12 @@ fn test_multi_term_and_search_with_quoted_phrases_and_secret_privacy() {
     };
     let id1 = app
         .db
-        .insert_with_excel_source("Invoice #42 total due", false, Some(&chrome))
+        .insert_with_excel_source("Invoice #42 total due", false, Some(&chrome), None)
         .unwrap()
         .unwrap();
     let _id2 = app
         .db
-        .insert_with_excel_source("Invoice #99 paid", false, Some(&safari))
+        .insert_with_excel_source("Invoice #99 paid", false, Some(&safari), None)
         .unwrap()
         .unwrap();
     let secret_id = app.db.insert("ghp_secret_invoice_token").unwrap().unwrap();
@@ -940,6 +940,8 @@ fn test_settings_section_quick_filter_matches_topics() {
 
     assert!(SettingsSection::General.matches_filter(""));
     assert!(SettingsSection::General.matches_filter("minimal"));
+    assert!(SettingsSection::General.matches_filter("formatting"));
+    assert!(SettingsSection::General.matches_filter("rtf html"));
     assert!(SettingsSection::Shortcuts.matches_filter("hotkey"));
     assert!(SettingsSection::Security.matches_filter("ocr"));
     assert!(SettingsSection::Security.matches_filter("ditto"));

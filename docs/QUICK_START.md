@@ -13,7 +13,9 @@ and reuse them later. Your history is stored in an encrypted local vault.
    The tabs narrow the list to types such as **Text**, **Links**, **Code**,
    **Colors**, **Images**, and **Pinned**.
 4. Select an item or use its **Copy** button to put it back on the clipboard.
-   Paste it into the app you are working in.
+   Paste it into the app you are working in. Items marked **Formatted** keep
+   their original styling in rich-text apps; `Shift+Enter` always copies plain
+   text (you can turn formatting off in **Settings → General → Behavior**).
 
 CipherClipboard runs in the background. Use the **Toggle Window** shortcut to
 show or hide it: `⌘⇧V` on macOS, or `Ctrl+Shift+V` on Windows/Linux. You can

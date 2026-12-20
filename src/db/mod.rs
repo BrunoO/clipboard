@@ -31,6 +31,10 @@ pub(crate) fn is_valid_url(text: &str) -> bool {
 
 /// Represents a single clipboard record in history.
 #[derive(Default, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "history row flags mirror independent persisted columns"
+)]
 pub(crate) struct ClipboardItem {
     pub(crate) id: i64,
     pub(crate) kind: ItemKind,
@@ -55,6 +59,9 @@ pub(crate) struct ClipboardItem {
     pub(crate) source_app: Option<String>,
     /// Stable source identifier (bundle id / exe basename / `WM_CLASS`).
     pub(crate) source_app_id: Option<String>,
+    /// Whether RTF and/or HTML representations were captured alongside the plain
+    /// text (metadata only; the blobs are fetched on demand at copy time).
+    pub(crate) has_formatted_text: bool,
 }
 
 impl fmt::Debug for ClipboardItem {
@@ -85,6 +92,7 @@ impl fmt::Debug for ClipboardItem {
             .field("qr_payloads", &qr_summary)
             .field("source_app", &self.source_app)
             .field("source_app_id", &self.source_app_id)
+            .field("has_formatted_text", &self.has_formatted_text)
             .finish()
     }
 }
@@ -228,6 +236,8 @@ pub(crate) struct DeletedItemSnapshot {
     pub(crate) indexed_at: Option<String>,
     pub(crate) source_app: Option<String>,
     pub(crate) source_app_id: Option<String>,
+    pub(crate) content_rtf: Option<Vec<u8>>,
+    pub(crate) content_html: Option<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -525,6 +535,8 @@ impl Database {
             "ALTER TABLE clipboard_history ADD COLUMN indexed_at TEXT",
             "ALTER TABLE clipboard_history ADD COLUMN source_app TEXT",
             "ALTER TABLE clipboard_history ADD COLUMN source_app_id TEXT",
+            "ALTER TABLE clipboard_history ADD COLUMN content_rtf BLOB",
+            "ALTER TABLE clipboard_history ADD COLUMN content_html BLOB",
         ] {
             if let Err(e) = conn.execute(sql, []) {
                 if !is_duplicate_column_error(&e) {
@@ -761,6 +773,8 @@ impl Database {
                      + COALESCE(LENGTH(image_data), 0)
                      + COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
                      + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
+                     + COALESCE(LENGTH(content_rtf), 0)
+                     + COALESCE(LENGTH(content_html), 0)
                  ), 0)
                  FROM clipboard_history
                  WHERE is_pinned = 0",
@@ -780,6 +794,8 @@ impl Database {
                  + COALESCE(LENGTH(image_data), 0)
                  + COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
                  + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
+                 + COALESCE(LENGTH(content_rtf), 0)
+                 + COALESCE(LENGTH(content_html), 0)
              FROM clipboard_history
              WHERE is_pinned = 0
              ORDER BY id DESC",
@@ -935,7 +951,7 @@ impl Database {
         content: &str,
         is_excel: bool,
     ) -> Result<Option<i64>, rusqlite::Error> {
-        self.insert_with_excel_source(content, is_excel, None)
+        self.insert_with_excel_source(content, is_excel, None, None)
     }
 
     /// Inserts a new text clipboard entry, recording the best-effort source application.
@@ -950,10 +966,18 @@ impl Database {
         content: &str,
         is_excel: bool,
         source: Option<&crate::platform::SourceApp>,
+        formats: Option<&crate::platform::ClipboardFormats>,
     ) -> Result<Option<i64>, rusqlite::Error> {
         // Run CPU-bound classification (secret/URL/color/code heuristics) before
         // acquiring the database mutex so UI reads are not blocked.
         let kind_str = self.classify_text_kind(content);
+        // Formatted representations are never persisted for secret-classified text:
+        // markup can carry content invisible in the plain text, so the drop is
+        // authoritative here regardless of what the caller captured.
+        let (rtf, html) = match (kind_str, formats) {
+            ("secret", _) | (_, None) => (None, None),
+            (_, Some(formats)) => (formats.rtf.as_deref(), formats.html.as_deref()),
+        };
         let (now, max_limit) = self.insert_context();
 
         let mut conn = self.lock_conn();
@@ -983,8 +1007,8 @@ impl Database {
         let (label, notes, is_pinned) = existing.unwrap_or((None, None, false));
         tx.execute(
             "INSERT INTO clipboard_history (kind, content, created_at, label, notes, is_pinned, is_excel,
-                                            source_app, source_app_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                            source_app, source_app_id, content_rtf, content_html)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 kind_str,
                 content,
@@ -994,7 +1018,9 @@ impl Database {
                 i64::from(is_pinned),
                 i64::from(is_excel),
                 source.map(|s| s.name.as_str()),
-                source.map(|s| s.id.as_str())
+                source.map(|s| s.id.as_str()),
+                rtf,
+                html
             ],
         )?;
 
@@ -1193,6 +1219,8 @@ impl Database {
                  + COALESCE(LENGTH(image_data), 0)
                  + COALESCE(LENGTH(CAST(ocr_text AS BLOB)), 0)
                  + COALESCE(LENGTH(CAST(qr_payloads AS BLOB)), 0)
+                 + COALESCE(LENGTH(content_rtf), 0)
+                 + COALESCE(LENGTH(content_html), 0)
              ), 0)
              FROM clipboard_history
              WHERE is_pinned = 0",
@@ -1602,6 +1630,7 @@ struct RawRecentRow {
     qr_payloads: Option<String>,
     source_app: Option<String>,
     source_app_id: Option<String>,
+    has_formatted_text: bool,
 }
 
 impl Database {
@@ -1632,7 +1661,8 @@ impl Database {
         if let Some(pattern) = search_pattern {
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads, source_app, source_app_id
+                        ocr_text, qr_payloads, source_app, source_app_id,
+                        (content_rtf IS NOT NULL OR content_html IS NOT NULL)
                  FROM clipboard_history
                  WHERE (
                      CASE WHEN kind = 'secret' THEN
@@ -1660,7 +1690,8 @@ impl Database {
         } else {
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads, source_app, source_app_id
+                        ocr_text, qr_payloads, source_app, source_app_id,
+                        (content_rtf IS NOT NULL OR content_html IS NOT NULL)
                  FROM clipboard_history
                  WHERE is_pinned = 1
                     OR id IN (
@@ -1760,6 +1791,7 @@ impl Database {
                     qr_payloads,
                     source_app: r.source_app,
                     source_app_id: r.source_app_id,
+                    has_formatted_text: r.has_formatted_text,
                 }
             })
             .collect()
@@ -1850,7 +1882,8 @@ impl Database {
             let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads, source_app, source_app_id
+                        ocr_text, qr_payloads, source_app, source_app_id,
+                        (content_rtf IS NOT NULL OR content_html IS NOT NULL)
                  FROM clipboard_history
                  WHERE id > ?1
                  ORDER BY id DESC LIMIT ?2",
@@ -1883,6 +1916,33 @@ impl Database {
         }
     }
 
+    /// Loads the stored RTF/HTML representations for a single entry, if any.
+    /// Blobs are fetched on demand at copy time so list rendering never drags them.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if the query fails; a missing id or an
+    /// entry without formats yields `Ok(None)`.
+    pub(crate) fn formatted_text_for_item(
+        &self,
+        id: i64,
+    ) -> Result<Option<crate::platform::ClipboardFormats>> {
+        let conn = self.lock_conn();
+        match conn.query_row(
+            "SELECT content_rtf, content_html FROM clipboard_history WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(crate::platform::ClipboardFormats {
+                    rtf: row.get(0)?,
+                    html: row.get(1)?,
+                })
+            },
+        ) {
+            Ok(formats) if !formats.is_empty() => Ok(Some(formats)),
+            Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Loads a single history entry by id, if it still exists.
     ///
     /// # Errors
@@ -1896,7 +1956,8 @@ impl Database {
             let conn = self.lock_conn();
             let mut stmt = conn.prepare(
                 "SELECT id, kind, content, width, height, created_at, label, notes, is_pinned, is_excel,
-                        ocr_text, qr_payloads, source_app, source_app_id
+                        ocr_text, qr_payloads, source_app, source_app_id,
+                        (content_rtf IS NOT NULL OR content_html IS NOT NULL)
                  FROM clipboard_history
                  WHERE id = ?1",
             )?;
@@ -1925,6 +1986,7 @@ impl Database {
             qr_payloads: row.get(11)?,
             source_app: row.get(12)?,
             source_app_id: row.get(13)?,
+            has_formatted_text: row.get::<_, i64>(14).unwrap_or(0) != 0,
         })
     }
 
@@ -2282,10 +2344,22 @@ impl Database {
             "text"
         };
 
-        conn.execute(
-            "UPDATE clipboard_history SET kind = ?1 WHERE id = ?2",
-            params![new_kind, id],
-        )?;
+        if is_secret {
+            // Secrets never retain RTF/HTML representations (which can carry hidden links,
+            // comments, or styled markup). With `PRAGMA secure_delete = ON`, setting the
+            // columns to `NULL` overwrites their SQLite pages on disk.
+            conn.execute(
+                "UPDATE clipboard_history
+                 SET kind = ?1, content_rtf = NULL, content_html = NULL
+                 WHERE id = ?2",
+                params![new_kind, id],
+            )?;
+        } else {
+            conn.execute(
+                "UPDATE clipboard_history SET kind = ?1 WHERE id = ?2",
+                params![new_kind, id],
+            )?;
+        }
         Ok(())
     }
 
@@ -2419,7 +2493,7 @@ impl Database {
             .query_row(
                 "SELECT id, kind, content, image_data, width, height, created_at, label, notes, \
                  is_pinned, is_excel, ocr_text, qr_payloads, index_state, index_version, \
-                 index_failures, indexed_at, source_app, source_app_id \
+                 index_failures, indexed_at, source_app, source_app_id, content_rtf, content_html \
                  FROM clipboard_history WHERE id = ?1",
                 params![id],
                 |row| {
@@ -2443,6 +2517,8 @@ impl Database {
                         indexed_at: row.get(16)?,
                         source_app: row.get(17)?,
                         source_app_id: row.get(18)?,
+                        content_rtf: row.get(19)?,
+                        content_html: row.get(20)?,
                     })
                 },
             )
@@ -2464,8 +2540,8 @@ impl Database {
             "INSERT OR REPLACE INTO clipboard_history \
              (id, kind, content, image_data, width, height, created_at, label, notes, \
               is_pinned, is_excel, ocr_text, qr_payloads, index_state, index_version, \
-              index_failures, indexed_at, source_app, source_app_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+              index_failures, indexed_at, source_app, source_app_id, content_rtf, content_html) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params![
                 snap.id,
                 snap.kind,
@@ -2486,6 +2562,8 @@ impl Database {
                 snap.indexed_at,
                 snap.source_app,
                 snap.source_app_id,
+                snap.content_rtf,
+                snap.content_html,
             ],
         )?;
         Ok(())

@@ -65,6 +65,16 @@ impl ClipboardApp {
             );
 
             ui.separator();
+            changed |= Self::settings_toggle_row(
+                ui,
+                is_dark,
+                &s.preserve_formatting_label,
+                &s.preserve_formatting_desc,
+                &mut self.settings.preserve_formatting,
+                reduce_motion_val,
+            );
+
+            ui.separator();
             let reduce_motion_for_anim = reduce_motion_val;
             changed |= Self::settings_toggle_row(
                 ui,

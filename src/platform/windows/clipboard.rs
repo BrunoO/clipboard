@@ -26,6 +26,8 @@ const CF_DIBV5: u32 = 17;
 const CF_UNICODETEXT: u32 = 13;
 const OPEN_CLIPBOARD_RETRIES: usize = 15;
 const OPEN_CLIPBOARD_RETRY_DELAY_MS: u64 = 15;
+static RTF_CLIPBOARD_FORMAT: AtomicU32 = AtomicU32::new(0);
+static HTML_CLIPBOARD_FORMAT: AtomicU32 = AtomicU32::new(0);
 
 fn cached_clipboard_format(cache: &AtomicU32, name: &str) -> u32 {
     let id = cache.load(Ordering::Relaxed);
@@ -201,7 +203,56 @@ unsafe fn read_cf_unicodetext_while_open() -> crate::platform::ClipboardTextRead
     }
     let _ = GlobalUnlock(hmem);
 
-    crate::platform::ClipboardTextRead::Text(String::from_utf16_lossy(&utf16))
+    // Same open-clipboard snapshot: capture RTF/HTML representations verbatim so a
+    // later copy can re-publish them. Each format degrades independently.
+    let rtf_id = cached_clipboard_format(&RTF_CLIPBOARD_FORMAT, "Rich Text Format");
+    let html_id = cached_clipboard_format(&HTML_CLIPBOARD_FORMAT, "HTML Format");
+    let formats = crate::platform::ClipboardFormats {
+        rtf: read_registered_format_while_open(rtf_id),
+        html: read_registered_format_while_open(html_id),
+    };
+
+    crate::platform::ClipboardTextRead::Text {
+        text: String::from_utf16_lossy(&utf16),
+        formats,
+    }
+}
+
+/// Copies one registered clipboard format's bytes while the clipboard is open,
+/// enforcing the formatted-bytes cap from `GlobalSize` before locking.
+///
+/// # Safety
+/// Caller must hold the Win32 clipboard open via `OpenClipboard`.
+unsafe fn read_registered_format_while_open(format_id: u32) -> Option<Vec<u8>> {
+    if format_id == 0 {
+        return None;
+    }
+    let hmem = GetClipboardData(format_id);
+    if hmem.is_null() {
+        return None;
+    }
+    let byte_len = GlobalSize(hmem);
+    if byte_len == 0 {
+        return None;
+    }
+    if byte_len > crate::platform::MAX_FORMATTED_BYTES {
+        crate::logging::log_message(
+            "INFO",
+            &format!(
+                "Clipboard format {format_id} GlobalSize exceeded cap ({byte_len} bytes); skipping formatted capture"
+            ),
+        );
+        return None;
+    }
+    let ptr = GlobalLock(hmem).cast::<u8>();
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `byte_len` came from `GlobalSize` on this locked handle and was
+    // cap-checked above; the slice is copied out before unlocking.
+    let bytes = std::slice::from_raw_parts(ptr, byte_len).to_vec();
+    let _ = GlobalUnlock(hmem);
+    Some(bytes)
 }
 
 /// Logs a single metadata-only snapshot (owner PID, total format count, and standard format
@@ -315,6 +366,113 @@ pub(in crate::platform) fn write_clipboard_text(text: &str) -> Result<(), String
             let _ = GlobalFree(hmem);
         }
         write_result
+    }
+}
+
+/// Publishes plain text plus RTF/HTML representations in one clipboard session,
+/// using the app's real window as owner (same rationale as [`write_clipboard_text`]).
+/// Allocations are populated before opening the clipboard; on failure the caller
+/// (`clipboard_ops`) falls back to a plain-only rewrite.
+pub(in crate::platform) fn write_clipboard_text_formatted(
+    text: &str,
+    formats: &crate::platform::ClipboardFormats,
+) -> Result<(), String> {
+    let rtf_id = cached_clipboard_format(&RTF_CLIPBOARD_FORMAT, "Rich Text Format");
+    let html_id = cached_clipboard_format(&HTML_CLIPBOARD_FORMAT, "HTML Format");
+
+    let text_payload = zeroize::Zeroizing::new(
+        text.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>(),
+    );
+    let text_bytes: &[u8] = unsafe {
+        std::slice::from_raw_parts(
+            text_payload.as_ptr().cast::<u8>(),
+            text_payload.len() * std::mem::size_of::<u16>(),
+        )
+    };
+
+    // SAFETY: `alloc_clipboard_global` copies bytes into fresh GMEM_MOVEABLE
+    // blocks; ownership transfers only on successful `SetClipboardData` below.
+    unsafe {
+        let text_hmem = alloc_clipboard_global(text_bytes)?;
+        let rtf_hmem = match &formats.rtf {
+            Some(bytes) if rtf_id != 0 => match alloc_clipboard_global(bytes) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    let _ = GlobalFree(text_hmem);
+                    return Err(e);
+                }
+            },
+            _ => None,
+        };
+        let html_hmem = match &formats.html {
+            Some(bytes) if html_id != 0 => match alloc_clipboard_global(bytes) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    let _ = GlobalFree(text_hmem);
+                    if let Some(h) = rtf_hmem {
+                        let _ = GlobalFree(h);
+                    }
+                    return Err(e);
+                }
+            },
+            _ => None,
+        };
+
+        if let Err(err) = open_clipboard_with_owner("write_clipboard_text_formatted") {
+            let _ = GlobalFree(text_hmem);
+            if let Some(h) = rtf_hmem {
+                let _ = GlobalFree(h);
+            }
+            if let Some(h) = html_hmem {
+                let _ = GlobalFree(h);
+            }
+            return Err(err);
+        }
+
+        let mut result = Ok(());
+        let mut transferred: Vec<*mut std::ffi::c_void> = Vec::new();
+        if EmptyClipboard() == 0 {
+            let code = GetLastError();
+            crate::logging::log_message(
+                "WARN",
+                &format!("EmptyClipboard failed during formatted write (Win32 error {code})"),
+            );
+            result = Err("Failed to clear Windows clipboard.".to_string());
+        } else {
+            let mut publish = |format: u32, hmem: *mut std::ffi::c_void| {
+                if result.is_ok() {
+                    if SetClipboardData(format, hmem).is_null() {
+                        let code = GetLastError();
+                        crate::logging::log_message(
+                            "WARN",
+                            &format!(
+                                "SetClipboardData({format}) failed during formatted write (Win32 error {code})"
+                            ),
+                        );
+                        result =
+                            Err("Failed to write formatted text to Windows clipboard.".to_string());
+                    } else {
+                        transferred.push(hmem);
+                    }
+                }
+            };
+            publish(CF_UNICODETEXT, text_hmem);
+            if let Some(h) = rtf_hmem {
+                publish(rtf_id, h);
+            }
+            if let Some(h) = html_hmem {
+                publish(html_id, h);
+            }
+        }
+        let _ = CloseClipboard();
+        for h in [Some(text_hmem), rtf_hmem, html_hmem].into_iter().flatten() {
+            if !transferred.contains(&h) {
+                let _ = GlobalFree(h);
+            }
+        }
+        result
     }
 }
 

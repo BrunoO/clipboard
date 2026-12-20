@@ -344,9 +344,9 @@ pub(crate) use clipboard_ops::{
     concealed_marker_limitation, concealed_marker_support, in_self_clipboard_write_settle_window,
     is_clipboard_excel, log_clipboard_unhandled_diagnostics, mark_clipboard_concealed,
     rdp_concealed_exemption_supported, read_clipboard_files, read_clipboard_text,
-    record_self_clipboard_write, write_clipboard_files, write_clipboard_image,
-    write_clipboard_text, ClipboardFilesRead, ClipboardTextRead, ConcealedCheck,
-    ConcealedMarkerSupport,
+    record_self_clipboard_write, sanitize_formats, write_clipboard_files, write_clipboard_image,
+    write_clipboard_text, write_clipboard_text_formatted, ClipboardFilesRead, ClipboardFormats,
+    ClipboardTextRead, ConcealedCheck, ConcealedMarkerSupport, MAX_FORMATTED_BYTES,
 };
 #[allow(unused_imports)]
 pub(crate) use drag::{

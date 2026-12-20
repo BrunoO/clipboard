@@ -16,8 +16,8 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationDidBecomeActiveNotification,
     NSApplicationDidUnhideNotification, NSDraggingItem, NSEvent, NSEventModifierFlags, NSEventType,
-    NSFilePromiseProvider, NSImage, NSPasteboard, NSRunningApplication, NSView, NSWindow,
-    NSWorkspace,
+    NSFilePromiseProvider, NSImage, NSPasteboard, NSPasteboardItem, NSRunningApplication, NSView,
+    NSWindow, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, NSArray, NSData, NSDictionary, NSError, NSNotification, NSNotificationCenter,
@@ -593,6 +593,87 @@ pub(super) fn write_clipboard_files(file_urls: &[String]) -> Result<(), String> 
             Ok(())
         } else {
             Err("Failed to write file references to the macOS pasteboard.".to_string())
+        }
+    })
+}
+
+/// Reads the RTF/HTML representations from the first pasteboard item, enforcing
+/// `MAX_FORMATTED_BYTES` from the `NSData` length before copying any bytes out.
+/// Payloads are returned verbatim (opaque passthrough; never parsed here).
+pub(super) fn read_clipboard_formats() -> super::ClipboardFormats {
+    autoreleasepool(|_| {
+        let empty = super::ClipboardFormats::default();
+        let Some(pasteboard) = general_pasteboard() else {
+            return empty;
+        };
+        // SAFETY: `-[NSPasteboard pasteboardItems]` returns the current snapshot items.
+        let items: Option<Retained<NSArray<AnyObject>>> =
+            unsafe { msg_send![&*pasteboard, pasteboardItems] };
+        let Some(items) = items else {
+            return empty;
+        };
+        let Some(item) = items.firstObject() else {
+            return empty;
+        };
+
+        let read_type = |uti: &NSString| -> Option<Vec<u8>> {
+            // SAFETY: `-[NSPasteboardItem dataForType:]` returns `NSData * _Nullable`
+            // for the requested type on this snapshot item.
+            let data: Option<Retained<NSData>> = unsafe { msg_send![&*item, dataForType: uti] };
+            let data = data?;
+            // SAFETY: `length`/`bytes` are standard NSData accessors; the returned
+            // pointer is valid for `length` bytes while `data` is retained.
+            let len: usize = unsafe { msg_send![&*data, length] };
+            if len == 0 || len > super::MAX_FORMATTED_BYTES {
+                return None;
+            }
+            let ptr: *const u8 = unsafe { msg_send![&*data, bytes] };
+            if ptr.is_null() {
+                return None;
+            }
+            Some(unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec())
+        };
+
+        super::ClipboardFormats {
+            rtf: read_type(ns_string!("public.rtf")),
+            html: read_type(ns_string!("public.html")),
+        }
+    })
+}
+
+/// Publishes plain text plus any RTF/HTML representations as one pasteboard item
+/// so receiving apps can pick the richest representation they accept.
+pub(super) fn write_clipboard_text_formatted(
+    text: &str,
+    formats: &super::ClipboardFormats,
+) -> Result<(), String> {
+    autoreleasepool(|_| {
+        let pasteboard =
+            general_pasteboard().ok_or_else(|| "System pasteboard is unavailable.".to_string())?;
+
+        // SAFETY: `+[NSPasteboardItem new]` returns an owned item conforming to
+        // NSPasteboardWriting; setters below are standard AppKit accessors.
+        let item: Retained<NSPasteboardItem> = unsafe { msg_send![NSPasteboardItem::class(), new] };
+        let ns_text = NSString::from_str(text);
+        item.setString_forType(&ns_text, ns_string!("public.utf8-plain-text"));
+        if let Some(rtf) = &formats.rtf {
+            let data = NSData::with_bytes(rtf);
+            item.setData_forType(&data, ns_string!("public.rtf"));
+        }
+        if let Some(html) = &formats.html {
+            let data = NSData::with_bytes(html);
+            item.setData_forType(&data, ns_string!("public.html"));
+        }
+
+        pasteboard.clearContents();
+        let objects = NSArray::from_retained_slice(&[item]);
+        // SAFETY: `objects` is a valid `NSArray<NSPasteboardItem *>` whose items
+        // conform to `NSPasteboardWriting`; AppKit publishes all declared types.
+        let ok: bool = unsafe { msg_send![&*pasteboard, writeObjects: &*objects] };
+        if ok {
+            Ok(())
+        } else {
+            Err("Failed to write formatted text to the macOS pasteboard.".to_string())
         }
     })
 }

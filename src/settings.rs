@@ -848,6 +848,9 @@ pub(crate) struct AppSettings {
     pub(crate) restore_focus: bool,
     #[serde(default = "default_auto_paste")]
     pub(crate) auto_paste: bool,
+    /// Re-publish captured RTF/HTML representations when copying an item.
+    #[serde(default = "default_preserve_formatting")]
+    pub(crate) preserve_formatting: bool,
     #[serde(default = "default_ignore_concealed")]
     pub(crate) ignore_concealed: bool,
     /// Allow capturing clipboard items from Remote Desktop / VDI clients even when
@@ -915,6 +918,10 @@ const fn default_restore_focus() -> bool {
 }
 
 const fn default_auto_paste() -> bool {
+    true
+}
+
+const fn default_preserve_formatting() -> bool {
     true
 }
 
@@ -991,6 +998,7 @@ impl Default for AppSettings {
             minimize_to_taskbar: default_minimize_to_taskbar(),
             restore_focus: true,
             auto_paste: true,
+            preserve_formatting: true,
             auto_paste_delay_ms: 120,
             ignore_concealed: true,
             allow_rdp_concealed: true,
@@ -1497,6 +1505,31 @@ mod tests {
         let parsed_tray_only: AppSettings =
             serde_json::from_str(tray_only_json).expect("Tray-only JSON should deserialize");
         assert!(!parsed_tray_only.minimize_to_taskbar);
+    }
+
+    #[test]
+    fn test_preserve_formatting_default_and_legacy_fallback() {
+        assert!(AppSettings::default().preserve_formatting);
+
+        // Legacy JSON without preserve_formatting must deserialize to true.
+        let legacy_json = r#"{
+            "hotkey": "Universal",
+            "hide_on_copy": true,
+            "max_history": 100
+        }"#;
+        let parsed: AppSettings =
+            serde_json::from_str(legacy_json).expect("Legacy JSON should deserialize");
+        assert!(parsed.preserve_formatting);
+
+        let modern_json = r#"{
+            "hotkey": "Universal",
+            "hide_on_copy": true,
+            "max_history": 100,
+            "preserve_formatting": false
+        }"#;
+        let parsed_modern: AppSettings =
+            serde_json::from_str(modern_json).expect("Modern JSON should deserialize");
+        assert!(!parsed_modern.preserve_formatting);
     }
 
     #[test]

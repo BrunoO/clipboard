@@ -111,8 +111,8 @@ impl SettingsGroup {
             return true;
         }
         let tr = crate::i18n::current();
-        let haystacks: [&str; 6] = match self {
-            Self::Appearance => [
+        let haystacks: &[&str] = match self {
+            Self::Appearance => &[
                 self.section().label(),
                 &tr.settings_appearance.title,
                 &tr.settings_appearance.theme_label,
@@ -120,15 +120,17 @@ impl SettingsGroup {
                 &tr.settings_appearance.ui_mode_label,
                 "theme dark light system language minimal full compact invisibles whitespace font weight semibold zoom scale graisse police",
             ],
-            Self::Behavior => [
+            Self::Behavior => &[
                 self.section().label(),
                 &tr.settings.behavior_title,
                 &tr.settings.auto_paste_label,
+                &tr.settings.preserve_formatting_label,
+                &tr.settings.preserve_formatting_desc,
                 &tr.settings.restore_focus_label,
                 &tr.settings.autostart_label,
-                "auto-paste focus restore autostart startup login tray taskbar behavior",
+                "auto-paste focus restore autostart startup login tray taskbar behavior formatting formatted rtf html rich text plain",
             ],
-            Self::Hotkeys => [
+            Self::Hotkeys => &[
                 self.section().label(),
                 &tr.settings.shortcuts_title,
                 &tr.settings.toggle_window_label,
@@ -136,7 +138,7 @@ impl SettingsGroup {
                 &tr.settings.quick_transform_label,
                 "hotkey shortcut toggle paste next stack lifo fifo quick transform",
             ],
-            Self::Security => [
+            Self::Security => &[
                 self.section().label(),
                 &tr.settings.security_title,
                 &tr.settings.vault_limit_label,
@@ -144,36 +146,28 @@ impl SettingsGroup {
                 &tr.settings.vault_storage_title,
                 "vault security encryption sqlcipher keyring secret mask ocr qr storage budget backup restore ditto clear source app",
             ],
-            Self::Scripts => [
+            Self::Scripts => &[
                 self.section().label(),
                 &tr.settings.scripts_title,
                 &tr.settings.scripts_desc,
-                "",
-                "",
                 "developer rhai script custom transform folder reload",
             ],
-            Self::ShellHistory => [
+            Self::ShellHistory => &[
                 self.section().label(),
                 &tr.settings.shell_history_title,
                 &tr.settings.shell_history_desc,
-                "",
-                "",
                 "shell history zsh bash powershell terminal pin command",
             ],
-            Self::Logging => [
+            Self::Logging => &[
                 self.section().label(),
                 &tr.settings.diagnostics_title,
                 &tr.settings.log_file_path,
-                "",
-                "",
                 "diagnostics log logging debug file folder",
             ],
-            Self::About => [
+            Self::About => &[
                 self.section().label(),
                 &tr.settings.about_title,
                 &tr.changelog.title,
-                "",
-                "",
                 "about version changelog release notes github support",
             ],
         };

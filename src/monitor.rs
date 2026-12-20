@@ -322,8 +322,8 @@ fn poll_clipboard_text(
     ctx: &egui::Context,
     state: &mut MonitorState,
 ) -> PollOutcome {
-    let text = match crate::platform::read_clipboard_text(clipboard) {
-        crate::platform::ClipboardTextRead::Text(text) => text,
+    let (text, formats) = match crate::platform::read_clipboard_text(clipboard) {
+        crate::platform::ClipboardTextRead::Text { text, formats } => (text, formats),
         crate::platform::ClipboardTextRead::Occupied => return PollOutcome::Occupied,
         crate::platform::ClipboardTextRead::NotAvailable => return PollOutcome::NotAvailable,
     };
@@ -364,7 +364,8 @@ fn poll_clipboard_text(
 
     let is_excel = crate::platform::is_clipboard_excel();
     let source = capture_source_app(db);
-    match db.insert_with_excel_source(&text, is_excel, source.as_ref()) {
+    let formats = crate::platform::sanitize_formats(formats);
+    match db.insert_with_excel_source(&text, is_excel, source.as_ref(), Some(&formats)) {
         Ok(Some(id)) => {
             state.last_captured_id = Some(id);
             log_captured_text(id, &text);
