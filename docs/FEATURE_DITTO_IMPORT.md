@@ -72,7 +72,7 @@ CREATE TABLE Data(
 4. **`CF_DIB` / `CF_DIBV5`** *(included in Phase 1 — how Ditto stores most screenshots)*: Raw Windows DIB without the 14-byte `BITMAPFILEHEADER`. Validate header dimensions against `MAX_IMAGE_PIXELS`, prepend a 14-byte BMP header, decode with `image`'s `bmp` feature (0 new transitive crates), and re-encode to lossless PNG → `ItemKind::Image`.
 5. **`CF_HDROP`** *(Phase 2)*: Windows file list → `ItemKind::Files` (`file://` URLs).
 
-*(Rich/proprietary formats such as `CF_RTF` and `HTML Format` are intentionally ignored; CipherClipboard stores clean text, images, and file references.)*
+*(`Rich Text Format` and `HTML Format` payloads are imported as supplementary formatted-text representations for text clips — capped at 2 MiB each, validated, and never stored for secret-classified clips. Other rich/proprietary formats remain ignored.)*
 
 ---
 

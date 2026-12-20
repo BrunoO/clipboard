@@ -1,6 +1,6 @@
 # Formatted Text Preservation (RTF/HTML) — Specification
 
-> **Status:** Phase 1 implemented (2026-12-20) — capture, opaque storage, formatted publish on window copies, `preserve_formatting` setting, and the `Formatted` badge on macOS & Windows; Linux remains plain-text. Phase 2 (Paste Next formats, drag-out formats, Ditto-import RTF/HTML) and Phase 3 (Linux targets, optional Quick Look rich preview) are not yet implemented. See [`IMPLEMENTATION_PLAN_FORMATTED_TEXT.md`](IMPLEMENTATION_PLAN_FORMATTED_TEXT.md).
+> **Status:** Phases 1–2 implemented (2026-12-20) — capture, opaque storage, formatted publish on window copies, `preserve_formatting` setting, and the `Formatted` badge on macOS & Windows; plus Paste Next/Form Mode formats (concealed payloads always drop formats), drag-out RTF/HTML formats, and Ditto-import RTF/HTML blobs. Linux remains plain-text. Phase 3 (Linux targets, optional Quick Look rich preview) is not yet implemented. See [`IMPLEMENTATION_PLAN_FORMATTED_TEXT.md`](IMPLEMENTATION_PLAN_FORMATTED_TEXT.md).
 > **Related:** [`SECURITY_LESSONS.md`](SECURITY_LESSONS.md), [`MULTIPLATFORM_LESSONS.md`](MULTIPLATFORM_LESSONS.md), [`CONCURRENCY_AND_PERF_LESSONS.md`](CONCURRENCY_AND_PERF_LESSONS.md), [`FEATURE_FILE_CLIPBOARD.md`](FEATURE_FILE_CLIPBOARD.md), [`FEATURE_DITTO_IMPORT.md`](FEATURE_DITTO_IMPORT.md)
 
 ## 1. Problem and Goal
@@ -58,7 +58,7 @@ ALTER TABLE clipboard_history ADD COLUMN content_html BLOB;
 - **On-demand fetch:** `Database::formatted_text_for_item(id) -> Option<FormattedText>` where `FormattedText { rtf: Option<Vec<u8>>, html: Option<Vec<u8>> }`, called only at copy/paste time for the specific item.
 - **Insert:** `insert_with_excel_source` accepts `Option<&FormattedText>` (callers that produce text internally — secrets, Workbench saves, transforms — pass `None`). Within the insert transaction: classify first; if kind is `secret`, store `NULL` formats regardless of the argument. Duplicate promotion (delete-older + re-insert) attaches the *new* capture's formats to the new row; consecutive duplicates are ignored as today, so their formats are not refreshed in v1.
 - **Budget & backup:** blobs live in the SQLCipher file, count toward the existing byte-budget pruning, inherit `PRAGMA secure_delete = ON`, and are preserved by the file-level backup/restore flow with no extra code.
-- **Ditto import (Phase 2):** if a Ditto clip carries RTF/HTML format blobs, map them into the new columns via the existing `decode_format_blob` path; Phase 1 import remains plain-only (current documented limitation).
+- **Ditto import (Phase 2, implemented):** Ditto `Data` rows named `Rich Text Format` / `HTML Format` are decoded into the new columns for text clips (capped at 2 MiB, validated via `sanitize_formats`); secret-classified imported clips drop formats like live capture.
 
 ## 5. Platform Capture
 
@@ -106,8 +106,8 @@ App-layer wiring: the copy paths that know the item (History `Enter` copy, card 
 
 ## 9. Phasing
 
-- **Phase 1 — capture, store, publish (this spec's core):** migration + caps/validation, Windows/macOS capture in the monitor, `formatted_text_for_item`, atomic formatted publish on window copies, `preserve_formatting` setting, `• Formatted` badge, i18n (§10). Linux: plain capture/copy unchanged.
-- **Phase 2 — global paths:** extend `PasteNextPayload::Text` with optional `rtf`/`html` (construction forbids formats when `conceal: true`), outbound drag formats, Ditto import of RTF/HTML blobs.
+- **Phase 1 — capture, store, publish (implemented):** migration + caps/validation, Windows/macOS capture in the monitor, `formatted_text_for_item`, atomic formatted publish on window copies, `preserve_formatting` setting, `• Formatted` badge, i18n (§10). Linux: plain capture/copy unchanged.
+- **Phase 2 — global paths (implemented):** `PasteNextPayload::Text` carries stored `formats` (dropped by construction/executor when `conceal: true`), outbound drag advertises RTF/HTML formats on macOS & Windows, Ditto import reads `Rich Text Format` / `HTML Format` blobs (validated/capped, dropped for secret-classified clips).
 - **Phase 3 — deferred:** Linux X11/Wayland format targets; optional Quick Look rich preview (sanitized HTML subset, cached, single-item only — explicitly **not** card rendering; see §11).
 
 ## 10. Localization and Starter Cards

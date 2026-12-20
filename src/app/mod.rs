@@ -1280,14 +1280,13 @@ impl ClipboardApp {
         let _ = self.copy_item_text_with_options(item, &msg, self.settings.hide_on_copy, ctx);
     }
 
-    fn copy_item_text_with_options(
-        &mut self,
+    /// Loads stored RTF/HTML representations for an item when formatting
+    /// preservation applies (setting on, non-secret, formats present).
+    fn clipboard_formats_for_item(
+        &self,
         item: &crate::db::ClipboardItem,
-        toast: &str,
-        dismiss: bool,
-        ctx: &egui::Context,
-    ) -> bool {
-        let formats = if self.settings.preserve_formatting
+    ) -> crate::platform::ClipboardFormats {
+        if self.settings.preserve_formatting
             && item.kind != crate::db::ItemKind::Secret
             && item.has_formatted_text
         {
@@ -1298,7 +1297,17 @@ impl ClipboardApp {
                 .unwrap_or_default()
         } else {
             crate::platform::ClipboardFormats::default()
-        };
+        }
+    }
+
+    fn copy_item_text_with_options(
+        &mut self,
+        item: &crate::db::ClipboardItem,
+        toast: &str,
+        dismiss: bool,
+        ctx: &egui::Context,
+    ) -> bool {
+        let formats = self.clipboard_formats_for_item(item);
         let Some(cb) = self.ensure_clipboard_writer() else {
             self.show_warning_toast(&format!(
                 "{} {}",
@@ -1998,8 +2007,9 @@ impl ClipboardApp {
             None
         };
 
+        let formats = self.clipboard_formats_for_item(&item);
         let now = jiff::ZonedDateTime::now().datetime();
-        let payload = match crate::platform::build_drag_payload(&item, image_png, now) {
+        let payload = match crate::platform::build_drag_payload(&item, image_png, formats, now) {
             Ok(payload) => payload,
             Err(error) => {
                 self.show_error_toast(&format!(
@@ -2815,6 +2825,7 @@ impl ClipboardApp {
                 Ok(crate::platform::PasteNextPayload::Text {
                     text: zeroize::Zeroizing::new(transformed),
                     conceal: false,
+                    formats: crate::platform::ClipboardFormats::default(),
                 })
             }
             ItemKind::Image => {
@@ -2854,6 +2865,7 @@ impl ClipboardApp {
                             Ok(crate::platform::PasteNextPayload::Text {
                                 text: zeroize::Zeroizing::new(text),
                                 conceal: false,
+                                formats: crate::platform::ClipboardFormats::default(),
                             })
                         }
                     }
@@ -3018,10 +3030,15 @@ impl ClipboardApp {
                     return None;
                 }
                 let conceal = item.kind == ItemKind::Secret;
+                let formats = self.clipboard_formats_for_item(&item);
                 let text = zeroize::Zeroizing::new(item.content);
                 let secret_to_clear = conceal.then(|| text.clone());
                 Some((
-                    crate::platform::PasteNextPayload::Text { text, conceal },
+                    crate::platform::PasteNextPayload::Text {
+                        text,
+                        conceal,
+                        formats,
+                    },
                     secret_to_clear,
                 ))
             }
@@ -3085,6 +3102,7 @@ impl ClipboardApp {
                         payload: crate::platform::PasteNextPayload::Text {
                             text: zeroize::Zeroizing::new(text),
                             conceal: false,
+                            formats: crate::platform::ClipboardFormats::default(),
                         },
                         settle_ms: self.settings.auto_paste_delay_ms,
                         release_modifiers: parsed_hk.modifiers(),

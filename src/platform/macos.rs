@@ -881,12 +881,24 @@ pub(super) fn take_native_drag_ended() -> bool {
     NATIVE_DRAG_ENDED.swap(false, Ordering::AcqRel)
 }
 
-const fn pasteboard_types_for_payload(kind: super::DragPayloadKind) -> &'static [&'static str] {
-    match kind {
-        super::DragPayloadKind::Url => &["public.url", "public.utf8-plain-text"],
-        super::DragPayloadKind::Text => &["public.utf8-plain-text"],
-        super::DragPayloadKind::Image => &["public.png"],
+fn pasteboard_types_for_payload(payload: &super::DragPayload) -> Vec<&'static str> {
+    let mut types = match payload.kind {
+        super::DragPayloadKind::Url => vec!["public.url", "public.utf8-plain-text"],
+        super::DragPayloadKind::Text => vec!["public.utf8-plain-text"],
+        super::DragPayloadKind::Image => vec!["public.png"],
+    };
+    if matches!(
+        payload.kind,
+        super::DragPayloadKind::Url | super::DragPayloadKind::Text
+    ) {
+        if payload.formats.rtf.is_some() {
+            types.push("public.rtf");
+        }
+        if payload.formats.html.is_some() {
+            types.push("public.html");
+        }
     }
+    types
 }
 
 const fn promise_uti_for_payload(kind: super::DragPayloadKind) -> &'static str {
@@ -925,7 +937,7 @@ define_class!(
             let mut seen: HashSet<String> = HashSet::new();
 
             // Advertise in-memory pasteboard types FIRST so text/image/URL targets prefer them.
-            for &uti in pasteboard_types_for_payload(self.ivars().payload.kind) {
+            for uti in pasteboard_types_for_payload(&self.ivars().payload) {
                 if seen.insert(uti.to_string()) {
                     ordered.push(NSString::from_str(uti));
                 }
@@ -965,6 +977,18 @@ define_class!(
                     .png_bytes
                     .as_deref()
                     .map(|png| NSData::with_bytes(png).into_super().into_super())
+            } else if type_str == "public.rtf" {
+                payload
+                    .formats
+                    .rtf
+                    .as_deref()
+                    .map(|rtf| NSData::with_bytes(rtf).into_super().into_super())
+            } else if type_str == "public.html" {
+                payload
+                    .formats
+                    .html
+                    .as_deref()
+                    .map(|html| NSData::with_bytes(html).into_super().into_super())
             } else {
                 None
             };
@@ -1414,19 +1438,55 @@ mod tests {
         assert_eq!(*lock_or_recover(&mutex, "test-assert"), 42);
     }
 
+    fn test_drag_payload(
+        kind: super::super::DragPayloadKind,
+        formats: super::super::ClipboardFormats,
+    ) -> super::super::DragPayload {
+        super::super::DragPayload {
+            kind,
+            suggested_filename: "clipboard-test.txt".to_string(),
+            file_bytes: b"hello".to_vec(),
+            text: Some("hello".to_string()),
+            url: None,
+            png_bytes: None,
+            formats,
+        }
+    }
+
     #[test]
     fn pasteboard_type_ordering_prioritizes_in_memory_formats() {
+        let empty = super::super::ClipboardFormats::default();
         assert_eq!(
-            pasteboard_types_for_payload(super::super::DragPayloadKind::Text),
-            &["public.utf8-plain-text"]
+            pasteboard_types_for_payload(&test_drag_payload(
+                super::super::DragPayloadKind::Text,
+                empty.clone()
+            )),
+            vec!["public.utf8-plain-text"]
         );
         assert_eq!(
-            pasteboard_types_for_payload(super::super::DragPayloadKind::Url),
-            &["public.url", "public.utf8-plain-text"]
+            pasteboard_types_for_payload(&test_drag_payload(
+                super::super::DragPayloadKind::Url,
+                empty.clone()
+            )),
+            vec!["public.url", "public.utf8-plain-text"]
         );
         assert_eq!(
-            pasteboard_types_for_payload(super::super::DragPayloadKind::Image),
-            &["public.png"]
+            pasteboard_types_for_payload(&test_drag_payload(
+                super::super::DragPayloadKind::Image,
+                empty
+            )),
+            vec!["public.png"]
+        );
+        let rich = super::super::ClipboardFormats {
+            rtf: Some(br"{\rtf1 hi}".to_vec()),
+            html: Some(b"<b>hi</b>".to_vec()),
+        };
+        assert_eq!(
+            pasteboard_types_for_payload(&test_drag_payload(
+                super::super::DragPayloadKind::Text,
+                rich
+            )),
+            vec!["public.utf8-plain-text", "public.rtf", "public.html"]
         );
         assert_eq!(
             promise_uti_for_payload(super::super::DragPayloadKind::Url),
@@ -1443,6 +1503,7 @@ mod tests {
             text: Some("hello".to_string()),
             url: None,
             png_bytes: None,
+            formats: super::super::ClipboardFormats::default(),
         };
         let handle =
             std::thread::spawn(move || start_native_drag(payload, eframe::egui::Pos2::ZERO));

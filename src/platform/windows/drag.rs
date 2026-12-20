@@ -91,6 +91,16 @@ fn cf_png() -> u16 {
     cached_format(&FMT, "PNG")
 }
 
+fn cf_rtf() -> u16 {
+    static FMT: AtomicU32 = AtomicU32::new(0);
+    cached_format(&FMT, "Rich Text Format")
+}
+
+fn cf_html() -> u16 {
+    static FMT: AtomicU32 = AtomicU32::new(0);
+    cached_format(&FMT, "HTML Format")
+}
+
 fn alloc_hglobal(bytes: &[u8]) -> WinResult<HGLOBAL> {
     // SAFETY: `GlobalAlloc` + `GlobalLock` + `copy_nonoverlapping` + `GlobalUnlock`
     // copies `bytes` into a freshly allocated moveable global handle.
@@ -105,6 +115,15 @@ fn alloc_hglobal(bytes: &[u8]) -> WinResult<HGLOBAL> {
         let _ = GlobalUnlock(hglobal);
         Ok(hglobal)
     }
+}
+
+fn hglobal_stgmedium(bytes: &[u8], tymed: u32) -> WinResult<STGMEDIUM> {
+    let hglobal = alloc_hglobal(bytes)?;
+    Ok(STGMEDIUM {
+        tymed,
+        u: STGMEDIUM_0 { hGlobal: hglobal },
+        pUnkForRelease: ManuallyDrop::new(None),
+    })
 }
 
 fn utf16_nul_bytes(text: &str) -> Vec<u8> {
@@ -242,6 +261,8 @@ pub(super) struct CipherDataObject {
     cf_contents: u16,
     cf_url: u16,
     cf_png: u16,
+    cf_rtf: u16,
+    cf_html: u16,
 }
 
 impl CipherDataObject {
@@ -250,6 +271,8 @@ impl CipherDataObject {
         let cf_contents = cf_file_contents();
         let cf_url = cf_inet_url_w();
         let cf_png = cf_png();
+        let cf_rtf = cf_rtf();
+        let cf_html = cf_html();
 
         let hglobal_tymed = u32::try_from(TYMED_HGLOBAL.0).unwrap_or(1);
         let istream_tymed = u32::try_from(TYMED_ISTREAM.0).unwrap_or(4);
@@ -264,10 +287,22 @@ impl CipherDataObject {
                 if payload.text.is_some() {
                     formats.push(FormatSpec::new(CF_UNICODETEXT.0, hglobal_tymed, -1));
                 }
+                if cf_rtf != 0 && payload.formats.rtf.is_some() {
+                    formats.push(FormatSpec::new(cf_rtf, hglobal_tymed, -1));
+                }
+                if cf_html != 0 && payload.formats.html.is_some() {
+                    formats.push(FormatSpec::new(cf_html, hglobal_tymed, -1));
+                }
             }
             DragPayloadKind::Text => {
                 if payload.text.is_some() {
                     formats.push(FormatSpec::new(CF_UNICODETEXT.0, hglobal_tymed, -1));
+                }
+                if cf_rtf != 0 && payload.formats.rtf.is_some() {
+                    formats.push(FormatSpec::new(cf_rtf, hglobal_tymed, -1));
+                }
+                if cf_html != 0 && payload.formats.html.is_some() {
+                    formats.push(FormatSpec::new(cf_html, hglobal_tymed, -1));
                 }
             }
             DragPayloadKind::Image => {
@@ -292,6 +327,8 @@ impl CipherDataObject {
             cf_contents,
             cf_url,
             cf_png,
+            cf_rtf,
+            cf_html,
         }
     }
 
@@ -332,12 +369,7 @@ impl IDataObject_Impl for CipherDataObject_Impl {
                 .text
                 .as_deref()
                 .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
-            let hglobal = alloc_hglobal(&utf16_nul_bytes(text))?;
-            return Ok(STGMEDIUM {
-                tymed: hglobal_tymed,
-                u: STGMEDIUM_0 { hGlobal: hglobal },
-                pUnkForRelease: ManuallyDrop::new(None),
-            });
+            return hglobal_stgmedium(&utf16_nul_bytes(text), hglobal_tymed);
         }
 
         if self.cf_url != 0 && req.cfFormat == self.cf_url {
@@ -346,12 +378,27 @@ impl IDataObject_Impl for CipherDataObject_Impl {
                 .url
                 .as_deref()
                 .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
-            let hglobal = alloc_hglobal(&utf16_nul_bytes(url))?;
-            return Ok(STGMEDIUM {
-                tymed: hglobal_tymed,
-                u: STGMEDIUM_0 { hGlobal: hglobal },
-                pUnkForRelease: ManuallyDrop::new(None),
-            });
+            return hglobal_stgmedium(&utf16_nul_bytes(url), hglobal_tymed);
+        }
+
+        if self.cf_rtf != 0 && req.cfFormat == self.cf_rtf {
+            let rtf = self
+                .payload
+                .formats
+                .rtf
+                .as_deref()
+                .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
+            return hglobal_stgmedium(rtf, hglobal_tymed);
+        }
+
+        if self.cf_html != 0 && req.cfFormat == self.cf_html {
+            let html = self
+                .payload
+                .formats
+                .html
+                .as_deref()
+                .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
+            return hglobal_stgmedium(html, hglobal_tymed);
         }
 
         if self.cf_png != 0 && req.cfFormat == self.cf_png {
@@ -360,12 +407,7 @@ impl IDataObject_Impl for CipherDataObject_Impl {
                 .png_bytes
                 .as_deref()
                 .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
-            let hglobal = alloc_hglobal(png)?;
-            return Ok(STGMEDIUM {
-                tymed: hglobal_tymed,
-                u: STGMEDIUM_0 { hGlobal: hglobal },
-                pUnkForRelease: ManuallyDrop::new(None),
-            });
+            return hglobal_stgmedium(png, hglobal_tymed);
         }
 
         if req.cfFormat == CF_DIB.0 {
@@ -378,12 +420,7 @@ impl IDataObject_Impl for CipherDataObject_Impl {
                 })
                 .as_deref()
                 .ok_or_else(|| Error::from(DV_E_FORMATETC))?;
-            let hglobal = alloc_hglobal(dib)?;
-            return Ok(STGMEDIUM {
-                tymed: hglobal_tymed,
-                u: STGMEDIUM_0 { hGlobal: hglobal },
-                pUnkForRelease: ManuallyDrop::new(None),
-            });
+            return hglobal_stgmedium(dib, hglobal_tymed);
         }
 
         if self.cf_fgd != 0 && req.cfFormat == self.cf_fgd {

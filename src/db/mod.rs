@@ -1239,6 +1239,10 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the transaction fails.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "single-transaction batch import handles text and image branches with duplicate checks"
+    )]
     pub(crate) fn import_ditto_batch(
         &self,
         items: &[crate::ditto_import::DittoPreparedItem],
@@ -1251,7 +1255,7 @@ impl Database {
         let kinds: Vec<Option<&'static str>> = items
             .iter()
             .map(|item| match &item.payload {
-                crate::ditto_import::DittoPayload::Text(text) => {
+                crate::ditto_import::DittoPayload::Text { text, .. } => {
                     Some(self.classify_text_kind(text))
                 }
                 crate::ditto_import::DittoPayload::Image { .. } => None,
@@ -1265,7 +1269,7 @@ impl Database {
 
         for (item, kind_opt) in items.iter().zip(kinds) {
             match &item.payload {
-                crate::ditto_import::DittoPayload::Text(text) => {
+                crate::ditto_import::DittoPayload::Text { text, formats } => {
                     let exists: bool = tx.query_row(
                         "SELECT EXISTS(
                                  SELECT 1 FROM clipboard_history
@@ -1280,11 +1284,19 @@ impl Database {
                         continue;
                     }
                     let kind = kind_opt.unwrap_or("text");
+                    // Same authoritative rule as live capture: never store RTF/HTML
+                    // representations for secret-classified text.
+                    let (rtf, html) = if kind == "secret" {
+                        (None, None)
+                    } else {
+                        (formats.rtf.as_deref(), formats.html.as_deref())
+                    };
                     tx.execute(
                         "INSERT INTO clipboard_history (
-                             kind, content, created_at, label, notes, is_pinned, source_app
+                             kind, content, created_at, label, notes, is_pinned, source_app,
+                             content_rtf, content_html
                          )
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             kind,
                             text,
@@ -1293,6 +1305,8 @@ impl Database {
                             item.notes.as_deref(),
                             i64::from(item.is_pinned),
                             crate::ditto_import::DITTO_SOURCE_APP,
+                            rtf,
+                            html,
                         ],
                     )?;
                     result.imported_text += 1;

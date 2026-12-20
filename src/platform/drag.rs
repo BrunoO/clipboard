@@ -40,6 +40,8 @@ pub(crate) struct DragPayload {
     pub(crate) text: Option<String>,
     pub(crate) url: Option<String>,
     pub(crate) png_bytes: Option<Vec<u8>>,
+    /// Stored RTF/HTML representations to advertise alongside plain text drags.
+    pub(crate) formats: super::ClipboardFormats,
 }
 
 /// Outcome returned by [`start_native_drag`].
@@ -187,6 +189,7 @@ pub(crate) fn build_windows_url_shortcut(url: &url::Url) -> Result<Vec<u8>, Drag
 pub(crate) fn build_drag_payload(
     item: &crate::db::ClipboardItem,
     image_png: Option<Vec<u8>>,
+    formats: super::ClipboardFormats,
     now: jiff::civil::DateTime,
 ) -> Result<DragPayload, DragError> {
     match item.kind {
@@ -194,6 +197,9 @@ pub(crate) fn build_drag_payload(
         crate::db::ItemKind::Files => return Err(DragError::UnsupportedKind),
         _ => {}
     }
+    // Secrets never reach this point; still sanitize defensively so malformed or
+    // oversized blobs are never advertised to drag targets.
+    let formats = super::sanitize_formats(formats);
 
     let code_lang = if item.kind == crate::db::ItemKind::Code {
         item.code_language()
@@ -226,6 +232,7 @@ pub(crate) fn build_drag_payload(
                 text: None,
                 url: None,
                 png_bytes: Some(png),
+                formats: super::ClipboardFormats::default(),
             })
         }
         crate::db::ItemKind::Url => {
@@ -251,6 +258,7 @@ pub(crate) fn build_drag_payload(
                     text: Some(item.content.clone()),
                     url: Some(url.as_str().to_string()),
                     png_bytes: None,
+                    formats,
                 })
             } else {
                 Ok(DragPayload {
@@ -260,6 +268,7 @@ pub(crate) fn build_drag_payload(
                     text: Some(item.content.clone()),
                     url: None,
                     png_bytes: None,
+                    formats,
                 })
             }
         }
@@ -271,6 +280,7 @@ pub(crate) fn build_drag_payload(
                 text: Some(item.content.clone()),
                 url: None,
                 png_bytes: None,
+                formats,
             })
         }
         crate::db::ItemKind::Secret => Err(DragError::SecretBlocked),

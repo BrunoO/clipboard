@@ -1,7 +1,8 @@
 //! Platform module: paste.
 
 use super::{
-    mark_clipboard_concealed, set_paste_next_in_flight, write_clipboard_image, write_clipboard_text,
+    mark_clipboard_concealed, set_paste_next_in_flight, write_clipboard_image,
+    write_clipboard_text_formatted, ClipboardFormats,
 };
 use crate::logging::log_message;
 use std::time::Duration;
@@ -222,6 +223,9 @@ pub(crate) enum PasteNextPayload {
     Text {
         text: zeroize::Zeroizing<String>,
         conceal: bool,
+        /// Stored RTF/HTML representations to publish alongside plain text.
+        /// Ignored (dropped by construction in the executor) when `conceal` is true.
+        formats: ClipboardFormats,
     },
     Image {
         width: usize,
@@ -312,11 +316,21 @@ impl PasteNextExecutor for OsPasteNextExecutor {
 
             // Write payload and arm unified skip marker immediately before OS clipboard write.
             let write_ok = match job.payload {
-                PasteNextPayload::Text { text, conceal } => {
+                PasteNextPayload::Text {
+                    text,
+                    conceal,
+                    formats,
+                } => {
                     db.skip_next_capture(crate::db::SkipCaptureTarget::Text(text.clone()));
-                    let res = self
-                        .ensure_clipboard()
-                        .is_some_and(|cb| write_clipboard_text(cb, text.as_str()).is_ok());
+                    // Concealed payloads must never publish formatted markup.
+                    let formats = if conceal {
+                        ClipboardFormats::default()
+                    } else {
+                        formats
+                    };
+                    let res = self.ensure_clipboard().is_some_and(|cb| {
+                        write_clipboard_text_formatted(cb, text.as_str(), &formats).is_ok()
+                    });
                     if res && conceal {
                         mark_clipboard_concealed();
                     }

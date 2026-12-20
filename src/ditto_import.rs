@@ -218,7 +218,10 @@ impl DittoImportSummary {
 
 /// Decoded payload ready to be written into `CipherClipboard`'s encrypted vault.
 pub(crate) enum DittoPayload {
-    Text(String),
+    Text {
+        text: String,
+        formats: crate::platform::ClipboardFormats,
+    },
     Image {
         width: u32,
         height: u32,
@@ -229,9 +232,10 @@ pub(crate) enum DittoPayload {
 impl std::fmt::Debug for DittoPayload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Text(text) => f
+            Self::Text { text, formats } => f
                 .debug_struct("Text")
                 .field("len", &text.len())
+                .field("formats", formats)
                 .finish_non_exhaustive(),
             Self::Image {
                 width,
@@ -302,6 +306,29 @@ enum DittoFormat {
     Png,
     DibV5,
     Dib,
+}
+
+/// Supplementary rich-text formats stored alongside a Ditto clip's plain text.
+///
+/// Ditto stores registered Windows clipboard format names verbatim, so these match
+/// the canonical `Rich Text Format` / `HTML Format` names case-insensitively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DittoRichFormat {
+    Rtf,
+    Html,
+}
+
+impl DittoRichFormat {
+    fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("Rich Text Format") {
+            Some(Self::Rtf)
+        } else if trimmed.eq_ignore_ascii_case("HTML Format") {
+            Some(Self::Html)
+        } else {
+            None
+        }
+    }
 }
 
 impl DittoFormat {
@@ -554,6 +581,12 @@ fn load_clip_format_metadata(
             .map_err(map_sqlite_error)?
             .max(0)
             .cast_unsigned();
+
+        // Rich-text rows are supplementary; ignore them for scan estimates so a clip
+        // whose only text payload is RTF/HTML still falls back to `mText` estimation.
+        if DittoRichFormat::parse(&fmt_str).is_some() {
+            continue;
+        }
 
         let entry = map.entry(parent_id).or_insert(ClipFormatMeta {
             best_text_bytes: None,
@@ -870,26 +903,34 @@ fn decode_clip_payload(
     options: DittoImportOptions,
 ) -> Result<ClipDecodeOutcome, DittoImportError> {
     let mut format_rows: Vec<(DittoFormat, i64, usize)> = Vec::new();
+    let mut rich_format_rows: Vec<(DittoRichFormat, i64, usize)> = Vec::new();
     let mut had_any_data_row = false;
 
     {
         let mut rows = data_meta_stmt.query([clip.id]).map_err(map_sqlite_error)?;
         while let Some(row) = rows.next().map_err(map_sqlite_error)? {
-            had_any_data_row = true;
             let rowid: i64 = row.get(0).map_err(map_sqlite_error)?;
             let fmt_str: String = row.get(1).map_err(map_sqlite_error)?;
-            let Some(fmt) = DittoFormat::parse(&fmt_str) else {
-                continue;
-            };
-            if (fmt.is_text() && !options.include_text)
-                || (fmt.is_image() && !options.include_images)
-            {
-                continue;
-            }
             let byte_len_i64: i64 = row.get(2).map_err(map_sqlite_error)?;
             let byte_len = usize::try_from(byte_len_i64.max(0)).unwrap_or(usize::MAX);
-            if byte_len > 0 {
-                format_rows.push((fmt, rowid, byte_len));
+            if let Some(fmt) = DittoFormat::parse(&fmt_str) {
+                had_any_data_row = true;
+                if (fmt.is_text() && !options.include_text)
+                    || (fmt.is_image() && !options.include_images)
+                {
+                    continue;
+                }
+                if byte_len > 0 {
+                    format_rows.push((fmt, rowid, byte_len));
+                }
+            } else if let Some(rich) = DittoRichFormat::parse(&fmt_str) {
+                // Supplementary formats do not count as a primary payload; a clip
+                // with only rich rows still falls back to `mText` below.
+                if options.include_text && byte_len > 0 {
+                    rich_format_rows.push((rich, rowid, byte_len));
+                }
+            } else {
+                had_any_data_row = true;
             }
         }
     }
@@ -909,7 +950,12 @@ fn decode_clip_payload(
             continue;
         }
         match decode_format_blob(fmt, &blob) {
-            Some(payload) => return Ok(ClipDecodeOutcome::Payload(payload)),
+            Some(mut payload) => {
+                if let DittoPayload::Text { formats, .. } = &mut payload {
+                    *formats = decode_rich_formats(data_blob_stmt, &rich_format_rows);
+                }
+                return Ok(ClipDecodeOutcome::Payload(payload));
+            }
             None => saw_corrupt_or_oversized = true,
         }
     }
@@ -920,9 +966,10 @@ fn decode_clip_payload(
             if text.len() > MAX_TEXT_BYTES {
                 return Ok(ClipDecodeOutcome::SkippedOversizedOrCorrupt);
             }
-            return Ok(ClipDecodeOutcome::Payload(DittoPayload::Text(
-                text.to_string(),
-            )));
+            return Ok(ClipDecodeOutcome::Payload(DittoPayload::Text {
+                text: text.to_string(),
+                formats: decode_rich_formats(data_blob_stmt, &rich_format_rows),
+            }));
         }
     }
 
@@ -931,6 +978,29 @@ fn decode_clip_payload(
     } else {
         Ok(ClipDecodeOutcome::SkippedUnsupported)
     }
+}
+
+/// Reads and validates any supplementary RTF/HTML blobs for a text clip.
+/// Invalid, oversized, or unreadable formats are dropped individually.
+fn decode_rich_formats(
+    data_blob_stmt: &mut rusqlite::Statement<'_>,
+    rich_rows: &[(DittoRichFormat, i64, usize)],
+) -> crate::platform::ClipboardFormats {
+    let mut formats = crate::platform::ClipboardFormats::default();
+    for &(rich, rowid, byte_len) in rich_rows {
+        if byte_len == 0 || byte_len > crate::platform::MAX_FORMATTED_BYTES {
+            continue;
+        }
+        let Ok(blob) = data_blob_stmt.query_row([rowid], |row| row.get::<_, Vec<u8>>(0)) else {
+            continue;
+        };
+        match rich {
+            DittoRichFormat::Rtf if formats.rtf.is_none() => formats.rtf = Some(blob),
+            DittoRichFormat::Html if formats.html.is_none() => formats.html = Some(blob),
+            DittoRichFormat::Rtf | DittoRichFormat::Html => {}
+        }
+    }
+    crate::platform::sanitize_formats(formats)
 }
 
 fn decode_format_blob(fmt: DittoFormat, blob: &[u8]) -> Option<DittoPayload> {
@@ -944,7 +1014,10 @@ fn decode_format_blob(fmt: DittoFormat, blob: &[u8]) -> Option<DittoPayload> {
             if text.is_empty() || text.len() > MAX_TEXT_BYTES {
                 return None;
             }
-            Some(DittoPayload::Text(text))
+            Some(DittoPayload::Text {
+                text,
+                formats: crate::platform::ClipboardFormats::default(),
+            })
         }
         DittoFormat::AnsiText => {
             if blob.len() > MAX_TEXT_BYTES {
@@ -954,7 +1027,10 @@ fn decode_format_blob(fmt: DittoFormat, blob: &[u8]) -> Option<DittoPayload> {
             if text.is_empty() || text.len() > MAX_TEXT_BYTES {
                 return None;
             }
-            Some(DittoPayload::Text(text))
+            Some(DittoPayload::Text {
+                text,
+                formats: crate::platform::ClipboardFormats::default(),
+            })
         }
         DittoFormat::Png => {
             let (width, height) = media::png_dimensions_within_bounds(blob)?;
@@ -1285,6 +1361,99 @@ mod tests {
     }
 
     #[test]
+    fn imports_rich_text_formats_and_drops_them_for_secrets() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ditto_path = dir.path().join("RichDitto.db");
+        let rtf = br"{\rtf1\ansi styled text}".to_vec();
+        let html = b"<html><body><b>styled text</b></body></html>".to_vec();
+        {
+            let conn = create_modern_ditto_db(&ditto_path);
+
+            // Clip 20: plain text + RTF + HTML representations.
+            conn.execute(
+                "INSERT INTO Main (lID, lDate, mText, lDontAutoDelete, bIsGroup, lParentID, QuickPasteText, stickyClipOrder)
+                 VALUES (20, 1700000100, 'styled text', 0, 0, 0, '', 0.0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (20, 'CF_UNICODETEXT', ?1)",
+                [utf16le_nul("styled text")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (20, 'Rich Text Format', ?1)",
+                [rtf.clone()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (20, 'HTML Format', ?1)",
+                [html.clone()],
+            )
+            .unwrap();
+
+            // Clip 21 (newest): secret text that also carries RTF/HTML must drop formats.
+            let secret_like = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+            conn.execute(
+                "INSERT INTO Main (lID, lDate, mText, lDontAutoDelete, bIsGroup, lParentID, QuickPasteText, stickyClipOrder)
+                 VALUES (21, 1700000200, 'secret', 0, 0, 0, '', 0.0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (21, 'CF_TEXT', ?1)",
+                [secret_like.as_bytes().to_vec()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (21, 'Rich Text Format', ?1)",
+                [rtf],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO Data (lParentID, strClipBoardFormat, ooData) VALUES (21, 'HTML Format', ?1)",
+                [html.clone()],
+            )
+            .unwrap();
+        }
+
+        let vault = open_test_vault(dir.path());
+        let cancel = AtomicBool::new(false);
+        let summary = import_ditto_db(
+            &ditto_path,
+            &vault,
+            DittoImportOptions::default(),
+            &cancel,
+            |_| {},
+        )
+        .expect("import");
+        assert_eq!(summary.imported_text, 2);
+        assert_eq!(summary.secrets_masked, 1);
+
+        let recent = vault.get_recent(10, None).expect("recent");
+        assert_eq!(recent.len(), 2);
+
+        // Newest (secret) item has no stored formats.
+        assert_eq!(recent[0].kind, ItemKind::Secret);
+        assert!(!recent[0].has_formatted_text);
+        assert!(vault
+            .formatted_text_for_item(recent[0].id)
+            .unwrap()
+            .is_none());
+
+        // Styled item keeps both representations verbatim.
+        assert_eq!(recent[1].kind, ItemKind::Text);
+        assert_eq!(recent[1].content, "styled text");
+        assert!(recent[1].has_formatted_text);
+        let stored = vault
+            .formatted_text_for_item(recent[1].id)
+            .unwrap()
+            .expect("stored formats");
+        assert_eq!(stored.rtf, Some(br"{\rtf1\ansi styled text}".to_vec()));
+        assert_eq!(stored.html, Some(html));
+    }
+
+    #[test]
     fn group_cycle_does_not_infinite_loop() {
         let dir = tempfile::tempdir().expect("tempdir");
         let ditto_path = dir.path().join("CycleDitto.db");
@@ -1317,6 +1486,16 @@ mod tests {
         assert_eq!(DittoFormat::parse("8"), Some(DittoFormat::Dib));
         assert_eq!(DittoFormat::parse("17"), Some(DittoFormat::DibV5));
         assert_eq!(DittoFormat::parse("CF_HDROP"), None);
+
+        assert_eq!(
+            DittoRichFormat::parse("Rich Text Format"),
+            Some(DittoRichFormat::Rtf)
+        );
+        assert_eq!(
+            DittoRichFormat::parse("  html format "),
+            Some(DittoRichFormat::Html)
+        );
+        assert_eq!(DittoRichFormat::parse("CF_HDROP"), None);
 
         assert_eq!(DittoFormat::AnsiText.max_blob_bytes(), MAX_TEXT_BYTES);
         assert_eq!(

@@ -166,6 +166,7 @@ fn test_paste_next_worker_executes_ten_rapid_jobs_in_order() {
             payload: PasteNextPayload::Text {
                 text: zeroize::Zeroizing::new(format!("item-{seq}")),
                 conceal: false,
+                formats: ClipboardFormats::default(),
             },
             settle_ms: 20,
             release_modifiers: global_hotkey::hotkey::Modifiers::empty(),
@@ -465,23 +466,34 @@ fn test_build_drag_payload_blocks_secrets_and_validates_images() {
     let secret = test_item(crate::db::ItemKind::Secret, "super-secret-value");
     assert!(!is_item_draggable(secret.kind));
     assert_eq!(
-        build_drag_payload(&secret, None, now),
+        build_drag_payload(&secret, None, ClipboardFormats::default(), now),
         Err(DragError::SecretBlocked)
     );
 
     let img_item = test_item(crate::db::ItemKind::Image, "");
     assert!(is_item_draggable(img_item.kind));
     assert_eq!(
-        build_drag_payload(&img_item, None, now),
+        build_drag_payload(&img_item, None, ClipboardFormats::default(), now),
         Err(DragError::MissingImageData)
     );
     assert_eq!(
-        build_drag_payload(&img_item, Some(Vec::new()), now),
+        build_drag_payload(
+            &img_item,
+            Some(Vec::new()),
+            ClipboardFormats::default(),
+            now
+        ),
         Err(DragError::MissingImageData)
     );
 
     let png = vec![0x89, b'P', b'N', b'G'];
-    let img_payload = build_drag_payload(&img_item, Some(png.clone()), now).unwrap();
+    let img_payload = build_drag_payload(
+        &img_item,
+        Some(png.clone()),
+        ClipboardFormats::default(),
+        now,
+    )
+    .unwrap();
     assert_eq!(img_payload.kind, DragPayloadKind::Image);
     assert_eq!(
         img_payload.suggested_filename,
@@ -489,12 +501,34 @@ fn test_build_drag_payload_blocks_secrets_and_validates_images() {
     );
     assert_eq!(img_payload.file_bytes, png);
     assert_eq!(img_payload.png_bytes, Some(png));
+    assert!(img_payload.formats.is_empty());
 
     let text_item = test_item(crate::db::ItemKind::Text, "  keep whitespace \n");
-    let text_payload = build_drag_payload(&text_item, None, now).unwrap();
+    let text_payload =
+        build_drag_payload(&text_item, None, ClipboardFormats::default(), now).unwrap();
     assert_eq!(text_payload.kind, DragPayloadKind::Text);
     assert_eq!(text_payload.file_bytes, b"  keep whitespace \n");
     assert_eq!(text_payload.text.as_deref(), Some("  keep whitespace \n"));
+    assert!(text_payload.formats.is_empty());
+
+    // Valid stored formats ride along; invalid ones are dropped defensively.
+    let formats = ClipboardFormats {
+        rtf: Some(br"{\rtf1\ansi styled}".to_vec()),
+        html: Some(b"<b>styled</b>".to_vec()),
+    };
+    let formatted_payload = build_drag_payload(&text_item, None, formats.clone(), now).unwrap();
+    assert_eq!(formatted_payload.formats, formats);
+
+    let invalid_formats = ClipboardFormats {
+        rtf: Some(b"not rtf".to_vec()),
+        html: Some(b"<b>kept</b>".to_vec()),
+    };
+    let sanitized_payload = build_drag_payload(&text_item, None, invalid_formats, now).unwrap();
+    assert_eq!(sanitized_payload.formats.rtf, None);
+    assert_eq!(
+        sanitized_payload.formats.html.as_deref(),
+        Some(b"<b>kept</b>".as_slice())
+    );
 }
 
 #[test]
@@ -581,13 +615,14 @@ fn test_build_drag_payload_url_and_files_and_png_bounds() {
     let files_item = test_item(crate::db::ItemKind::Files, r#"["file:///tmp/a.txt"]"#);
     assert!(!is_item_draggable(files_item.kind));
     assert_eq!(
-        build_drag_payload(&files_item, None, now),
+        build_drag_payload(&files_item, None, ClipboardFormats::default(), now),
         Err(DragError::UnsupportedKind)
     );
 
     let url_item = test_item(crate::db::ItemKind::Url, "https://example.com/docs");
     assert!(is_item_draggable(url_item.kind));
-    let url_payload = build_drag_payload(&url_item, None, now).unwrap();
+    let url_payload =
+        build_drag_payload(&url_item, None, ClipboardFormats::default(), now).unwrap();
     assert_eq!(url_payload.kind, DragPayloadKind::Url);
     assert_eq!(url_payload.url.as_deref(), Some("https://example.com/docs"));
     assert_eq!(
@@ -599,7 +634,8 @@ fn test_build_drag_payload_url_and_files_and_png_bounds() {
         .contains("https://example.com/docs"));
 
     let bad_url_item = test_item(crate::db::ItemKind::Url, "not-a-valid-url");
-    let fallback_payload = build_drag_payload(&bad_url_item, None, now).unwrap();
+    let fallback_payload =
+        build_drag_payload(&bad_url_item, None, ClipboardFormats::default(), now).unwrap();
     assert_eq!(fallback_payload.kind, DragPayloadKind::Text);
     assert_eq!(
         fallback_payload.suggested_filename,

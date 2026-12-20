@@ -8,7 +8,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ## [Unreleased]
 
 ### Added
-- **Formatted text preservation (macOS & Windows):** Copied text now also captures its RTF/HTML representations (capped at 2 MiB each, stored opaquely inside the encrypted vault) and re-publishes them on copy, so styled text, hyperlinks, and tables paste with their original formatting into rich-text apps while terminals and editors still receive plain text. Cards with stored formats show a subtle `Formatted` badge; formats are never stored for secret-classified items, `Shift+Enter` (Copy Raw) always stays plain, and the behavior can be switched off in **Settings → General → Behavior**. Linux capture/copy remains plain-text as before.
+- **Formatted text preservation (macOS & Windows):** Copied text now also captures its RTF/HTML representations (capped at 2 MiB each, stored opaquely inside the encrypted vault) and re-publishes them on copy, so styled text, hyperlinks, and tables paste with their original formatting into rich-text apps while terminals and editors still receive plain text. Cards with stored formats show a subtle `Formatted` badge; formats are never stored for secret-classified items, `Shift+Enter` (Copy Raw) always stays plain, and the behavior can be switched off in **Settings → General → Behavior**. Paste Next/Form Mode and outbound drag-and-drop also carry RTF/HTML formats (concealed payloads always drop them), and Ditto `Ditto.db` imports preserve `Rich Text Format`/`HTML Format` payloads for text clips. Linux capture/copy remains plain-text as before.
 
 ### Changed
 

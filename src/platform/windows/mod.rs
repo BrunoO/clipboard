@@ -1346,6 +1346,10 @@ mod tests {
             text: Some("hello drag".to_string()),
             url: None,
             png_bytes: None,
+            formats: super::super::ClipboardFormats {
+                rtf: Some(br"{\rtf1 hello}".to_vec()),
+                html: Some(b"<b>hello</b>".to_vec()),
+            },
         };
         let data_object: IDataObject = super::drag::CipherDataObject::new(payload).into();
 
@@ -1365,6 +1369,25 @@ mod tests {
             let mut text_medium = data_object.GetData(&raw const text_fmt).unwrap();
             assert_eq!(text_medium.tymed, hglobal_tymed);
             ReleaseStgMedium(&raw mut text_medium);
+
+            for format_name in ["Rich Text Format", "HTML Format"] {
+                let wide: Vec<u16> = std::ffi::OsStr::new(format_name)
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let cf = u16::try_from(RegisterClipboardFormatW(PCWSTR(wide.as_ptr()))).unwrap();
+                let fmt = FORMATETC {
+                    cfFormat: cf,
+                    ptd: std::ptr::null_mut(),
+                    dwAspect: DVASPECT_CONTENT.0,
+                    lindex: -1,
+                    tymed: hglobal_tymed,
+                };
+                assert_eq!(data_object.QueryGetData(&raw const fmt), S_OK);
+                let mut medium = data_object.GetData(&raw const fmt).unwrap();
+                assert_eq!(medium.tymed, hglobal_tymed);
+                ReleaseStgMedium(&raw mut medium);
+            }
 
             let contents_wide: Vec<u16> = std::ffi::OsStr::new("FileContents")
                 .encode_wide()
@@ -1433,6 +1456,7 @@ mod tests {
             text: Some("https://example.com/".to_string()),
             url: Some("https://example.com/".to_string()),
             png_bytes: None,
+            formats: super::super::ClipboardFormats::default(),
         };
         let url_obj: IDataObject = super::drag::CipherDataObject::new(url_payload).into();
 
@@ -1444,6 +1468,7 @@ mod tests {
             text: None,
             url: None,
             png_bytes: Some(png),
+            formats: super::super::ClipboardFormats::default(),
         };
         let img_obj: IDataObject = super::drag::CipherDataObject::new(img_payload).into();
 

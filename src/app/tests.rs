@@ -711,7 +711,7 @@ fn test_quick_transform_payload_respects_entry_types_and_bypasses_applies_to() {
     let plain_item = app.db.get_item(plain_id).unwrap().unwrap();
     let payload = app.build_quick_transform_payload(&plain_item).unwrap();
     match payload {
-        crate::platform::PasteNextPayload::Text { text, conceal } => {
+        crate::platform::PasteNextPayload::Text { text, conceal, .. } => {
             assert!(!conceal);
             assert!(text.contains("let x = 1;"));
             assert!(text.starts_with("```"));
@@ -750,6 +750,67 @@ fn test_quick_transform_payload_respects_entry_types_and_bypasses_applies_to() {
 }
 
 #[test]
+fn test_paste_next_payload_carries_formats_and_drops_them_for_secrets() {
+    let (mut app, _notify_tx, _dir) = test_app_with_channels();
+    let formats = crate::platform::ClipboardFormats {
+        rtf: Some(br"{\rtf1\ansi styled}".to_vec()),
+        html: Some(b"<b>styled</b>".to_vec()),
+    };
+    let id = app
+        .db
+        .insert_with_excel_source("styled text", false, None, Some(&formats))
+        .unwrap()
+        .unwrap();
+
+    // Preserve formatting on (default): Paste Next carries stored formats.
+    let item = app.db.get_item(id).unwrap().unwrap();
+    let (payload, _) = app.build_paste_next_payload(item).unwrap();
+    match payload {
+        crate::platform::PasteNextPayload::Text {
+            conceal,
+            formats: carried,
+            ..
+        } => {
+            assert!(!conceal);
+            assert_eq!(carried, formats);
+        }
+        crate::platform::PasteNextPayload::Image { .. } => panic!("expected text payload"),
+    }
+
+    // Preserve formatting off: Paste Next stays plain.
+    app.settings.preserve_formatting = false;
+    let item = app.db.get_item(id).unwrap().unwrap();
+    let (payload, _) = app.build_paste_next_payload(item).unwrap();
+    match payload {
+        crate::platform::PasteNextPayload::Text {
+            formats: carried, ..
+        } => {
+            assert!(carried.is_empty());
+        }
+        crate::platform::PasteNextPayload::Image { .. } => panic!("expected text payload"),
+    }
+
+    // Secret entries conceal and never carry formats.
+    app.settings.preserve_formatting = true;
+    let secret_id = app.db.insert("ordinary secret text").unwrap().unwrap();
+    app.db.set_item_secret(secret_id, true).unwrap();
+    let secret_item = app.db.get_item(secret_id).unwrap().unwrap();
+    let (payload, secret_to_clear) = app.build_paste_next_payload(secret_item).unwrap();
+    assert!(secret_to_clear.is_some());
+    match payload {
+        crate::platform::PasteNextPayload::Text {
+            conceal,
+            formats: carried,
+            ..
+        } => {
+            assert!(conceal);
+            assert!(carried.is_empty());
+        }
+        crate::platform::PasteNextPayload::Image { .. } => panic!("expected text payload"),
+    }
+}
+
+#[test]
 fn test_quick_transform_builtin_image_actions_and_display_labels() {
     let (mut app, _notify_tx, _dir) = test_app_with_channels();
     let red = [
@@ -769,7 +830,7 @@ fn test_quick_transform_builtin_image_actions_and_display_labels() {
 
     let payload = app.build_quick_transform_payload(&item).unwrap();
     match payload {
-        crate::platform::PasteNextPayload::Text { text, conceal } => {
+        crate::platform::PasteNextPayload::Text { text, conceal, .. } => {
             assert!(!conceal);
             assert_eq!(
                 text.as_str(),
