@@ -912,7 +912,8 @@ impl ClipboardApp {
             egui::RichText::new(key_status)
                 .color(status_color)
                 .size(11.0_f32),
-        );
+        )
+        .on_hover_text(&ch.status_encryption_tooltip);
     }
 
     /// Renders the right-aligned navigation/keyboard hint for the active view.

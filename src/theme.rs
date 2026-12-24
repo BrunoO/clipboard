@@ -394,38 +394,29 @@ pub(crate) fn card_frame(is_dark: bool) -> egui::Frame {
         .shadow(card_shadow(is_dark, false))
 }
 
-/// Luminous brand accent color stops (Electric Cyan -> Electric Indigo -> Soft Violet).
+/// Single deliberate brand accent for non-interactive brand marks.
+/// Functional selection and focus states use the live OS accent via [`accent_color`].
 #[must_use]
-pub(crate) const fn brand_accent_stops(is_dark: bool) -> [Color32; 3] {
+pub(crate) const fn brand_accent_color(is_dark: bool) -> Color32 {
     if is_dark {
-        [
-            Color32::from_rgb(34, 211, 238),  // Electric Cyan (#22D3EE)
-            Color32::from_rgb(99, 102, 241),  // Electric Indigo (#6366F1)
-            Color32::from_rgb(129, 140, 248), // Soft Violet (#818CF8)
-        ]
+        Color32::from_rgb(34, 211, 238)
     } else {
-        [
-            Color32::from_rgb(8, 145, 178),  // Deep Cyan (#0891B2)
-            Color32::from_rgb(79, 70, 229),  // Vibrant Indigo (#4F46E5)
-            Color32::from_rgb(109, 40, 217), // Deep Violet (#6D28D9)
-        ]
+        Color32::from_rgb(8, 145, 178)
     }
 }
 
-/// Paints a subtle, luminous horizontal gradient accent line along the top of a rectangle.
-/// Represents `CipherClipboard`'s brand signature: cryptographic vault protection meets electric speed.
+/// Paints a flat, understated brand accent line along the top of a rectangle.
 #[allow(
     clippy::cast_possible_truncation,
     reason = "u32::from(c.r()) * pct / 100 is bounded by the original u8 range 0..=255"
 )]
 pub(crate) fn paint_brand_top_accent(painter: &egui::Painter, rect: egui::Rect, is_dark: bool) {
-    let height = 2.0_f32;
+    const HEIGHT: f32 = 2.0;
     if rect.width() <= 0.0 {
         return;
     }
-    let accent_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), height));
-
-    let [c_start, c_mid, _] = brand_accent_stops(is_dark);
+    let accent_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), HEIGHT));
+    let color = brand_accent_color(is_dark);
     let pct = if is_dark { 85_u32 } else { 70_u32 };
     let apply_alpha = |c: Color32| -> Color32 {
         Color32::from_rgba_premultiplied(
@@ -435,40 +426,7 @@ pub(crate) fn paint_brand_top_accent(painter: &egui::Painter, rect: egui::Rect, 
             ((255_u32 * pct) / 100) as u8,
         )
     };
-
-    let half_w = accent_rect.width() / 2.0;
-    let left_rect = egui::Rect::from_min_size(accent_rect.min, egui::vec2(half_w, height));
-    let right_rect = egui::Rect::from_min_size(
-        accent_rect.min + egui::vec2(half_w, 0.0),
-        egui::vec2(half_w, height),
-    );
-
-    // Left half: Transparent -> Cyan
-    let left_mesh = egui::Mesh {
-        indices: vec![0, 1, 2, 0, 2, 3],
-        vertices: vec![
-            egui::epaint::Vertex::untextured(left_rect.left_top(), Color32::TRANSPARENT),
-            egui::epaint::Vertex::untextured(left_rect.right_top(), apply_alpha(c_start)),
-            egui::epaint::Vertex::untextured(left_rect.right_bottom(), apply_alpha(c_start)),
-            egui::epaint::Vertex::untextured(left_rect.left_bottom(), Color32::TRANSPARENT),
-        ],
-        texture_id: egui::TextureId::default(),
-    };
-
-    // Right half: Cyan -> Indigo/Transparent
-    let right_mesh = egui::Mesh {
-        indices: vec![0, 1, 2, 0, 2, 3],
-        vertices: vec![
-            egui::epaint::Vertex::untextured(right_rect.left_top(), apply_alpha(c_mid)),
-            egui::epaint::Vertex::untextured(right_rect.right_top(), Color32::TRANSPARENT),
-            egui::epaint::Vertex::untextured(right_rect.right_bottom(), Color32::TRANSPARENT),
-            egui::epaint::Vertex::untextured(right_rect.left_bottom(), apply_alpha(c_mid)),
-        ],
-        texture_id: egui::TextureId::default(),
-    };
-
-    painter.add(left_mesh);
-    painter.add(right_mesh);
+    painter.rect_filled(accent_rect, 0.0, apply_alpha(color));
 }
 
 /// Selection background fill for egui visuals.
@@ -1193,24 +1151,6 @@ pub(crate) const fn top_padding() -> f32 {
 // ---------------------------------------------------------------------------
 // Pill & Badge UI Components
 // ---------------------------------------------------------------------------
-
-/// Emerald pill palette for tabular / spreadsheet `Text` cards (`Table` badge).
-#[must_use]
-pub(crate) const fn table_pill_colors(is_dark: bool) -> (Color32, Color32, Color32) {
-    if is_dark {
-        (
-            Color32::from_rgb(104, 224, 152),
-            Color32::from_rgb(18, 52, 34),
-            Color32::from_rgb(38, 112, 72),
-        )
-    } else {
-        (
-            Color32::from_rgb(16, 110, 58),
-            Color32::from_rgb(228, 247, 236),
-            Color32::from_rgb(156, 214, 180),
-        )
-    }
-}
 
 /// Computes distinct (`text_color`, `bg_tint`, `border_color`) for each category badge.
 #[must_use]
@@ -1961,11 +1901,9 @@ mod tests {
             assert!(sel_shadow.blur > 0);
             assert_ne!(sel_shadow.color, Color32::TRANSPARENT);
 
-            let stops = brand_accent_stops(is_dark);
-            for stop in stops {
-                assert_ne!(stop, Color32::TRANSPARENT);
-                assert!(relative_luminance(stop) > 0.0);
-            }
+            let brand = brand_accent_color(is_dark);
+            assert_ne!(brand, Color32::TRANSPARENT);
+            assert!(relative_luminance(brand) > 0.0);
         }
     }
 

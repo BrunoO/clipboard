@@ -210,6 +210,7 @@ pub(crate) struct ChromeStrings {
     pub(crate) invisibles_toast: String,
     pub(crate) invisibles_tooltip: String,
     pub(crate) status_entries_encrypted: String,
+    pub(crate) status_encryption_tooltip: String,
     pub(crate) status_entries_local_key: String,
     pub(crate) status_entries_degraded_key: String,
     pub(crate) nav_hint_workbench: String,

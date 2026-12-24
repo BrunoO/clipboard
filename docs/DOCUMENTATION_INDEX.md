@@ -58,6 +58,7 @@ Cross-cutting rules that must be preserved. See also the security/platform secti
 - [MULTIPLATFORM_LESSONS.md](MULTIPLATFORM_LESSONS.md) — platform `#[cfg]` organization.
 - [CONCURRENCY_AND_PERF_LESSONS.md](CONCURRENCY_AND_PERF_LESSONS.md) — threads, locks, event loop.
 - [LINUX_CLIPBOARD_NOTES.md](LINUX_CLIPBOARD_NOTES.md) — future Linux/Wayland clipboard support takeaways.
+- [UI_SMELLS_REFERENCE.md](UI_SMELLS_REFERENCE.md) — UI slop checklist adapted from birep's public-domain gist.
 
 ## Architecture
 

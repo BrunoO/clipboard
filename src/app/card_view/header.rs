@@ -231,41 +231,8 @@ impl ClipboardApp {
         crate::theme::render_pill_tag(ui, icon, label, text_c, bg_c, stroke_c);
     }
 
-    pub(super) fn render_text_kind_pill(
-        ui: &mut egui::Ui,
-        item: &ClipboardItem,
-        code_meta: Option<super::super::CodeCardMeta>,
-        is_dark: bool,
-    ) -> Option<String> {
-        let card = &crate::i18n::current().card;
-        let table_dims = code_meta.map_or_else(
-            || crate::transform::tabular_dimensions(&item.content, item.is_excel),
-            |meta| meta.table_dims,
-        );
-        let color_hint = Self::embedded_color_hint(item);
-        if let Some((rows, cols)) = table_dims {
-            let (text_c, bg_c, stroke_c) = crate::theme::table_pill_colors(is_dark);
-            crate::theme::render_pill_tag(
-                ui,
-                icons::STACK,
-                &card.kind_table,
-                text_c,
-                bg_c,
-                stroke_c,
-            );
-            Some(format!("• {rows}×{cols}{color_hint}"))
-        } else {
-            Self::render_category_pill(
-                ui,
-                is_dark,
-                ItemKind::Text,
-                icons::FILE_TEXT,
-                &card.kind_text,
-            );
-            (!color_hint.is_empty()).then(|| color_hint.trim_start().to_string())
-        }
-    }
-
+    /// Renders quiet metadata for self-evident item kinds and keeps a pill only for
+    /// stateful or security-relevant kinds (Secret).
     pub(super) fn render_kind_pill_and_meta(
         ui: &mut egui::Ui,
         item: &ClipboardItem,
@@ -274,60 +241,44 @@ impl ClipboardApp {
     ) -> Option<String> {
         let card = &crate::i18n::current().card;
         match item.kind {
-            ItemKind::Text => Self::render_text_kind_pill(ui, item, code_meta, is_dark),
-            ItemKind::Url => {
-                let host = item.url_host().unwrap_or_else(|| "link".to_string());
-                Self::render_category_pill(
-                    ui,
-                    is_dark,
-                    ItemKind::Url,
-                    icons::LINK,
-                    &card.kind_link,
+            ItemKind::Text => {
+                let table_dims = code_meta.map_or_else(
+                    || crate::transform::tabular_dimensions(&item.content, item.is_excel),
+                    |meta| meta.table_dims,
                 );
-                Some(format!("• {host}"))
+                let color_hint = Self::embedded_color_hint(item);
+                if let Some((rows, cols)) = table_dims {
+                    Some(format!("{rows}×{cols}{color_hint}"))
+                } else if color_hint.is_empty() {
+                    None
+                } else {
+                    Some(color_hint.trim_start_matches(" • ").to_string())
+                }
             }
+            ItemKind::Url => Some(item.url_host().unwrap_or_else(|| card.kind_link.clone())),
             ItemKind::Code => {
                 let (lang, line_count) = code_meta.map_or_else(
                     || (item.code_language(), item.content.lines().count()),
                     |meta| (meta.lang, meta.line_count),
                 );
-                let (icon, lang_name) =
-                    lang.map_or((icons::CODE, "Code"), |l| (l.icon(), l.name()));
+                let lang_name = lang.map_or("Code", |l| l.name());
                 let color_hint = Self::embedded_color_hint(item);
-                Self::render_category_pill(ui, is_dark, ItemKind::Code, icon, lang_name);
                 Some(format!(
-                    "• {}{color_hint}",
+                    "{lang_name} · {}{color_hint}",
                     crate::i18n::fmt1(&card.meta_lines, line_count)
                 ))
             }
-            ItemKind::Color => {
-                let hex = item
-                    .parsed_color()
-                    .map_or_else(|| item.content.clone(), crate::color::ParsedColor::to_hex);
-                Self::render_category_pill(
-                    ui,
-                    is_dark,
-                    ItemKind::Color,
-                    icons::PALETTE,
-                    &card.kind_color,
-                );
-                Some(format!("• {hex}"))
-            }
+            ItemKind::Color => Some(
+                item.parsed_color()
+                    .map_or_else(|| item.content.clone(), crate::color::ParsedColor::to_hex),
+            ),
             ItemKind::Files => {
                 let count = item.file_refs().len();
-                let meta = if count == 1 {
-                    format!("• {}", card.meta_item_one)
+                Some(if count == 1 {
+                    card.meta_item_one.clone()
                 } else {
-                    format!("• {}", crate::i18n::fmt1(&card.meta_item_other, count))
-                };
-                Self::render_category_pill(
-                    ui,
-                    is_dark,
-                    ItemKind::Files,
-                    icons::FOLDER,
-                    &card.kind_files,
-                );
-                Some(meta)
+                    crate::i18n::fmt1(&card.meta_item_other, count)
+                })
             }
             ItemKind::Secret => {
                 Self::render_category_pill(
@@ -339,14 +290,10 @@ impl ClipboardApp {
                 );
                 None
             }
-            ItemKind::Image => {
-                let dims = match (item.width, item.height) {
-                    (Some(w), Some(h)) => format!("{} ({w}x{h})", card.kind_image),
-                    _ => card.kind_image.clone(),
-                };
-                Self::render_category_pill(ui, is_dark, ItemKind::Image, icons::IMAGE, &dims);
-                None
-            }
+            ItemKind::Image => match (item.width, item.height) {
+                (Some(w), Some(h)) => Some(crate::i18n::fmt2(&card.dimensions_px, w, h)),
+                _ => None,
+            },
         }
     }
 
