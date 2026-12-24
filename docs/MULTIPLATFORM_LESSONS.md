@@ -62,6 +62,7 @@ Distilled from developing, hardening, and shipping CipherClipboard across **Wind
 - **Keep X11 connections and interned atoms per-thread (`thread_local!`).** Sharing or re-opening X11 connections on every frame or 200ms monitor tick causes lock contention and event-queue interference.
 - **Handle missing `global-hotkey` mappings on X11.** When `global-hotkey` fails to register `Code::Quote` on certain X11 layouts, fall back to a dedicated X11 key-grab listener (`QuoteFallback`) that blocks on `rx.recv()` when idle and releases all grabs cleanly on shutdown/disconnect.
 - **Clipboard change counters are unavailable on X11/Wayland.** Return `None` from `clipboard_change_token()` and avoid falling through to `get_image()` when clipboard text is unchanged or oversized.
+- **Wayland selections are lazy and owner-bound.** A clipboard manager must capture content when selection ownership changes, negotiate a bounded subset of MIME types, handle owners disappearing mid-transfer, and keep captures encrypted at rest. See [LINUX_CLIPBOARD_NOTES.md](LINUX_CLIPBOARD_NOTES.md) for the future Linux/Wayland support checklist.
 
 ---
 

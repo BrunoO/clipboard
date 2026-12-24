@@ -57,6 +57,7 @@ Cross-cutting rules that must be preserved. See also the security/platform secti
 - [SECURITY_LESSONS.md](SECURITY_LESSONS.md) — crypto, FFI, clipboard, packaging invariants.
 - [MULTIPLATFORM_LESSONS.md](MULTIPLATFORM_LESSONS.md) — platform `#[cfg]` organization.
 - [CONCURRENCY_AND_PERF_LESSONS.md](CONCURRENCY_AND_PERF_LESSONS.md) — threads, locks, event loop.
+- [LINUX_CLIPBOARD_NOTES.md](LINUX_CLIPBOARD_NOTES.md) — future Linux/Wayland clipboard support takeaways.
 
 ## Architecture
 
