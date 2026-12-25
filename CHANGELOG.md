@@ -8,11 +8,19 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ## [Unreleased]
 
 ### Added
-- **Formatted text preservation (macOS & Windows):** Copied text now also captures its RTF/HTML representations (capped at 2 MiB each, stored opaquely inside the encrypted vault) and re-publishes them on copy, so styled text, hyperlinks, and tables paste with their original formatting into rich-text apps while terminals and editors still receive plain text. Cards with stored formats show a subtle `Formatted` badge; formats are never stored for secret-classified items, `Shift+Enter` (Copy Raw) always stays plain, and the behavior can be switched off in **Settings → General → Behavior**. Paste Next/Form Mode and outbound drag-and-drop also carry RTF/HTML formats (concealed payloads always drop them), and Ditto `Ditto.db` imports preserve `Rich Text Format`/`HTML Format` payloads for text clips. Linux capture/copy remains plain-text as before.
 
 ### Changed
 
 ### Fixed
+
+## [1.2.0] - 2026-12-25
+
+### Added
+- **Formatted text preservation (macOS & Windows):** Copied text now also captures its RTF/HTML representations (capped at 2 MiB each, stored opaquely inside the encrypted vault) and re-publishes them on copy, so styled text, hyperlinks, and tables paste with their original formatting into rich-text apps while terminals and editors still receive plain text. Cards with stored formats show a subtle `Formatted` badge; formats are never stored for secret-classified items, `Shift+Enter` (Copy Raw) always stays plain, and the behavior can be switched off in **Settings → General → Behavior**. Paste Next/Form Mode and outbound drag-and-drop also carry RTF/HTML formats (concealed payloads always drop them), and Ditto `Ditto.db` imports preserve `Rich Text Format`/`HTML Format` payloads for text clips. Linux capture/copy remains plain-text as before.
+
+### Changed
+- **Calmer UI chrome:** Flattened the top brand accent to a single solid color, replaced repetitive per-card kind pills with quiet metadata (keeping stateful Secret, Form Mode, Paste Next, and warning badges), moved cipher implementation details out of the status bar, About, and Security subtitles into a status tooltip, and tightened empty-state copy.
+- **Dependencies:** Updated compatible crates in `Cargo.lock`.
 
 ## [1.1.0] - 2026-12-18
 
@@ -211,7 +219,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/BrunoO/clipboard/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/BrunoO/clipboard/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/BrunoO/clipboard/compare/v0.9.5...v1.0.0
 [0.9.5]: https://github.com/BrunoO/clipboard/compare/v0.9.0...v0.9.5
