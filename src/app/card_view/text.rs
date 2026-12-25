@@ -301,7 +301,7 @@ impl ClipboardApp {
                     p.push_str(q);
                 }
                 if p == "/" {
-                    p = String::new();
+                    p.clear();
                 }
                 (h, p)
             },

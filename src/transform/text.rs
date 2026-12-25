@@ -276,14 +276,12 @@ fn split_words(input: &str) -> Vec<String> {
                     && chars[i + 1].is_lowercase();
 
                 if camel_transition || acronym_transition {
-                    words.push(current);
-                    current = String::new();
+                    words.push(std::mem::take(&mut current));
                 }
             }
             current.push(ch);
         } else if !current.is_empty() {
-            words.push(current);
-            current = String::new();
+            words.push(std::mem::take(&mut current));
         }
     }
 

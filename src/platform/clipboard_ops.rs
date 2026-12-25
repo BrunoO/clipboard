@@ -325,59 +325,6 @@ pub(crate) fn write_clipboard_text_formatted(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        sanitize_formats, validate_html, validate_rtf, ClipboardFormats, MAX_FORMATTED_BYTES,
-    };
-
-    #[test]
-    fn validate_rtf_requires_header_and_cap() {
-        assert!(validate_rtf(br"{\rtf1\ansi hello}"));
-        assert!(!validate_rtf(b""));
-        assert!(!validate_rtf(b"plain text, not rtf"));
-        assert!(!validate_rtf(&vec![b'x'; MAX_FORMATTED_BYTES + 1]));
-    }
-
-    #[test]
-    fn validate_html_requires_nonempty_and_cap() {
-        assert!(validate_html(b"<p>hello</p>"));
-        assert!(!validate_html(b""));
-        assert!(!validate_html(&vec![b'x'; MAX_FORMATTED_BYTES + 1]));
-    }
-
-    #[test]
-    fn sanitize_formats_drops_bad_payloads_independently() {
-        let cleaned = sanitize_formats(ClipboardFormats {
-            rtf: Some(b"not rtf".to_vec()),
-            html: Some(b"<p>kept</p>".to_vec()),
-        });
-        assert_eq!(cleaned.rtf, None);
-        assert_eq!(cleaned.html.as_deref(), Some(b"<p>kept</p>".as_slice()));
-        assert!(!cleaned.is_empty());
-
-        let cleaned = sanitize_formats(ClipboardFormats {
-            rtf: Some(br"{\rtf1 kept}".to_vec()),
-            html: Some(Vec::new()),
-        });
-        assert_eq!(cleaned.rtf.as_deref(), Some(br"{\rtf1 kept}".as_slice()));
-        assert_eq!(cleaned.html, None);
-    }
-
-    #[test]
-    fn clipboard_formats_debug_redacts_payload_bytes() {
-        let formats = ClipboardFormats {
-            rtf: Some(br"{\rtf1 secret-link}".to_vec()),
-            html: Some(b"<a href=\"https://private.example\">secret-link</a>".to_vec()),
-        };
-        let dbg = format!("{formats:?}");
-        assert!(dbg.contains("[redacted; 19 bytes]"), "got {dbg}");
-        assert!(dbg.contains("[redacted; 49 bytes]"), "got {dbg}");
-        assert!(!dbg.contains("secret-link"));
-        assert!(!dbg.contains("private.example"));
-    }
-}
-
 /// Clears the clipboard using the platform's native writer where needed.
 #[cfg_attr(target_os = "windows", allow(clippy::needless_pass_by_ref_mut))]
 pub(crate) fn clear_clipboard(clipboard: &mut arboard::Clipboard) -> Result<(), String> {
@@ -662,4 +609,57 @@ pub(crate) fn mark_clipboard_concealed() {
     let _ = concealed_marker_support();
 
     record_self_clipboard_write();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        sanitize_formats, validate_html, validate_rtf, ClipboardFormats, MAX_FORMATTED_BYTES,
+    };
+
+    #[test]
+    fn validate_rtf_requires_header_and_cap() {
+        assert!(validate_rtf(br"{\rtf1\ansi hello}"));
+        assert!(!validate_rtf(b""));
+        assert!(!validate_rtf(b"plain text, not rtf"));
+        assert!(!validate_rtf(&vec![b'x'; MAX_FORMATTED_BYTES + 1]));
+    }
+
+    #[test]
+    fn validate_html_requires_nonempty_and_cap() {
+        assert!(validate_html(b"<p>hello</p>"));
+        assert!(!validate_html(b""));
+        assert!(!validate_html(&vec![b'x'; MAX_FORMATTED_BYTES + 1]));
+    }
+
+    #[test]
+    fn sanitize_formats_drops_bad_payloads_independently() {
+        let cleaned = sanitize_formats(ClipboardFormats {
+            rtf: Some(b"not rtf".to_vec()),
+            html: Some(b"<p>kept</p>".to_vec()),
+        });
+        assert_eq!(cleaned.rtf, None);
+        assert_eq!(cleaned.html.as_deref(), Some(b"<p>kept</p>".as_slice()));
+        assert!(!cleaned.is_empty());
+
+        let cleaned = sanitize_formats(ClipboardFormats {
+            rtf: Some(br"{\rtf1 kept}".to_vec()),
+            html: Some(Vec::new()),
+        });
+        assert_eq!(cleaned.rtf.as_deref(), Some(br"{\rtf1 kept}".as_slice()));
+        assert_eq!(cleaned.html, None);
+    }
+
+    #[test]
+    fn clipboard_formats_debug_redacts_payload_bytes() {
+        let formats = ClipboardFormats {
+            rtf: Some(br"{\rtf1 secret-link}".to_vec()),
+            html: Some(b"<a href=\"https://private.example\">secret-link</a>".to_vec()),
+        };
+        let dbg = format!("{formats:?}");
+        assert!(dbg.contains("[redacted; 19 bytes]"), "got {dbg}");
+        assert!(dbg.contains("[redacted; 49 bytes]"), "got {dbg}");
+        assert!(!dbg.contains("secret-link"));
+        assert!(!dbg.contains("private.example"));
+    }
 }

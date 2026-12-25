@@ -478,7 +478,7 @@ pub(super) fn is_clipboard_concealed() -> bool {
             return Some(false);
         }
 
-        let concealed = if s
+        let concealed = s
             .conn
             .convert_selection(
                 win,
@@ -489,11 +489,7 @@ pub(super) fn is_clipboard_concealed() -> bool {
             )
             .is_ok()
             && s.conn.flush().is_ok()
-        {
-            poll_selection_for_hint(&s.conn, win, s.password_manager_hint)
-        } else {
-            false
-        };
+            && poll_selection_for_hint(&s.conn, win, s.password_manager_hint);
 
         let _ = s.conn.destroy_window(win);
         let _ = s.conn.flush();
