@@ -1129,8 +1129,16 @@ impl ClipboardApp {
         ctx.request_repaint();
     }
 
+    pub(super) fn has_live_tray(&self) -> bool {
+        self.services
+            .tray_service
+            .as_ref()
+            .is_some_and(TrayService::is_live)
+    }
+
     fn hide_window(&mut self, ctx: &egui::Context, restore_focus: bool, auto_paste: bool) {
-        let hide_viewport = crate::platform::supports_window_hiding();
+        let has_live_tray = self.has_live_tray();
+        let hide_viewport = crate::platform::supports_window_hiding(has_live_tray);
         if hide_viewport {
             self.window_state.is_visible = false;
             self.window_state.has_been_focused = false;
@@ -1142,11 +1150,6 @@ impl ClipboardApp {
         self.clear_pending_undo_delete();
 
         if hide_viewport {
-            let has_live_tray = self
-                .services
-                .tray_service
-                .as_ref()
-                .is_some_and(TrayService::is_live);
             #[cfg(debug_assertions)]
             crate::logging::log_message(
                 "INFO",
@@ -2601,7 +2604,7 @@ impl ClipboardApp {
                     BlurPolicy {
                         has_been_focused: self.window_state.has_been_focused,
                         hide_on_blur_setting: self.settings.hide_on_blur
-                            && crate::platform::supports_hide_on_blur(),
+                            && crate::platform::supports_hide_on_blur(self.has_live_tray()),
                         in_show_grace_period,
                     },
                     BlurWindowState {
@@ -2640,7 +2643,7 @@ impl ClipboardApp {
             if self.is_quitting {
                 return;
             }
-            if !crate::platform::supports_window_hiding() {
+            if !crate::platform::supports_window_hiding(self.has_live_tray()) {
                 crate::logging::log_message(
                     "INFO",
                     "CloseRequested on platform without background hiding; quitting",

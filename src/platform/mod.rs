@@ -217,20 +217,31 @@ pub(crate) const fn default_hide_on_blur() -> bool {
 
 /// Returns `true` when the window may be hidden/minimized in the background on dismiss.
 ///
-/// Linux currently has no tray fallback and XFCE excludes minimized windows from its default
-/// window switcher, so Linux keeps the window visible in the taskbar and Alt+Tab switcher.
+/// On Linux, hiding is allowed only when a live `StatusNotifierItem` tray host is active;
+/// without one (e.g. vanilla GNOME without `AppIndicator`), keep the window visible in the
+/// taskbar and Alt+Tab switcher so it cannot be stranded.
 #[must_use]
-pub(crate) const fn supports_window_hiding() -> bool {
-    !cfg!(target_os = "linux")
+pub(crate) const fn supports_window_hiding(has_live_tray: bool) -> bool {
+    !cfg!(target_os = "linux") || has_live_tray
 }
 
 /// Returns `true` when auto-dismissing the window on focus loss is supported.
-///
-/// Linux has no tray fallback yet, so hiding on blur/Alt+Tab can strand the window; keep it
-/// visible in the taskbar and Alt+Tab switcher instead.
 #[must_use]
-pub(crate) const fn supports_hide_on_blur() -> bool {
-    supports_window_hiding()
+pub(crate) const fn supports_hide_on_blur(has_live_tray: bool) -> bool {
+    supports_window_hiding(has_live_tray)
+}
+
+/// Returns `true` when `--autostart` should launch with the main window hidden.
+#[must_use]
+pub(crate) fn supports_autostart_hidden() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_status_notifier_host_available()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
 }
 
 /// Returns the platform default for `minimize_to_taskbar` (`true` on Windows so

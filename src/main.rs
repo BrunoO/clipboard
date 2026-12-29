@@ -94,7 +94,7 @@ where
 )]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let start_hidden =
-        has_autostart_arg(std::env::args()) && crate::platform::supports_window_hiding();
+        has_autostart_arg(std::env::args()) && crate::platform::supports_autostart_hidden();
     println!("🚀 Starting CipherClipboard (Encrypted Clipboard Manager)...");
 
     // 1. Resolve and initialize application data directory

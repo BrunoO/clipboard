@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask, InputFocus, Window,
-    WindowClass, CLIENT_MESSAGE_EVENT,
+    AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, CreateWindowAux, EventMask,
+    InputFocus, StackMode, Window, WindowClass, CLIENT_MESSAGE_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as XTestConnectionExt;
 use x11rb::rust_connection::RustConnection;
@@ -17,6 +17,7 @@ struct X11Session {
     conn: RustConnection,
     root: Window,
     net_active_window: u32,
+    net_client_list: u32,
     net_wm_pid: u32,
     wm_class: u32,
     clipboard: u32,
@@ -34,6 +35,7 @@ impl X11Session {
 
         // Pipeline all atom interning requests in a single flush/round-trip batch.
         let c_active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").ok()?;
+        let c_client_list = conn.intern_atom(false, b"_NET_CLIENT_LIST").ok()?;
         let c_pid = conn.intern_atom(true, b"_NET_WM_PID").ok()?;
         let c_class = conn.intern_atom(true, b"WM_CLASS").ok()?;
         let c_clipboard = conn.intern_atom(false, b"CLIPBOARD").ok()?;
@@ -44,6 +46,7 @@ impl X11Session {
         let c_wm_state_hidden = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").ok()?;
 
         let net_active_window = c_active.reply().ok().map_or(0, |r| r.atom);
+        let net_client_list = c_client_list.reply().ok().map_or(0, |r| r.atom);
         let net_wm_pid = c_pid.reply().ok().map_or(0, |r| r.atom);
         let wm_class = c_class.reply().ok().map_or(0, |r| r.atom);
         let clipboard = c_clipboard.reply().ok().map_or(0, |r| r.atom);
@@ -57,6 +60,7 @@ impl X11Session {
             conn,
             root,
             net_active_window,
+            net_client_list,
             net_wm_pid,
             wm_class,
             clipboard,
@@ -234,6 +238,28 @@ pub(super) fn capture_frontmost() {
     }
 }
 
+fn send_net_active_window(s: &X11Session, win: Window) {
+    if s.net_active_window == 0 {
+        return;
+    }
+    // Use source_indication = 2 (pager/taskbar) so WMs with focus-stealing prevention
+    // raise and focus the window instead of only flashing its taskbar entry.
+    let event = ClientMessageEvent {
+        response_type: CLIENT_MESSAGE_EVENT,
+        format: 32,
+        sequence: 0,
+        window: win,
+        type_: s.net_active_window,
+        data: [2, x11rb::CURRENT_TIME, 0, 0, 0].into(),
+    };
+    let _ = s.conn.send_event(
+        false,
+        s.root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    );
+}
+
 pub(super) fn restore_focus() {
     let win = PREVIOUS_X11_WINDOW.load(Ordering::Relaxed);
     if win == 0 {
@@ -241,23 +267,7 @@ pub(super) fn restore_focus() {
     }
 
     let _ = with_x11(|s| {
-        if s.net_active_window != 0 {
-            let event = ClientMessageEvent {
-                response_type: CLIENT_MESSAGE_EVENT,
-                format: 32,
-                sequence: 0,
-                window: win,
-                type_: s.net_active_window,
-                data: [1, x11rb::CURRENT_TIME, 0, 0, 0].into(),
-            };
-            let _ = s.conn.send_event(
-                false,
-                s.root,
-                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-                event,
-            );
-        }
-
+        send_net_active_window(s, win);
         let _ = s
             .conn
             .set_input_focus(InputFocus::PARENT, win, x11rb::CURRENT_TIME);
@@ -266,16 +276,58 @@ pub(super) fn restore_focus() {
     });
 }
 
-/// Finds the first top-level X11 window owned by `pid`.
+/// Finds the first top-level X11 client window owned by `pid`.
+///
+/// Queries `_NET_CLIENT_LIST` first because reparenting window managers (XFCE `xfwm4`,
+/// `kwin`, `mutter`, etc.) wrap client windows inside WM frame windows, so `query_tree(root)`
+/// direct children lack `_NET_WM_PID`. Falls back to a bounded `query_tree` BFS when
+/// `_NET_CLIENT_LIST` is unavailable.
 fn find_toplevel_window_for_pid(s: &X11Session, pid: u32) -> Option<Window> {
-    let tree = s.conn.query_tree(s.root).ok()?.reply().ok()?;
-    tree.children
-        .into_iter()
-        .find(|&win| window_pid(s, win) == Some(pid))
+    if s.net_client_list != 0 {
+        if let Ok(cookie) =
+            s.conn
+                .get_property(false, s.root, s.net_client_list, AtomEnum::WINDOW, 0, 4096)
+        {
+            if let Ok(reply) = cookie.reply() {
+                if let Some(windows) = reply.value32() {
+                    for win in windows {
+                        if window_pid(s, win) == Some(pid) {
+                            return Some(win);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut queue = std::collections::VecDeque::from([(s.root, 0_u8)]);
+    let mut visited = 0_usize;
+    while let Some((parent, depth)) = queue.pop_front() {
+        if depth >= 4 || visited >= 512 {
+            break;
+        }
+        let Ok(cookie) = s.conn.query_tree(parent) else {
+            continue;
+        };
+        let Ok(tree) = cookie.reply() else {
+            continue;
+        };
+        for win in tree.children {
+            visited += 1;
+            if window_pid(s, win) == Some(pid) {
+                return Some(win);
+            }
+            if depth + 1 < 4 && visited < 512 {
+                queue.push_back((win, depth + 1));
+            }
+        }
+    }
+    None
 }
 
-/// Asks the window manager to unminimize and focus `win`.
+/// Asks the window manager to unminimize, raise, and focus `win`.
 fn activate_x11_window(s: &X11Session, win: Window) {
+    let _ = s.conn.map_window(win);
     if s.net_wm_state != 0 && s.net_wm_state_hidden != 0 {
         let event = ClientMessageEvent {
             response_type: CLIENT_MESSAGE_EVENT,
@@ -283,7 +335,7 @@ fn activate_x11_window(s: &X11Session, win: Window) {
             sequence: 0,
             window: win,
             type_: s.net_wm_state,
-            data: [0, s.net_wm_state_hidden, 0, 1, 0].into(),
+            data: [0, s.net_wm_state_hidden, 0, 2, 0].into(),
         };
         let _ = s.conn.send_event(
             false,
@@ -292,23 +344,13 @@ fn activate_x11_window(s: &X11Session, win: Window) {
             event,
         );
     }
-    if s.net_active_window != 0 {
-        let event = ClientMessageEvent {
-            response_type: CLIENT_MESSAGE_EVENT,
-            format: 32,
-            sequence: 0,
-            window: win,
-            type_: s.net_active_window,
-            data: [1, x11rb::CURRENT_TIME, 0, 0, 0].into(),
-        };
-        let _ = s.conn.send_event(
-            false,
-            s.root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            event,
-        );
-    }
-    let _ = s.conn.map_window(win);
+    send_net_active_window(s, win);
+    let _ = s
+        .conn
+        .configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+    let _ = s
+        .conn
+        .set_input_focus(InputFocus::PARENT, win, x11rb::CURRENT_TIME);
     let _ = s.conn.flush();
 }
 
@@ -763,6 +805,7 @@ mod x11_quote_hotkey {
                         crate::hotkey::HotkeyAction::ToggleWindow => {
                             crate::platform::capture_active_window();
                             let _ = hotkey_tx.try_send(());
+                            crate::platform::wake_hidden_window_for_hotkey();
                             ctx.request_repaint();
                         }
                         crate::hotkey::HotkeyAction::PasteNext => {
@@ -795,19 +838,27 @@ mod x11_quote_hotkey {
         hk: HotKey,
         action: crate::hotkey::HotkeyAction,
     ) -> Result<(), ()> {
-        let kc = super::find_quote_keycode(&conn).ok_or(())?;
+        let kc = super::find_quote_keycode(conn).ok_or(())?;
         let mods = mods_to_x11(hk.mods);
-        let ok = ignored_mods().into_iter().all(|m| {
-            conn.grab_key(false, root, mods | m, kc, GrabMode::ASYNC, GrabMode::ASYNC)
-                .is_ok()
-        });
-        let _ = conn.flush();
-        if ok {
-            grabs.push((kc, mods, action));
-            Ok(())
-        } else {
-            Err(())
+        let mut grabbed_mods = Vec::new();
+        for m in ignored_mods() {
+            let ok = conn
+                .grab_key(false, root, mods | m, kc, GrabMode::ASYNC, GrabMode::ASYNC)
+                .map_err(|_| ())
+                .and_then(|cookie| cookie.check().map_err(|_| ()))
+                .is_ok();
+            if ok {
+                grabbed_mods.push(m);
+            } else {
+                for gm in grabbed_mods {
+                    let _ = conn.ungrab_key(kc, root, mods | gm);
+                }
+                let _ = conn.flush();
+                return Err(());
+            }
         }
+        grabs.push((kc, mods, action));
+        Ok(())
     }
 
     fn handle_x11_msg(
@@ -952,3 +1003,466 @@ pub(super) fn set_autostart(enabled: bool) -> Result<(), String> {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Linux StatusNotifierItem (SNI) + D-BusMenu System Tray
+// ---------------------------------------------------------------------------
+
+#[allow(
+    clippy::needless_pass_by_value,
+    clippy::unused_self,
+    reason = "zbus #[interface] requires owned D-Bus parameter types and &self receivers"
+)]
+mod sni_tray {
+    use crate::tray::{load_tray_icon_rgba, rgba_to_sni_argb32, TrayAction};
+    use eframe::egui;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+    use zbus::blocking::Connection;
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+    const WATCHER_SERVICE: &str = "org.kde.StatusNotifierWatcher";
+    const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+    const WATCHER_IFACE: &str = "org.kde.StatusNotifierWatcher";
+    const SNI_PATH: &str = "/StatusNotifierItem";
+    const MENU_PATH: &str = "/MenuBar";
+    const MENU_ID_SHOW: i32 = 1;
+    const MENU_ID_SETTINGS: i32 = 2;
+    const MENU_ID_SEPARATOR: i32 = 3;
+    const MENU_ID_QUIT: i32 = 4;
+
+    type PixmapEntry = (i32, i32, Vec<u8>);
+    type ToolTipData = (String, Vec<PixmapEntry>, String, String);
+    type LayoutItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+
+    fn emit_tray_action(tx: &Sender<TrayAction>, ctx: &egui::Context, action: TrayAction) {
+        if !matches!(action, TrayAction::Quit) {
+            super::wake_hidden_window_for_hotkey();
+        }
+        let _ = tx.send(action);
+        ctx.request_repaint();
+    }
+
+    struct StatusNotifierItem {
+        icon_pixmap: Vec<PixmapEntry>,
+        menu_path: OwnedObjectPath,
+        tray_tx: Sender<TrayAction>,
+        ctx: egui::Context,
+    }
+
+    #[zbus::interface(name = "org.kde.StatusNotifierItem")]
+    impl StatusNotifierItem {
+        #[zbus(property)]
+        fn category(&self) -> &'static str {
+            "ApplicationStatus"
+        }
+
+        #[zbus(property)]
+        fn id(&self) -> &'static str {
+            "cipherclipboard"
+        }
+
+        #[zbus(property)]
+        fn title(&self) -> &'static str {
+            "CipherClipboard"
+        }
+
+        #[zbus(property)]
+        fn status(&self) -> &'static str {
+            "Active"
+        }
+
+        #[zbus(property)]
+        fn window_id(&self) -> u32 {
+            0
+        }
+
+        #[zbus(property)]
+        fn icon_name(&self) -> &'static str {
+            ""
+        }
+
+        #[zbus(property)]
+        fn icon_pixmap(&self) -> Vec<PixmapEntry> {
+            self.icon_pixmap.clone()
+        }
+
+        #[zbus(property)]
+        fn overlay_icon_name(&self) -> &'static str {
+            ""
+        }
+
+        #[zbus(property)]
+        fn overlay_icon_pixmap(&self) -> Vec<PixmapEntry> {
+            Vec::new()
+        }
+
+        #[zbus(property)]
+        fn attention_icon_name(&self) -> &'static str {
+            ""
+        }
+
+        #[zbus(property)]
+        fn attention_icon_pixmap(&self) -> Vec<PixmapEntry> {
+            Vec::new()
+        }
+
+        #[zbus(property)]
+        fn attention_movie_name(&self) -> &'static str {
+            ""
+        }
+
+        #[zbus(property)]
+        fn tool_tip(&self) -> ToolTipData {
+            (
+                String::new(),
+                Vec::new(),
+                "CipherClipboard".to_string(),
+                String::new(),
+            )
+        }
+
+        #[zbus(property)]
+        fn item_is_menu(&self) -> bool {
+            false
+        }
+
+        #[zbus(property)]
+        fn menu(&self) -> zbus::zvariant::ObjectPath<'_> {
+            self.menu_path.as_ref()
+        }
+
+        fn activate(&self, _x: i32, _y: i32) {
+            emit_tray_action(&self.tray_tx, &self.ctx, TrayAction::Show);
+        }
+
+        fn secondary_activate(&self, _x: i32, _y: i32) {
+            emit_tray_action(&self.tray_tx, &self.ctx, TrayAction::Show);
+        }
+
+        fn context_menu(&self, _x: i32, _y: i32) {}
+
+        fn scroll(&self, _delta: i32, _orientation: &str) {}
+    }
+
+    struct DbusMenu {
+        tray_tx: Sender<TrayAction>,
+        ctx: egui::Context,
+        show_label: String,
+        settings_label: String,
+        quit_label: String,
+    }
+
+    impl DbusMenu {
+        fn item_props(&self, id: i32) -> Option<HashMap<String, OwnedValue>> {
+            let mut props = HashMap::new();
+            match id {
+                0 => {
+                    props.insert(
+                        "children-display".to_string(),
+                        OwnedValue::from(zbus::zvariant::Str::from_static("submenu")),
+                    );
+                }
+                MENU_ID_SHOW => {
+                    props.insert(
+                        "label".to_string(),
+                        OwnedValue::from(zbus::zvariant::Str::from(self.show_label.clone())),
+                    );
+                    props.insert("enabled".to_string(), OwnedValue::from(true));
+                    props.insert("visible".to_string(), OwnedValue::from(true));
+                }
+                MENU_ID_SETTINGS => {
+                    props.insert(
+                        "label".to_string(),
+                        OwnedValue::from(zbus::zvariant::Str::from(self.settings_label.clone())),
+                    );
+                    props.insert("enabled".to_string(), OwnedValue::from(true));
+                    props.insert("visible".to_string(), OwnedValue::from(true));
+                }
+                MENU_ID_SEPARATOR => {
+                    props.insert(
+                        "type".to_string(),
+                        OwnedValue::from(zbus::zvariant::Str::from_static("separator")),
+                    );
+                    props.insert("visible".to_string(), OwnedValue::from(true));
+                }
+                MENU_ID_QUIT => {
+                    props.insert(
+                        "label".to_string(),
+                        OwnedValue::from(zbus::zvariant::Str::from(self.quit_label.clone())),
+                    );
+                    props.insert("enabled".to_string(), OwnedValue::from(true));
+                    props.insert("visible".to_string(), OwnedValue::from(true));
+                }
+                _ => return None,
+            }
+            Some(props)
+        }
+
+        fn layout_node(&self, id: i32, include_children: bool) -> zbus::fdo::Result<LayoutItem> {
+            let props = self
+                .item_props(id)
+                .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown menu id {id}")))?;
+            let mut children = Vec::new();
+            if id == 0 && include_children {
+                for child_id in [
+                    MENU_ID_SHOW,
+                    MENU_ID_SETTINGS,
+                    MENU_ID_SEPARATOR,
+                    MENU_ID_QUIT,
+                ] {
+                    let child = self.layout_node(child_id, false)?;
+                    let val = OwnedValue::try_from(Value::from(child))
+                        .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+                    children.push(val);
+                }
+            }
+            Ok((id, props, children))
+        }
+
+        fn handle_click(&self, id: i32) {
+            match id {
+                MENU_ID_SHOW => emit_tray_action(&self.tray_tx, &self.ctx, TrayAction::Show),
+                MENU_ID_SETTINGS => {
+                    emit_tray_action(&self.tray_tx, &self.ctx, TrayAction::OpenSettings);
+                }
+                MENU_ID_QUIT => emit_tray_action(&self.tray_tx, &self.ctx, TrayAction::Quit),
+                _ => {}
+            }
+        }
+    }
+
+    #[zbus::interface(name = "com.canonical.dbusmenu")]
+    impl DbusMenu {
+        #[zbus(property)]
+        fn version(&self) -> u32 {
+            3
+        }
+
+        #[zbus(property)]
+        fn text_direction(&self) -> &'static str {
+            "ltr"
+        }
+
+        #[zbus(property)]
+        fn status(&self) -> &'static str {
+            "normal"
+        }
+
+        #[zbus(property)]
+        fn icon_theme_path(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn get_layout(
+            &self,
+            parent_id: i32,
+            recursion_depth: i32,
+            _property_names: Vec<String>,
+        ) -> zbus::fdo::Result<(u32, LayoutItem)> {
+            let include_children = recursion_depth != 0;
+            let layout = self.layout_node(parent_id, include_children)?;
+            Ok((1, layout))
+        }
+
+        fn get_group_properties(
+            &self,
+            ids: Vec<i32>,
+            _property_names: Vec<String>,
+        ) -> zbus::fdo::Result<Vec<(i32, HashMap<String, OwnedValue>)>> {
+            let target_ids = if ids.is_empty() {
+                vec![
+                    MENU_ID_SHOW,
+                    MENU_ID_SETTINGS,
+                    MENU_ID_SEPARATOR,
+                    MENU_ID_QUIT,
+                ]
+            } else {
+                ids
+            };
+            let mut out = Vec::new();
+            for id in target_ids {
+                if let Some(props) = self.item_props(id) {
+                    out.push((id, props));
+                }
+            }
+            Ok(out)
+        }
+
+        fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<OwnedValue> {
+            let mut props = self
+                .item_props(id)
+                .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown menu id {id}")))?;
+            props
+                .remove(name)
+                .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown property {name}")))
+        }
+
+        fn event(
+            &self,
+            id: i32,
+            event_id: &str,
+            _data: OwnedValue,
+            _timestamp: u32,
+        ) -> zbus::fdo::Result<()> {
+            if event_id == "clicked" {
+                self.handle_click(id);
+            }
+            Ok(())
+        }
+
+        fn event_group(
+            &self,
+            events: Vec<(i32, String, OwnedValue, u32)>,
+        ) -> zbus::fdo::Result<Vec<i32>> {
+            for (id, event_id, _, _) in events {
+                if event_id == "clicked" {
+                    self.handle_click(id);
+                }
+            }
+            Ok(Vec::new())
+        }
+
+        fn about_to_show(&self, _id: i32) -> zbus::fdo::Result<bool> {
+            Ok(false)
+        }
+
+        fn about_to_show_group(&self, _ids: Vec<i32>) -> zbus::fdo::Result<(Vec<i32>, Vec<i32>)> {
+            Ok((Vec::new(), Vec::new()))
+        }
+    }
+
+    fn query_sni_host_registered(conn: &Connection) -> bool {
+        let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(conn) else {
+            return false;
+        };
+        let Ok(watcher_name) = zbus::names::BusName::try_from(WATCHER_SERVICE) else {
+            return false;
+        };
+        if !dbus.name_has_owner(watcher_name).unwrap_or(false) {
+            return false;
+        }
+        let Ok(proxy) =
+            zbus::blocking::Proxy::new(conn, WATCHER_SERVICE, WATCHER_PATH, WATCHER_IFACE)
+        else {
+            return false;
+        };
+        proxy
+            .get_property::<bool>("IsStatusNotifierHostRegistered")
+            .unwrap_or(false)
+    }
+
+    fn register_sni_item(conn: &Connection, service_name: &str) {
+        let Ok(proxy) =
+            zbus::blocking::Proxy::new(conn, WATCHER_SERVICE, WATCHER_PATH, WATCHER_IFACE)
+        else {
+            return;
+        };
+        let _ = proxy.call_method("RegisterStatusNotifierItem", &(service_name,));
+    }
+
+    pub(crate) fn is_status_notifier_host_available() -> bool {
+        Connection::session()
+            .ok()
+            .is_some_and(|conn| query_sni_host_registered(&conn))
+    }
+
+    /// Linux `StatusNotifierItem` + `com.canonical.dbusmenu` system tray backend.
+    pub(crate) struct LinuxTray {
+        _conn: Connection,
+        host_registered: Arc<AtomicBool>,
+        shutdown_tx: Option<Sender<()>>,
+        watcher_handle: Option<thread::JoinHandle<()>>,
+    }
+
+    impl LinuxTray {
+        pub(crate) fn new(
+            tray_tx: Sender<TrayAction>,
+            ctx: egui::Context,
+        ) -> Result<Self, Box<dyn std::error::Error>> {
+            let (rgba, width, height) = load_tray_icon_rgba()?;
+            let argb = rgba_to_sni_argb32(&rgba);
+            let width_i32 = i32::try_from(width).unwrap_or(32);
+            let height_i32 = i32::try_from(height).unwrap_or(32);
+
+            let service_name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
+            let menu_path = OwnedObjectPath::try_from(MENU_PATH)?;
+
+            let tr = &crate::i18n::current().tray;
+            let menu = DbusMenu {
+                tray_tx: tray_tx.clone(),
+                ctx: ctx.clone(),
+                show_label: tr.show.clone(),
+                settings_label: tr.settings.clone(),
+                quit_label: tr.quit.clone(),
+            };
+            let sni = StatusNotifierItem {
+                icon_pixmap: vec![(width_i32, height_i32, argb)],
+                menu_path,
+                tray_tx,
+                ctx,
+            };
+
+            let conn = zbus::blocking::connection::Builder::session()?
+                .name(service_name.as_str())?
+                .serve_at(SNI_PATH, sni)?
+                .serve_at(MENU_PATH, menu)?
+                .build()?;
+
+            register_sni_item(&conn, &service_name);
+            let initial_live = query_sni_host_registered(&conn);
+            let host_registered = Arc::new(AtomicBool::new(initial_live));
+
+            let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
+            let watcher_conn = conn.clone();
+            let watcher_live = Arc::clone(&host_registered);
+            let watcher_handle = thread::Builder::new()
+                .name("linux-tray-watcher".to_string())
+                .spawn(move || {
+                    let mut was_live = initial_live;
+                    loop {
+                        match shutdown_rx.recv_timeout(Duration::from_secs(10)) {
+                            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                let now_live = query_sni_host_registered(&watcher_conn);
+                                if now_live && !was_live {
+                                    register_sni_item(&watcher_conn, &service_name);
+                                }
+                                watcher_live.store(now_live, Ordering::Release);
+                                was_live = now_live;
+                            }
+                        }
+                    }
+                })
+                .ok();
+
+            Ok(Self {
+                _conn: conn,
+                host_registered,
+                shutdown_tx: Some(shutdown_tx),
+                watcher_handle,
+            })
+        }
+
+        pub(crate) fn is_live(&self) -> bool {
+            self.host_registered.load(Ordering::Acquire)
+        }
+    }
+
+    impl Drop for LinuxTray {
+        fn drop(&mut self) {
+            if let Some(tx) = self.shutdown_tx.take() {
+                let _ = tx.send(());
+            }
+            if let Some(handle) = self.watcher_handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
+pub(super) use sni_tray::{is_status_notifier_host_available, LinuxTray};

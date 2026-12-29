@@ -105,6 +105,7 @@ objc2-foundation = { version = "0.3", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.14", features = ["xtest"] }
+zbus = "5"
 
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu"] }

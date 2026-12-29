@@ -22,7 +22,7 @@ impl ClipboardApp {
                 reduce_motion_val,
             );
 
-            if crate::platform::supports_hide_on_blur() {
+            if crate::platform::supports_hide_on_blur(self.has_live_tray()) {
                 ui.separator();
                 changed |= Self::settings_toggle_row(
                     ui,

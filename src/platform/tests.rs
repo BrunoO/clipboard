@@ -8,16 +8,22 @@ use super::*;
 fn test_hide_on_blur_platform_policy() {
     if cfg!(target_os = "linux") {
         assert!(!default_hide_on_blur());
-        assert!(!supports_hide_on_blur());
-        assert!(!supports_window_hiding());
+        assert!(!supports_hide_on_blur(false));
+        assert!(!supports_window_hiding(false));
+        assert!(supports_hide_on_blur(true));
+        assert!(supports_window_hiding(true));
     } else if cfg!(target_os = "windows") {
         assert!(!default_hide_on_blur());
-        assert!(supports_hide_on_blur());
-        assert!(supports_window_hiding());
+        assert!(supports_hide_on_blur(false));
+        assert!(supports_window_hiding(false));
+        assert!(supports_hide_on_blur(true));
+        assert!(supports_window_hiding(true));
     } else if cfg!(target_os = "macos") {
         assert!(default_hide_on_blur());
-        assert!(supports_hide_on_blur());
-        assert!(supports_window_hiding());
+        assert!(supports_hide_on_blur(false));
+        assert!(supports_window_hiding(false));
+        assert!(supports_hide_on_blur(true));
+        assert!(supports_window_hiding(true));
     }
 }
 

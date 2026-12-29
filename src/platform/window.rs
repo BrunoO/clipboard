@@ -2,10 +2,12 @@
 
 use super::resolve_user_visible_path;
 
-/// Platform-backed system tray icon handle (implemented on Windows, no-op elsewhere).
+/// Platform-backed system tray icon handle (implemented on Windows and Linux, no-op on macOS).
 pub(crate) struct SystemTrayBackend {
     #[cfg(target_os = "windows")]
     tray: super::windows::WindowsTray,
+    #[cfg(target_os = "linux")]
+    tray: super::linux::LinuxTray,
 }
 
 impl std::fmt::Debug for SystemTrayBackend {
@@ -15,9 +17,12 @@ impl std::fmt::Debug for SystemTrayBackend {
 }
 
 impl SystemTrayBackend {
-    /// Initializes the OS system tray icon where supported (Windows) and wires click/menu
-    /// events to `tray_tx` + `ctx.request_repaint()`.
-    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+    /// Initializes the OS system tray icon where supported (Windows and Linux) and wires
+    /// click/menu events to `tray_tx` + `ctx.request_repaint()`.
+    #[cfg_attr(
+        not(any(target_os = "windows", target_os = "linux")),
+        allow(unused_variables)
+    )]
     pub(crate) fn new(
         tray_tx: &std::sync::mpsc::Sender<crate::tray::TrayAction>,
         ctx: &eframe::egui::Context,
@@ -39,7 +44,24 @@ impl SystemTrayBackend {
                 }
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
+        {
+            match super::linux::LinuxTray::new(tray_tx.clone(), ctx.clone()) {
+                Ok(tray) => Some(Self { tray }),
+                Err(e) => {
+                    eprintln!(
+                        "⚠️ Failed to initialize Linux system tray icon: {}",
+                        crate::logging::sanitized_error(e.as_ref())
+                    );
+                    crate::logging::log_message(
+                        "WARN",
+                        &format!("Failed to initialize Linux system tray icon: {e}"),
+                    );
+                    None
+                }
+            }
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             None
         }
@@ -56,14 +78,14 @@ impl SystemTrayBackend {
         Ok(Self { tray })
     }
 
-    /// True only while the shell still has a registered notification-area icon.
-    /// Rechecked when hiding in case Explorer restarted or the icon was removed.
-    #[cfg(target_os = "windows")]
+    /// True only while the shell still has a registered notification-area / StatusNotifier host.
+    /// Rechecked when hiding in case Explorer restarted or the panel host disappeared.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub(crate) fn is_live(&self) -> bool {
         self.tray.is_live()
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     #[allow(clippy::unused_self)]
     pub(crate) fn is_live(&self) -> bool {
         false
@@ -299,8 +321,8 @@ pub(crate) fn hide_application() {
 /// - On macOS, invokes OS-level application hiding (`NSApp.hide`) while keeping the winit viewport
 ///   marked visible so `eframe` avoids the 100ms invisible-window repaint throttle and can render
 ///   a fresh Metal frame before unhiding.
-/// - On Linux, hiding the window is disabled while no tray/status-notifier fallback exists:
-///   the window stays mapped and visible in the taskbar and Alt+Tab switcher.
+/// - On Linux, hides the viewport (`Visible(false)`) when a live `StatusNotifier` tray host is
+///   present; otherwise keeps the window mapped so it remains reachable in the taskbar and Alt+Tab.
 pub(crate) fn hide_window_viewport(
     ctx: &eframe::egui::Context,
     has_live_tray: bool,
@@ -327,7 +349,10 @@ pub(crate) fn hide_window_viewport(
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = (ctx, has_live_tray, minimize_to_taskbar);
+        let _ = minimize_to_taskbar;
+        if has_live_tray {
+            ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
+        }
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
