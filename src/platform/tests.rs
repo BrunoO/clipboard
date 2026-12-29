@@ -5,6 +5,20 @@ use super::window::format_panic_error_dialog_message;
 use super::*;
 
 #[test]
+fn test_hide_on_blur_platform_policy() {
+    if cfg!(target_os = "linux") {
+        assert!(!default_hide_on_blur());
+        assert!(!supports_hide_on_blur());
+    } else if cfg!(target_os = "windows") {
+        assert!(!default_hide_on_blur());
+        assert!(supports_hide_on_blur());
+    } else if cfg!(target_os = "macos") {
+        assert!(default_hide_on_blur());
+        assert!(supports_hide_on_blur());
+    }
+}
+
+#[test]
 fn test_platform_capture_and_restore_no_panic() {
     // Calling capture and restore should never panic on any platform
     capture_active_window();

@@ -219,7 +219,11 @@ pub(crate) fn activate_existing_instance(pid: Option<u32>) {
     {
         let _ = super::windows::activate_existing_instance(pid);
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = super::backend::activate_existing_instance(pid);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     let _ = pid;
 }
 
@@ -295,7 +299,8 @@ pub(crate) fn hide_application() {
 /// - On macOS, invokes OS-level application hiding (`NSApp.hide`) while keeping the winit viewport
 ///   marked visible so `eframe` avoids the 100ms invisible-window repaint throttle and can render
 ///   a fresh Metal frame before unhiding.
-/// - On Linux, hides the viewport (`Visible(false)`) and invokes OS-level application hiding.
+/// - On Linux, minimizes to the taskbar instead of hiding completely: there is no tray fallback,
+///   so the window must remain reachable via the taskbar and Alt+Tab.
 pub(crate) fn hide_window_viewport(
     ctx: &eframe::egui::Context,
     has_live_tray: bool,
@@ -320,7 +325,12 @@ pub(crate) fn hide_window_viewport(
         let _ = (ctx, has_live_tray, minimize_to_taskbar);
         hide_application();
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (has_live_tray, minimize_to_taskbar);
+        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Minimized(true));
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = (has_live_tray, minimize_to_taskbar);
         ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Visible(false));
@@ -337,6 +347,8 @@ pub(crate) fn wake_hidden_window_for_hotkey() {
     super::macos::wake_hidden_window_for_hotkey();
     #[cfg(target_os = "windows")]
     super::windows::wake_hidden_window_for_hotkey();
+    #[cfg(target_os = "linux")]
+    super::backend::wake_hidden_window_for_hotkey();
 }
 
 /// Whether `App::ui()` should avoid early-returning a blank frame when `hide_window()` runs
@@ -373,7 +385,7 @@ pub(crate) fn auto_paste_blocked_warning() -> Option<&'static str> {
 
 /// Unhides and orders the main window front at the OS level.
 pub(crate) fn order_front_main_window() {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     super::backend::order_front_main_window();
 }
 

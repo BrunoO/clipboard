@@ -23,6 +23,8 @@ struct X11Session {
     targets: u32,
     password_manager_hint: u32,
     cipherclipboard_targets: u32,
+    net_wm_state: u32,
+    net_wm_state_hidden: u32,
 }
 
 impl X11Session {
@@ -38,6 +40,8 @@ impl X11Session {
         let c_targets = conn.intern_atom(false, b"TARGETS").ok()?;
         let c_hint = conn.intern_atom(false, b"x-kde-passwordManagerHint").ok()?;
         let c_prop = conn.intern_atom(false, b"_CIPHERCLIPBOARD_TARGETS").ok()?;
+        let c_wm_state = conn.intern_atom(false, b"_NET_WM_STATE").ok()?;
+        let c_wm_state_hidden = conn.intern_atom(false, b"_NET_WM_STATE_HIDDEN").ok()?;
 
         let net_active_window = c_active.reply().ok().map_or(0, |r| r.atom);
         let net_wm_pid = c_pid.reply().ok().map_or(0, |r| r.atom);
@@ -46,6 +50,8 @@ impl X11Session {
         let targets = c_targets.reply().ok().map_or(0, |r| r.atom);
         let password_manager_hint = c_hint.reply().ok().map_or(0, |r| r.atom);
         let cipherclipboard_targets = c_prop.reply().ok().map_or(0, |r| r.atom);
+        let net_wm_state = c_wm_state.reply().ok().map_or(0, |r| r.atom);
+        let net_wm_state_hidden = c_wm_state_hidden.reply().ok().map_or(0, |r| r.atom);
 
         Some(Self {
             conn,
@@ -57,6 +63,8 @@ impl X11Session {
             targets,
             password_manager_hint,
             cipherclipboard_targets,
+            net_wm_state,
+            net_wm_state_hidden,
         })
     }
 }
@@ -256,6 +264,77 @@ pub(super) fn restore_focus() {
         let _ = s.conn.flush();
         Some(())
     });
+}
+
+/// Finds the first top-level X11 window owned by `pid`.
+fn find_toplevel_window_for_pid(s: &X11Session, pid: u32) -> Option<Window> {
+    let tree = s.conn.query_tree(s.root).ok()?.reply().ok()?;
+    tree.children
+        .into_iter()
+        .find(|&win| window_pid(s, win) == Some(pid))
+}
+
+/// Asks the window manager to unminimize and focus `win`.
+fn activate_x11_window(s: &X11Session, win: Window) {
+    if s.net_wm_state != 0 && s.net_wm_state_hidden != 0 {
+        let event = ClientMessageEvent {
+            response_type: CLIENT_MESSAGE_EVENT,
+            format: 32,
+            sequence: 0,
+            window: win,
+            type_: s.net_wm_state,
+            data: [0, s.net_wm_state_hidden, 0, 1, 0].into(),
+        };
+        let _ = s.conn.send_event(
+            false,
+            s.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        );
+    }
+    if s.net_active_window != 0 {
+        let event = ClientMessageEvent {
+            response_type: CLIENT_MESSAGE_EVENT,
+            format: 32,
+            sequence: 0,
+            window: win,
+            type_: s.net_active_window,
+            data: [1, x11rb::CURRENT_TIME, 0, 0, 0].into(),
+        };
+        let _ = s.conn.send_event(
+            false,
+            s.root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        );
+    }
+    let _ = s.conn.map_window(win);
+    let _ = s.conn.flush();
+}
+
+pub(super) fn order_front_main_window() {
+    let pid = std::process::id();
+    let _ = with_x11(|s| {
+        let win = find_toplevel_window_for_pid(s, pid)?;
+        activate_x11_window(s, win);
+        Some(())
+    });
+}
+
+pub(super) fn wake_hidden_window_for_hotkey() {
+    order_front_main_window();
+}
+
+pub(super) fn activate_existing_instance(pid: Option<u32>) -> bool {
+    let Some(pid) = pid else {
+        return false;
+    };
+    with_x11(|s| {
+        let win = find_toplevel_window_for_pid(s, pid)?;
+        activate_x11_window(s, win);
+        Some(())
+    })
+    .is_some()
 }
 
 pub(super) fn is_target_foreground() -> bool {

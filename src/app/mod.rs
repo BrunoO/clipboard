@@ -2595,7 +2595,8 @@ impl ClipboardApp {
                 if should_hide_on_blur(
                     BlurPolicy {
                         has_been_focused: self.window_state.has_been_focused,
-                        hide_on_blur_setting: self.settings.hide_on_blur,
+                        hide_on_blur_setting: self.settings.hide_on_blur
+                            && crate::platform::supports_hide_on_blur(),
                         in_show_grace_period,
                     },
                     BlurWindowState {

@@ -208,10 +208,20 @@ pub(crate) fn set_paste_next_in_flight(in_flight: bool) {
 }
 
 /// Returns the platform default for `hide_on_blur` (`false` on Windows where clicking outside
-/// while interacting with the taskbar/tray is common, `true` elsewhere).
+/// while interacting with the taskbar/tray is common, `false` on Linux where there is no tray
+/// fallback, and `true` on macOS).
 #[must_use]
 pub(crate) const fn default_hide_on_blur() -> bool {
-    !cfg!(target_os = "windows")
+    cfg!(target_os = "macos")
+}
+
+/// Returns `true` when auto-dismissing the window on focus loss is supported.
+///
+/// Linux has no tray fallback yet, so hiding on blur/Alt+Tab can strand the window; keep it
+/// visible in the taskbar and Alt+Tab switcher instead.
+#[must_use]
+pub(crate) const fn supports_hide_on_blur() -> bool {
+    !cfg!(target_os = "linux")
 }
 
 /// Returns the platform default for `minimize_to_taskbar` (`true` on Windows so

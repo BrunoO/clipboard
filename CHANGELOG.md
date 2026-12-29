@@ -12,6 +12,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Changed
 
 ### Fixed
+- **Linux window recovery and Alt+Tab visibility:** Hiding or blurring the window on Linux no longer makes it unreachable. Dismiss-on-blur is disabled on Linux and hidden from Settings, dismissive close/Escape/hide actions minimize to the taskbar instead of fully hiding the window, and second-instance launches plus hotkey summons reactivate the existing X11 window.
 
 ## [1.2.0] - 2026-12-25
 

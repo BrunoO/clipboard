@@ -22,15 +22,17 @@ impl ClipboardApp {
                 reduce_motion_val,
             );
 
-            ui.separator();
-            changed |= Self::settings_toggle_row(
-                ui,
-                is_dark,
-                &s.dismiss_blur_label,
-                &s.dismiss_blur_desc,
-                &mut self.settings.hide_on_blur,
-                reduce_motion_val,
-            );
+            if crate::platform::supports_hide_on_blur() {
+                ui.separator();
+                changed |= Self::settings_toggle_row(
+                    ui,
+                    is_dark,
+                    &s.dismiss_blur_label,
+                    &s.dismiss_blur_desc,
+                    &mut self.settings.hide_on_blur,
+                    reduce_motion_val,
+                );
+            }
 
             if crate::platform::supports_minimize_to_taskbar() {
                 ui.separator();
