@@ -842,6 +842,10 @@ pub(crate) struct AppSettings {
     pub(crate) max_db_size_mb: u64,
     #[serde(default = "default_hide_on_blur")]
     pub(crate) hide_on_blur: bool,
+    /// One-time migration marker: older Linux builds defaulted `hide_on_blur` to `true`
+    /// before a tray fallback existed, stranding the window on Alt+Tab.
+    #[serde(default)]
+    pub(crate) linux_hide_on_blur_migrated: bool,
     #[serde(default = "default_minimize_to_taskbar")]
     pub(crate) minimize_to_taskbar: bool,
     #[serde(default = "default_restore_focus")]
@@ -977,6 +981,16 @@ const fn default_keyring_explanation_shown() -> bool {
     false
 }
 
+/// One-time Linux migration for settings persisted by older builds that defaulted
+/// `hide_on_blur` to `true` before a tray fallback existed. Once migrated, an explicit
+/// user choice (with a live tray) is preserved.
+const fn apply_linux_hide_on_blur_migration(settings: &mut AppSettings, is_linux: bool) {
+    if is_linux && !settings.linux_hide_on_blur_migrated {
+        settings.hide_on_blur = false;
+        settings.linux_hide_on_blur_migrated = true;
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -995,6 +1009,7 @@ impl Default for AppSettings {
             hide_on_copy: true,
             max_db_size_mb: default_max_db_size_mb(),
             hide_on_blur: default_hide_on_blur(),
+            linux_hide_on_blur_migrated: cfg!(target_os = "linux"),
             minimize_to_taskbar: default_minimize_to_taskbar(),
             restore_focus: true,
             auto_paste: true,
@@ -1048,6 +1063,7 @@ impl AppSettings {
                     settings.ui_zoom_percent = settings
                         .ui_zoom_percent
                         .clamp(MIN_UI_ZOOM_PERCENT, MAX_UI_ZOOM_PERCENT);
+                    apply_linux_hide_on_blur_migration(&mut settings, cfg!(target_os = "linux"));
                     settings
                 }
                 Err(e) => {
@@ -1228,6 +1244,33 @@ mod tests {
 
     fn test_hex_key(seed: u64) -> String {
         format!("{seed:016x}").repeat(4)
+    }
+
+    #[test]
+    fn test_linux_hide_on_blur_migration_is_one_time() {
+        let mut legacy = AppSettings {
+            hide_on_blur: true,
+            linux_hide_on_blur_migrated: false,
+            ..AppSettings::default()
+        };
+        apply_linux_hide_on_blur_migration(&mut legacy, true);
+        assert!(!legacy.hide_on_blur);
+        assert!(legacy.linux_hide_on_blur_migrated);
+
+        // An explicit choice made after migration is preserved on later loads.
+        legacy.hide_on_blur = true;
+        apply_linux_hide_on_blur_migration(&mut legacy, true);
+        assert!(legacy.hide_on_blur);
+
+        // Non-Linux platforms are untouched.
+        let mut other = AppSettings {
+            hide_on_blur: true,
+            linux_hide_on_blur_migrated: false,
+            ..AppSettings::default()
+        };
+        apply_linux_hide_on_blur_migration(&mut other, false);
+        assert!(other.hide_on_blur);
+        assert!(!other.linux_hide_on_blur_migrated);
     }
 
     #[test]

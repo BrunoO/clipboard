@@ -12,18 +12,28 @@ fn test_hide_on_blur_platform_policy() {
         assert!(!supports_window_hiding(false));
         assert!(supports_hide_on_blur(true));
         assert!(supports_window_hiding(true));
+        assert!(!effective_start_hidden(true, false));
+        assert!(effective_start_hidden(true, true));
+        assert!(!effective_start_hidden(false, true));
+        assert!(should_rescue_hidden_window(false, false));
+        assert!(!should_rescue_hidden_window(false, true));
+        assert!(!should_rescue_hidden_window(true, false));
     } else if cfg!(target_os = "windows") {
         assert!(!default_hide_on_blur());
         assert!(supports_hide_on_blur(false));
         assert!(supports_window_hiding(false));
         assert!(supports_hide_on_blur(true));
         assert!(supports_window_hiding(true));
+        assert!(effective_start_hidden(true, false));
+        assert!(!should_rescue_hidden_window(false, false));
     } else if cfg!(target_os = "macos") {
         assert!(default_hide_on_blur());
         assert!(supports_hide_on_blur(false));
         assert!(supports_window_hiding(false));
         assert!(supports_hide_on_blur(true));
         assert!(supports_window_hiding(true));
+        assert!(effective_start_hidden(true, false));
+        assert!(!should_rescue_hidden_window(false, false));
     }
 }
 

@@ -208,8 +208,8 @@ pub(crate) fn set_paste_next_in_flight(in_flight: bool) {
 }
 
 /// Returns the platform default for `hide_on_blur` (`false` on Windows where clicking outside
-/// while interacting with the taskbar/tray is common, `false` on Linux where there is no tray
-/// fallback, and `true` on macOS).
+/// while interacting with the taskbar/tray is common, `false` on Linux where hiding requires a
+/// live tray host, and `true` on macOS).
 #[must_use]
 pub(crate) const fn default_hide_on_blur() -> bool {
     cfg!(target_os = "macos")
@@ -229,6 +229,24 @@ pub(crate) const fn supports_window_hiding(has_live_tray: bool) -> bool {
 #[must_use]
 pub(crate) const fn supports_hide_on_blur(has_live_tray: bool) -> bool {
     supports_window_hiding(has_live_tray)
+}
+
+/// Returns whether an `--autostart` launch should actually remain hidden once the tray
+/// service has been constructed.
+///
+/// This is a second gate after the pre-window SNI host probe: if tray initialization
+/// failed (or no live host is registered), the window must start visible.
+#[must_use]
+pub(crate) const fn effective_start_hidden(requested: bool, has_live_tray: bool) -> bool {
+    requested && supports_window_hiding(has_live_tray)
+}
+
+/// Returns `true` when a hidden window has lost its tray recovery path and must be shown.
+///
+/// This rescues the window if the Linux `StatusNotifier` host disappears while hidden.
+#[must_use]
+pub(crate) const fn should_rescue_hidden_window(is_visible: bool, has_live_tray: bool) -> bool {
+    !is_visible && !supports_window_hiding(has_live_tray)
 }
 
 /// Returns `true` when `--autostart` should launch with the main window hidden.

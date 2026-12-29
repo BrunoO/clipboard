@@ -1091,7 +1091,7 @@ mod sni_tray {
 
         #[zbus(property)]
         fn window_id(&self) -> i32 {
-            0
+            i32::try_from(super::MAIN_X11_WINDOW.load(Ordering::Acquire)).unwrap_or(0)
         }
 
         #[zbus(property)]
@@ -1420,6 +1420,7 @@ mod sni_tray {
 
             let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
             let watcher_conn = conn.clone();
+            let watcher_ctx = ctx.clone();
             let watcher_live = Arc::clone(&host_registered);
             let watcher_handle = thread::Builder::new()
                 .name("linux-tray-watcher".to_string())
@@ -1432,6 +1433,9 @@ mod sni_tray {
                                 let now_live = query_sni_host_registered(&watcher_conn);
                                 if now_live && !was_live {
                                     register_sni_item(&watcher_conn, &service_name);
+                                }
+                                if now_live != was_live {
+                                    watcher_ctx.request_repaint();
                                 }
                                 watcher_live.store(now_live, Ordering::Release);
                                 was_live = now_live;

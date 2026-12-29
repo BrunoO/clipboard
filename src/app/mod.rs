@@ -283,10 +283,10 @@ pub(crate) struct AppServices {
     pub(crate) hotkey_service: Option<HotkeyService>,
     pub(crate) tray_rx: Receiver<TrayAction>,
     #[cfg_attr(
-        not(target_os = "windows"),
+        not(any(target_os = "windows", target_os = "linux")),
         allow(
             dead_code,
-            reason = "tray_service is only populated on Windows; unused on macOS/Linux"
+            reason = "tray_service is populated on Windows/Linux; unused on macOS"
         )
     )]
     pub(crate) tray_service: Option<TrayService>,
@@ -553,8 +553,26 @@ impl ClipboardApp {
     ) -> Self {
         let StartupOptions {
             startup_error,
-            start_hidden,
+            start_hidden: requested_start_hidden,
         } = startup;
+        // The pre-window SNI probe can race tray initialization: only stay hidden when a
+        // live tray actually exists after construction (Linux), otherwise start visible.
+        let has_live_tray = services
+            .tray_service
+            .as_ref()
+            .is_some_and(TrayService::is_live);
+        let start_hidden =
+            crate::platform::effective_start_hidden(requested_start_hidden, has_live_tray);
+        if requested_start_hidden && !start_hidden {
+            crate::logging::log_message(
+                "WARN",
+                "Autostart requested hidden start but no live tray is available; starting visible",
+            );
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
         if start_hidden {
             crate::logging::log_message("INFO", "Started hidden via --autostart");
         }
@@ -2572,6 +2590,16 @@ impl ClipboardApp {
             if !(self.window_state.is_visible && in_show_grace_period) {
                 self.show_window(ctx);
             }
+            return;
+        }
+
+        // If the tray host disappeared while hidden (e.g. XFCE panel/SNI host restart),
+        // the hidden window has no recovery path left: show it again.
+        if crate::platform::should_rescue_hidden_window(
+            self.window_state.is_visible,
+            self.has_live_tray(),
+        ) {
+            self.show_window(ctx);
             return;
         }
 

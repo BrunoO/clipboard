@@ -16,8 +16,8 @@ pub(crate) enum TrayAction {
 
 /// Manages the OS system tray icon lifecycle.
 ///
-/// Currently implemented on Windows so users can always restore or quit the app
-/// even when the window is hidden or global hotkey registration fails.
+/// Currently implemented on Windows and Linux (SNI) so users can always restore or quit
+/// the app even when the window is hidden or global hotkey registration fails.
 #[derive(Debug)]
 pub(crate) struct TrayService {
     backend: SystemTrayBackend,

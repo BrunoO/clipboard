@@ -14,6 +14,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - **Linux AZERTY `Ctrl+ù` global hotkey:** Quote-key bindings now resolve to the physical `ù` key on X11 via the keymap-aware listener instead of `global-hotkey`'s `apostrophe` keysym (which lands on the `4` key on AZERTY), and the Settings hotkey UI displays `ù` on AZERTY layouts.
 - **Linux window recovery and Alt+Tab visibility:** The window stays visible and listed in the taskbar/window switcher on Linux. Dismiss-on-blur is disabled and hidden from Settings, dismiss actions no longer minimize or unmap the window (keeping it visible in Alt+Tab, including under XFCE), `--autostart` starts the window visible, window close quits cleanly, and hotkey summons plus second-instance launches reactivate the existing X11 window.
+- **Linux tray-loss recovery and legacy settings migration:** If the `StatusNotifier` tray host disappears while the window is hidden, the window is shown again instead of remaining stranded; hidden `--autostart` is gated on the constructed tray actually being live; the SNI `WindowId` now reports the registered X11 window ID; and legacy Linux `hide_on_blur: true` settings persisted by older builds are migrated to `false` once.
 
 ## [1.2.0] - 2026-12-25
 
