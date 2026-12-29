@@ -93,7 +93,8 @@ where
     reason = "startup orchestration sequence: data dir, instance lock, DB, settings, channels, and services"
 )]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let start_hidden = has_autostart_arg(std::env::args());
+    let start_hidden =
+        has_autostart_arg(std::env::args()) && crate::platform::supports_window_hiding();
     println!("🚀 Starting CipherClipboard (Encrypted Clipboard Manager)...");
 
     // 1. Resolve and initialize application data directory

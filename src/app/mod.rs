@@ -1130,28 +1130,33 @@ impl ClipboardApp {
     }
 
     fn hide_window(&mut self, ctx: &egui::Context, restore_focus: bool, auto_paste: bool) {
-        self.window_state.is_visible = false;
-        self.window_state.has_been_focused = false;
-        self.window_state.was_inactive_since_hidden = false;
-        self.window_state.last_hide_instant = Some(Instant::now());
+        let hide_viewport = crate::platform::supports_window_hiding();
+        if hide_viewport {
+            self.window_state.is_visible = false;
+            self.window_state.has_been_focused = false;
+            self.window_state.was_inactive_since_hidden = false;
+            self.window_state.last_hide_instant = Some(Instant::now());
+        }
         self.dialogs.show_clear_confirm_dialog = false;
         self.revealed_secrets.clear();
         self.clear_pending_undo_delete();
 
-        let has_live_tray = self
-            .services
-            .tray_service
-            .as_ref()
-            .is_some_and(TrayService::is_live);
-        #[cfg(debug_assertions)]
-        crate::logging::log_message(
-            "INFO",
-            &format!(
-                "hide_window called (minimize_to_taskbar={}, has_live_tray={has_live_tray})",
-                self.settings.minimize_to_taskbar
-            ),
-        );
-        platform::hide_window_viewport(ctx, has_live_tray, self.settings.minimize_to_taskbar);
+        if hide_viewport {
+            let has_live_tray = self
+                .services
+                .tray_service
+                .as_ref()
+                .is_some_and(TrayService::is_live);
+            #[cfg(debug_assertions)]
+            crate::logging::log_message(
+                "INFO",
+                &format!(
+                    "hide_window called (minimize_to_taskbar={}, has_live_tray={has_live_tray})",
+                    self.settings.minimize_to_taskbar
+                ),
+            );
+            platform::hide_window_viewport(ctx, has_live_tray, self.settings.minimize_to_taskbar);
+        }
 
         let mut auto_paste = auto_paste;
         if auto_paste {
@@ -2633,6 +2638,14 @@ impl ClipboardApp {
     fn handle_window_close_request(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.is_quitting {
+                return;
+            }
+            if !crate::platform::supports_window_hiding() {
+                crate::logging::log_message(
+                    "INFO",
+                    "CloseRequested on platform without background hiding; quitting",
+                );
+                self.quit(ctx);
                 return;
             }
             crate::logging::log_message(

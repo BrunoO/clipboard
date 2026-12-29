@@ -9,12 +9,15 @@ fn test_hide_on_blur_platform_policy() {
     if cfg!(target_os = "linux") {
         assert!(!default_hide_on_blur());
         assert!(!supports_hide_on_blur());
+        assert!(!supports_window_hiding());
     } else if cfg!(target_os = "windows") {
         assert!(!default_hide_on_blur());
         assert!(supports_hide_on_blur());
+        assert!(supports_window_hiding());
     } else if cfg!(target_os = "macos") {
         assert!(default_hide_on_blur());
         assert!(supports_hide_on_blur());
+        assert!(supports_window_hiding());
     }
 }
 

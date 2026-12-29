@@ -299,8 +299,8 @@ pub(crate) fn hide_application() {
 /// - On macOS, invokes OS-level application hiding (`NSApp.hide`) while keeping the winit viewport
 ///   marked visible so `eframe` avoids the 100ms invisible-window repaint throttle and can render
 ///   a fresh Metal frame before unhiding.
-/// - On Linux, minimizes to the taskbar instead of hiding completely: there is no tray fallback,
-///   so the window must remain reachable via the taskbar and Alt+Tab.
+/// - On Linux, hiding the window is disabled while no tray/status-notifier fallback exists:
+///   the window stays mapped and visible in the taskbar and Alt+Tab switcher.
 pub(crate) fn hide_window_viewport(
     ctx: &eframe::egui::Context,
     has_live_tray: bool,
@@ -327,8 +327,7 @@ pub(crate) fn hide_window_viewport(
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = (has_live_tray, minimize_to_taskbar);
-        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Minimized(true));
+        let _ = (ctx, has_live_tray, minimize_to_taskbar);
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
