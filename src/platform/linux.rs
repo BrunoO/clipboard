@@ -1026,7 +1026,8 @@ pub(super) fn set_autostart(enabled: bool) -> Result<(), String> {
 #[allow(
     clippy::needless_pass_by_value,
     clippy::unused_self,
-    reason = "zbus #[interface] requires owned D-Bus parameter types and &self receivers"
+    clippy::used_underscore_binding,
+    reason = "zbus #[interface] requires owned D-Bus parameter types, &self receivers, and expands underscore bindings in generated code"
 )]
 mod sni_tray {
     use crate::tray::{load_tray_icon_rgba, rgba_to_sni_argb32, TrayAction};
@@ -1285,7 +1286,7 @@ mod sni_tray {
             &self,
             ids: Vec<i32>,
             _property_names: Vec<String>,
-        ) -> zbus::fdo::Result<Vec<(i32, HashMap<String, OwnedValue>)>> {
+        ) -> Vec<(i32, HashMap<String, OwnedValue>)> {
             let target_ids = if ids.is_empty() {
                 vec![
                     MENU_ID_SHOW,
@@ -1302,7 +1303,7 @@ mod sni_tray {
                     out.push((id, props));
                 }
             }
-            Ok(out)
+            out
         }
 
         fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<OwnedValue> {
@@ -1314,37 +1315,27 @@ mod sni_tray {
                 .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("unknown property {name}")))
         }
 
-        fn event(
-            &self,
-            id: i32,
-            event_id: &str,
-            _data: OwnedValue,
-            _timestamp: u32,
-        ) -> zbus::fdo::Result<()> {
+        fn event(&self, id: i32, event_id: &str, _data: OwnedValue, _timestamp: u32) {
             if event_id == "clicked" {
                 self.handle_click(id);
             }
-            Ok(())
         }
 
-        fn event_group(
-            &self,
-            events: Vec<(i32, String, OwnedValue, u32)>,
-        ) -> zbus::fdo::Result<Vec<i32>> {
+        fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
             for (id, event_id, _, _) in events {
                 if event_id == "clicked" {
                     self.handle_click(id);
                 }
             }
-            Ok(Vec::new())
+            Vec::new()
         }
 
-        fn about_to_show(&self, _id: i32) -> zbus::fdo::Result<bool> {
-            Ok(false)
+        fn about_to_show(&self, _id: i32) -> bool {
+            false
         }
 
-        fn about_to_show_group(&self, _ids: Vec<i32>) -> zbus::fdo::Result<(Vec<i32>, Vec<i32>)> {
-            Ok((Vec::new(), Vec::new()))
+        fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+            (Vec::new(), Vec::new())
         }
     }
 
@@ -1378,9 +1369,7 @@ mod sni_tray {
     }
 
     pub(crate) fn is_status_notifier_host_available() -> bool {
-        Connection::session()
-            .ok()
-            .is_some_and(|conn| query_sni_host_registered(&conn))
+        Connection::session().is_ok_and(|conn| query_sni_host_registered(&conn))
     }
 
     /// Linux `StatusNotifierItem` + `com.canonical.dbusmenu` system tray backend.

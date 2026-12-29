@@ -78,7 +78,7 @@ impl SystemTrayBackend {
         Ok(Self { tray })
     }
 
-    /// True only while the shell still has a registered notification-area / StatusNotifier host.
+    /// True only while the shell still has a registered notification-area / `StatusNotifier` host.
     /// Rechecked when hiding in case Explorer restarted or the panel host disappeared.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub(crate) fn is_live(&self) -> bool {
@@ -311,7 +311,7 @@ pub(crate) fn configure_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
 }
 
 /// Hides the entire application at the OS level (macOS `[NSApp hide:]`).
-#[cfg_attr(target_os = "windows", allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn hide_application() {
     #[cfg(target_os = "macos")]
     super::macos::hide_app();
