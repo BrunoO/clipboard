@@ -110,7 +110,9 @@ pub(crate) fn register_main_window(cc: &eframe::CreationContext<'_>) {
     super::macos::register_main_window(cc);
     #[cfg(target_os = "windows")]
     super::windows::register_main_window(cc);
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    super::backend::register_main_window(cc);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let _ = cc;
 }
 
@@ -371,8 +373,6 @@ pub(crate) fn wake_hidden_window_for_hotkey() {
     super::macos::wake_hidden_window_for_hotkey();
     #[cfg(target_os = "windows")]
     super::windows::wake_hidden_window_for_hotkey();
-    #[cfg(target_os = "linux")]
-    super::backend::wake_hidden_window_for_hotkey();
 }
 
 /// Whether `App::ui()` should avoid early-returning a blank frame when `hide_window()` runs

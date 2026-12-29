@@ -1,3 +1,4 @@
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::xtest::ConnectionExt as XTestConnectionExt;
 use x11rb::rust_connection::RustConnection;
 
+static MAIN_X11_WINDOW: AtomicU32 = AtomicU32::new(0);
 static PREVIOUS_X11_WINDOW: AtomicU32 = AtomicU32::new(0);
 
 const X11_RECONNECT_BACKOFF: Duration = Duration::from_secs(5);
@@ -354,17 +356,31 @@ fn activate_x11_window(s: &X11Session, win: Window) {
     let _ = s.conn.flush();
 }
 
+pub(super) fn register_main_window(cc: &eframe::CreationContext<'_>) {
+    if let Ok(handle) = cc.window_handle() {
+        let x11_win = match handle.as_raw() {
+            RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+            RawWindowHandle::Xcb(h) => Some(h.window.get()),
+            _ => None,
+        };
+        if let Some(win) = x11_win.filter(|&w| w != 0) {
+            MAIN_X11_WINDOW.store(win, Ordering::Release);
+        }
+    }
+}
+
 pub(super) fn order_front_main_window() {
+    let registered = MAIN_X11_WINDOW.load(Ordering::Acquire);
     let pid = std::process::id();
     let _ = with_x11(|s| {
-        let win = find_toplevel_window_for_pid(s, pid)?;
+        let win = if registered != 0 {
+            registered
+        } else {
+            find_toplevel_window_for_pid(s, pid)?
+        };
         activate_x11_window(s, win);
         Some(())
     });
-}
-
-pub(super) fn wake_hidden_window_for_hotkey() {
-    order_front_main_window();
 }
 
 pub(super) fn activate_existing_instance(pid: Option<u32>) -> bool {
@@ -805,7 +821,6 @@ mod x11_quote_hotkey {
                         crate::hotkey::HotkeyAction::ToggleWindow => {
                             crate::platform::capture_active_window();
                             let _ = hotkey_tx.try_send(());
-                            crate::platform::wake_hidden_window_for_hotkey();
                             ctx.request_repaint();
                         }
                         crate::hotkey::HotkeyAction::PasteNext => {
@@ -1040,9 +1055,6 @@ mod sni_tray {
     type LayoutItem = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
 
     fn emit_tray_action(tx: &Sender<TrayAction>, ctx: &egui::Context, action: TrayAction) {
-        if !matches!(action, TrayAction::Quit) {
-            super::wake_hidden_window_for_hotkey();
-        }
         let _ = tx.send(action);
         ctx.request_repaint();
     }
@@ -1077,7 +1089,7 @@ mod sni_tray {
         }
 
         #[zbus(property)]
-        fn window_id(&self) -> u32 {
+        fn window_id(&self) -> i32 {
             0
         }
 
