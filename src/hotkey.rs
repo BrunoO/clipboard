@@ -60,6 +60,21 @@ fn register_hotkey_batch(
     let mut results = Vec::new();
 
     for &(action, hk) in entries {
+        // global-hotkey resolves `Code::Quote` by keysym (`apostrophe`) on X11, which on
+        // French/Belgian AZERTY selects the `4` key instead of the physical `ù` key.
+        // Grab the physical Quote position ourselves on Linux first.
+        if cfg!(target_os = "linux")
+            && hk.key == global_hotkey::hotkey::Code::Quote
+            && quote_fallback.try_register(hk, action)
+        {
+            results.push(HotkeyRegistrationResult {
+                action,
+                hotkey: hk,
+                success: true,
+                error: None,
+            });
+            continue;
+        }
         match manager.register(hk) {
             Ok(()) => {
                 action_map.insert(hk.id(), action);

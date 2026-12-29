@@ -215,13 +215,22 @@ pub(crate) const fn default_hide_on_blur() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// Returns `true` when the window may be hidden/minimized in the background on dismiss.
+///
+/// Linux currently has no tray fallback and XFCE excludes minimized windows from its default
+/// window switcher, so Linux keeps the window visible in the taskbar and Alt+Tab switcher.
+#[must_use]
+pub(crate) const fn supports_window_hiding() -> bool {
+    !cfg!(target_os = "linux")
+}
+
 /// Returns `true` when auto-dismissing the window on focus loss is supported.
 ///
 /// Linux has no tray fallback yet, so hiding on blur/Alt+Tab can strand the window; keep it
 /// visible in the taskbar and Alt+Tab switcher instead.
 #[must_use]
 pub(crate) const fn supports_hide_on_blur() -> bool {
-    !cfg!(target_os = "linux")
+    supports_window_hiding()
 }
 
 /// Returns the platform default for `minimize_to_taskbar` (`true` on Windows so
@@ -397,7 +406,7 @@ pub(crate) use hotkey_layout::decode_windows_vk_to_char;
 pub(crate) use hotkey_layout::QuoteHotkeyFallback;
 #[allow(unused_imports)]
 pub(crate) use hotkey_layout::{
-    layout_keycap_label, layout_scancode_keycap_label, quote_key_is_ugrave,
+    layout_keycap_label, layout_scancode_keycap_label, quote_key_is_ugrave, quote_key_label,
     resolve_punctuation_key, PunctuationKeyResolution,
 };
 #[allow(unused_imports)]

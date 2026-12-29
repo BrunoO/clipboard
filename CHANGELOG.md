@@ -12,7 +12,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Changed
 
 ### Fixed
-- **Linux window recovery and Alt+Tab visibility:** Hiding or blurring the window on Linux no longer makes it unreachable. Dismiss-on-blur is disabled on Linux and hidden from Settings, dismissive close/Escape/hide actions minimize to the taskbar instead of fully hiding the window, and second-instance launches plus hotkey summons reactivate the existing X11 window.
+- **Linux AZERTY `Ctrl+ù` global hotkey:** Quote-key bindings now resolve to the physical `ù` key on X11 via the keymap-aware listener instead of `global-hotkey`'s `apostrophe` keysym (which lands on the `4` key on AZERTY), and the Settings hotkey UI displays `ù` on AZERTY layouts.
+- **Linux window recovery and Alt+Tab visibility:** The window stays visible and listed in the taskbar/window switcher on Linux. Dismiss-on-blur is disabled and hidden from Settings, dismiss actions no longer minimize or unmap the window (keeping it visible in Alt+Tab, including under XFCE), `--autostart` starts the window visible, window close quits cleanly, and hotkey summons plus second-instance launches reactivate the existing X11 window.
 
 ## [1.2.0] - 2026-12-25
 

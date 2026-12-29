@@ -190,6 +190,20 @@ pub(crate) fn layout_scancode_keycap_label(scancode: u32, us_default: char) -> O
     }
 }
 
+pub(crate) fn quote_key_label() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        if super::backend::quote_key_is_ugrave() {
+            return Some("ù");
+        }
+    }
+    if quote_key_is_ugrave() {
+        Some("ù")
+    } else {
+        None
+    }
+}
+
 /// Returns `true` on Windows when the current keyboard layout produces `ù` for the
 /// physical key in the US `Quote` position (French/Belgian AZERTY layouts).
 #[must_use]

@@ -291,13 +291,7 @@ fn egui_key_to_hotkey_name(key: egui::Key) -> Option<&'static str> {
         egui::Key::Num7 => "7",
         egui::Key::Num8 => "8",
         egui::Key::Num9 => "9",
-        egui::Key::Quote => {
-            if crate::platform::quote_key_is_ugrave() {
-                "ù"
-            } else {
-                "Quote"
-            }
-        }
+        egui::Key::Quote => crate::platform::quote_key_label().unwrap_or("Quote"),
         egui::Key::Comma => "Comma",
         egui::Key::Minus => "Minus",
         egui::Key::Equals => "Equal",

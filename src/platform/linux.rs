@@ -367,6 +367,20 @@ fn find_keycode<C: Connection>(conn: &C, target_keysym: u32) -> Option<u8> {
     None
 }
 
+fn find_quote_keycode<C: Connection>(conn: &C) -> Option<u8> {
+    const XK_UGRAVE: u32 = 0x00f9;
+    const XK_APOSTROPHE: u32 = 0x0027;
+    find_keycode(conn, XK_UGRAVE).or_else(|| find_keycode(conn, XK_APOSTROPHE))
+}
+
+/// Returns `true` when the active X11 keymap maps the physical Quote key to `ù` (AZERTY).
+pub(super) fn quote_key_is_ugrave() -> bool {
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| {
+        with_x11(|s| Some(find_keycode(&s.conn, 0x00f9).is_some())).unwrap_or(false)
+    })
+}
+
 pub(super) fn simulate_paste() {
     const XK_CONTROL_L: u32 = 0xffe3;
     const XK_V_LOWER: u32 = 0x0076;
@@ -629,8 +643,12 @@ mod x11_quote_hotkey {
         Shutdown,
     }
 
-    /// Fallback X11 key-grab listener used when `global-hotkey` fails to register
-    /// `Code::Quote` on certain Linux X11 keyboard layouts.
+    /// Fallback X11 key-grab listener for `Code::Quote` bindings (e.g. Ctrl+ù on AZERTY).
+    ///
+    /// `global-hotkey` maps `Code::Quote` to the X11 `apostrophe` keysym, which on French /
+    /// Belgian AZERTY layouts resolves to the `4` key rather than the physical `ù` key.
+    /// This listener grabs the keycode whose keysyms include `ugrave` (falling back to
+    /// `apostrophe` on layouts without `ugrave`).
     pub(crate) struct QuoteHotkeyFallback {
         tx: Sender<Msg>,
         handle: Option<thread::JoinHandle<()>>,
@@ -698,35 +716,6 @@ mod x11_quote_hotkey {
             ModMask::LOCK,
             ModMask::M2 | ModMask::LOCK,
         ]
-    }
-
-    fn find_quote_keycode<C: Connection>(conn: &C) -> Option<u8> {
-        const XK_UGRAVE: u32 = 0x00f9;
-        const XK_APOSTROPHE: u32 = 0x0027;
-        let min_kc = conn.setup().min_keycode;
-        let max_kc = conn.setup().max_keycode;
-        let count = max_kc.checked_sub(min_kc)?.saturating_add(1);
-        let mapping = conn
-            .get_keyboard_mapping(min_kc, count)
-            .ok()?
-            .reply()
-            .ok()?;
-        let per_kc = usize::from(mapping.keysyms_per_keycode);
-        if per_kc == 0 {
-            return None;
-        }
-        for target in [XK_UGRAVE, XK_APOSTROPHE] {
-            for (idx, chunk) in mapping.keysyms.chunks(per_kc).enumerate() {
-                if chunk.contains(&target) {
-                    if let Ok(offset) = u8::try_from(idx) {
-                        if let Some(kc) = min_kc.checked_add(offset) {
-                            return Some(kc);
-                        }
-                    }
-                }
-            }
-        }
-        None
     }
 
     fn ungrab_all<C: Connection>(
@@ -806,7 +795,7 @@ mod x11_quote_hotkey {
         hk: HotKey,
         action: crate::hotkey::HotkeyAction,
     ) -> Result<(), ()> {
-        let kc = find_quote_keycode(conn).ok_or(())?;
+        let kc = super::find_quote_keycode(&conn).ok_or(())?;
         let mods = mods_to_x11(hk.mods);
         let ok = ignored_mods().into_iter().all(|m| {
             conn.grab_key(false, root, mods | m, kc, GrabMode::ASYNC, GrabMode::ASYNC)

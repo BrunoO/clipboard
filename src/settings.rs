@@ -554,7 +554,7 @@ impl ParsedHotkey {
                 Code::F22 => "F22",
                 Code::F23 => "F23",
                 Code::F24 => "F24",
-                Code::Quote => "Quote",
+                Code::Quote => crate::platform::quote_key_label().unwrap_or("Quote"),
                 Code::Comma => "Comma",
                 Code::Minus => "Minus",
                 Code::Equal => "Equal",
