@@ -670,6 +670,8 @@
     "toast_copied_output": "Copied Workbench output to clipboard!",
     "saved_secret": "Saved Workbench output as Secret entry.",
     "saved_entry": "Saved Workbench output as new history entry.",
+    "already_most_recent_entry": "Already the most recent entry — nothing was saved.",
+    "already_in_history_moved_top": "Already in history — moved to top.",
     "step_find_replace": "Find & Replace",
     "summary_find_replace_one": "1 replacement",
     "summary_find_replace_many": "{0} replacements",

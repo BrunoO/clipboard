@@ -806,6 +806,8 @@ pub(crate) struct WorkbenchStrings {
     pub(crate) step_go: String,
     pub(crate) saved_secret: String,
     pub(crate) saved_entry: String,
+    pub(crate) already_most_recent_entry: String,
+    pub(crate) already_in_history_moved_top: String,
     pub(crate) status_ready: String,
     pub(crate) status_ocr_running: String,
     pub(crate) step_source_snapshot: String,

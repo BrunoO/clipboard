@@ -670,6 +670,8 @@
     "toast_copied_output": "Sortie de l'Atelier copiée dans le presse-papiers !",
     "saved_secret": "Sortie de l'atelier enregistrée comme entrée secrète.",
     "saved_entry": "Sortie de l'atelier enregistrée comme nouvelle entrée d'historique.",
+    "already_most_recent_entry": "C'est déjà l'entrée la plus récente — rien n'a été enregistré.",
+    "already_in_history_moved_top": "Déjà dans l'historique — déplacé en haut.",
     "step_find_replace": "Rechercher et remplacer",
     "summary_find_replace_one": "1 remplacement",
     "summary_find_replace_many": "{0} remplacements",

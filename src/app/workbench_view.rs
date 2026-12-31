@@ -1795,15 +1795,29 @@ impl ClipboardApp {
             else {
                 return;
             };
-            match self.db.insert_image_source(w_u32, h_u32, &png_bytes, None) {
-                Ok(_) => {
+            match self
+                .db
+                .insert_image_source_outcome(w_u32, h_u32, &png_bytes, None)
+            {
+                Ok(outcome) => {
                     self.refresh_items();
-                    let msg = format!(
-                        "{} {}",
-                        icons::CHECK,
-                        crate::i18n::current().workbench.saved_image_entry
-                    );
-                    self.show_toast(&msg);
+                    let wb = &crate::i18n::current().workbench;
+                    match outcome {
+                        crate::db::InsertOutcome::AlreadyMostRecent => {
+                            let msg =
+                                format!("{} {}", icons::WARNING, wb.already_most_recent_entry);
+                            self.show_warning_toast(&msg);
+                        }
+                        crate::db::InsertOutcome::Promoted(_) => {
+                            let msg =
+                                format!("{} {}", icons::CHECK, wb.already_in_history_moved_top);
+                            self.show_toast(&msg);
+                        }
+                        crate::db::InsertOutcome::Inserted(_) => {
+                            let msg = format!("{} {}", icons::CHECK, wb.saved_image_entry);
+                            self.show_toast(&msg);
+                        }
+                    }
                 }
                 Err(err) => {
                     self.report_db_write_failure("save workbench image", &err);
@@ -1817,20 +1831,32 @@ impl ClipboardApp {
             return;
         }
         let res = if self.workbench.is_secret {
-            self.db.insert_secret(text.as_str())
+            self.db.insert_secret_outcome(text.as_str())
         } else {
-            self.db.insert_with_excel(text.as_str(), false)
+            self.db.insert_with_excel_outcome(text.as_str(), false)
         };
         match res {
-            Ok(_) => {
+            Ok(outcome) => {
                 self.refresh_items();
                 let wb = &crate::i18n::current().workbench;
-                let msg = if self.workbench.is_secret {
-                    format!("{} {}", icons::LOCK, wb.saved_secret)
-                } else {
-                    format!("{} {}", icons::CHECK, wb.saved_entry)
-                };
-                self.show_toast(&msg);
+                match outcome {
+                    crate::db::InsertOutcome::AlreadyMostRecent => {
+                        let msg = format!("{} {}", icons::WARNING, wb.already_most_recent_entry);
+                        self.show_warning_toast(&msg);
+                    }
+                    crate::db::InsertOutcome::Promoted(_) => {
+                        let msg = format!("{} {}", icons::CHECK, wb.already_in_history_moved_top);
+                        self.show_toast(&msg);
+                    }
+                    crate::db::InsertOutcome::Inserted(_) => {
+                        let msg = if self.workbench.is_secret {
+                            format!("{} {}", icons::LOCK, wb.saved_secret)
+                        } else {
+                            format!("{} {}", icons::CHECK, wb.saved_entry)
+                        };
+                        self.show_toast(&msg);
+                    }
+                }
             }
             Err(err) => {
                 self.report_db_write_failure("save workbench entry", &err);

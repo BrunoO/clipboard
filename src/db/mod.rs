@@ -315,6 +315,40 @@ pub(crate) struct DuplicateCopyNotice {
     pub(crate) repeat_count: u32,
 }
 
+/// Outcome of a deduplicating history insert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InsertOutcome {
+    /// A brand-new entry was inserted with this ID.
+    Inserted(i64),
+    /// The content matched the most recent entry exactly; nothing was inserted.
+    AlreadyMostRecent,
+    /// The content matched an older entry, which was deleted and re-inserted at the top
+    /// with this new ID (net entry count unchanged).
+    Promoted(i64),
+}
+
+impl InsertOutcome {
+    /// Maps the outcome to the legacy `Option<ID>` shape (`None` only for
+    /// [`Self::AlreadyMostRecent`]).
+    #[must_use]
+    pub(crate) const fn into_option(self) -> Option<i64> {
+        match self {
+            Self::Inserted(id) | Self::Promoted(id) => Some(id),
+            Self::AlreadyMostRecent => None,
+        }
+    }
+
+    /// Builds the outcome for a completed insert given whether an older duplicate existed.
+    #[must_use]
+    pub(crate) const fn after_insert(new_id: i64, was_promoted: bool) -> Self {
+        if was_promoted {
+            Self::Promoted(new_id)
+        } else {
+            Self::Inserted(new_id)
+        }
+    }
+}
+
 struct DatabaseInner {
     conn: Mutex<Connection>,
     max_db_bytes: AtomicU64,
@@ -946,12 +980,33 @@ impl Database {
     ///
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "compat wrapper retained for tests; production callers use InsertOutcome"
+        )
+    )]
     pub(crate) fn insert_with_excel(
         &self,
         content: &str,
         is_excel: bool,
     ) -> Result<Option<i64>, rusqlite::Error> {
-        self.insert_with_excel_source(content, is_excel, None, None)
+        self.insert_with_excel_outcome(content, is_excel)
+            .map(InsertOutcome::into_option)
+    }
+
+    /// Like [`Self::insert_with_excel`], but reports whether the content was inserted,
+    /// matched the most recent entry, or promoted an older entry.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_with_excel_outcome(
+        &self,
+        content: &str,
+        is_excel: bool,
+    ) -> Result<InsertOutcome, rusqlite::Error> {
+        self.insert_with_excel_source_outcome(content, is_excel, None, None)
     }
 
     /// Inserts a new text clipboard entry, recording the best-effort source application.
@@ -968,6 +1023,21 @@ impl Database {
         source: Option<&crate::platform::SourceApp>,
         formats: Option<&crate::platform::ClipboardFormats>,
     ) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_with_excel_source_outcome(content, is_excel, source, formats)
+            .map(InsertOutcome::into_option)
+    }
+
+    /// Like [`Self::insert_with_excel_source`], but reports the [`InsertOutcome`].
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_with_excel_source_outcome(
+        &self,
+        content: &str,
+        is_excel: bool,
+        source: Option<&crate::platform::SourceApp>,
+        formats: Option<&crate::platform::ClipboardFormats>,
+    ) -> Result<InsertOutcome, rusqlite::Error> {
         // Run CPU-bound classification (secret/URL/color/code heuristics) before
         // acquiring the database mutex so UI reads are not blocked.
         let kind_str = self.classify_text_kind(content);
@@ -990,7 +1060,7 @@ impl Database {
                 "text" | "url" | "code" | "color" | "secret"
             ) && last_content == content
             {
-                return Ok(None); // Exact consecutive duplicate, ignore
+                return Ok(InsertOutcome::AlreadyMostRecent); // Exact consecutive duplicate, ignore
             }
         }
 
@@ -1037,7 +1107,7 @@ impl Database {
             self.clear_duplicate_copy();
         }
 
-        Ok(Some(new_id))
+        Ok(InsertOutcome::after_insert(new_id, was_promoted))
     }
 
     /// Seeds pinned text entries only when the history is completely empty.
@@ -1369,18 +1439,31 @@ impl Database {
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
     pub(crate) fn insert_secret(&self, content: &str) -> Result<Option<i64>, rusqlite::Error> {
-        self.insert_secret_source(content, None)
+        self.insert_secret_outcome(content)
+            .map(InsertOutcome::into_option)
     }
 
-    /// Inserts a secret entry, optionally recording the source application.
+    /// Like [`Self::insert_secret`], but reports the [`InsertOutcome`].
     ///
     /// # Errors
     /// Returns the underlying SQLite error if any statement in the insert transaction fails.
-    pub(crate) fn insert_secret_source(
+    pub(crate) fn insert_secret_outcome(
+        &self,
+        content: &str,
+    ) -> Result<InsertOutcome, rusqlite::Error> {
+        self.insert_secret_source_outcome(content, None)
+    }
+
+    /// Inserts a secret entry, optionally recording the source application, reporting
+    /// whether it was inserted, matched the most recent entry, or promoted an older one.
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_secret_source_outcome(
         &self,
         content: &str,
         source: Option<&crate::platform::SourceApp>,
-    ) -> Result<Option<i64>, rusqlite::Error> {
+    ) -> Result<InsertOutcome, rusqlite::Error> {
         let (now, max_limit) = self.insert_context();
 
         let mut conn = self.lock_conn();
@@ -1388,11 +1471,12 @@ impl Database {
 
         if let Some((last_kind, last_content)) = Self::last_text_entry(&tx)? {
             if last_kind == "secret" && last_content == content {
-                return Ok(None);
+                return Ok(InsertOutcome::AlreadyMostRecent);
             }
         }
 
         let existing = Self::existing_secret_metadata(&tx, content)?;
+        let was_promoted = existing.is_some();
         tx.execute(
             "DELETE FROM clipboard_history WHERE content = ?1 AND kind = 'secret'",
             params![content],
@@ -1419,7 +1503,7 @@ impl Database {
         Self::prune_in_tx(&tx, max_limit)?;
         tx.commit()?;
 
-        Ok(Some(new_id))
+        Ok(InsertOutcome::after_insert(new_id, was_promoted))
     }
 
     fn existing_files_metadata(
@@ -1547,6 +1631,21 @@ impl Database {
         png_bytes: &[u8],
         source: Option<&crate::platform::SourceApp>,
     ) -> Result<Option<i64>, rusqlite::Error> {
+        self.insert_image_source_outcome(width, height, png_bytes, source)
+            .map(InsertOutcome::into_option)
+    }
+
+    /// Like [`Self::insert_image_source`], but reports the [`InsertOutcome`].
+    ///
+    /// # Errors
+    /// Returns the underlying SQLite error if any statement in the insert transaction fails.
+    pub(crate) fn insert_image_source_outcome(
+        &self,
+        width: u32,
+        height: u32,
+        png_bytes: &[u8],
+        source: Option<&crate::platform::SourceApp>,
+    ) -> Result<InsertOutcome, rusqlite::Error> {
         let (now, max_limit) = self.insert_context();
         let content = format!("[Image {width}x{height}]");
 
@@ -1564,7 +1663,7 @@ impl Database {
                 if last_kind == "image" {
                     if let Ok(last_bytes) = row.get::<_, Vec<u8>>(1) {
                         if last_bytes == png_bytes {
-                            return Ok(None); // Exact consecutive duplicate, ignore
+                            return Ok(InsertOutcome::AlreadyMostRecent); // Exact consecutive duplicate, ignore
                         }
                     }
                 }
@@ -1625,7 +1724,7 @@ impl Database {
             self.clear_duplicate_copy();
         }
 
-        Ok(Some(new_id))
+        Ok(InsertOutcome::after_insert(new_id, was_promoted))
     }
 }
 

@@ -150,6 +150,65 @@ fn test_deduplication() {
 }
 
 #[test]
+fn test_insert_outcomes_distinguish_inserted_recent_and_promoted() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("outcomes.db");
+    let db = Database::open(&db_path, &test_hex_key(1)).unwrap();
+
+    // Text: inserted -> already most recent -> promoted after an intervening entry.
+    let first_id = match db.insert_with_excel_outcome("Alpha", false).unwrap() {
+        InsertOutcome::Inserted(id) => id,
+        other => panic!("expected Inserted, got {other:?}"),
+    };
+    assert_eq!(
+        db.insert_with_excel_outcome("Alpha", false).unwrap(),
+        InsertOutcome::AlreadyMostRecent
+    );
+    db.insert_with_excel_outcome("Beta", false).unwrap();
+    match db.insert_with_excel_outcome("Alpha", false).unwrap() {
+        InsertOutcome::Promoted(id) => assert_ne!(id, first_id),
+        other => panic!("expected Promoted, got {other:?}"),
+    }
+
+    // Secret: same three-way distinction.
+    assert!(matches!(
+        db.insert_secret_outcome("outcome-secret").unwrap(),
+        InsertOutcome::Inserted(_)
+    ));
+    assert_eq!(
+        db.insert_secret_outcome("outcome-secret").unwrap(),
+        InsertOutcome::AlreadyMostRecent
+    );
+    db.insert_with_excel_outcome("noise", false).unwrap();
+    assert!(matches!(
+        db.insert_secret_outcome("outcome-secret").unwrap(),
+        InsertOutcome::Promoted(_)
+    ));
+
+    // Image: same three-way distinction.
+    let png_a = vec![137, 80, 78, 71, 1];
+    let png_b = vec![137, 80, 78, 71, 2];
+    assert!(matches!(
+        db.insert_image_source_outcome(2, 2, &png_a, None).unwrap(),
+        InsertOutcome::Inserted(_)
+    ));
+    assert_eq!(
+        db.insert_image_source_outcome(2, 2, &png_a, None).unwrap(),
+        InsertOutcome::AlreadyMostRecent
+    );
+    db.insert_image_source_outcome(2, 2, &png_b, None).unwrap();
+    assert!(matches!(
+        db.insert_image_source_outcome(2, 2, &png_a, None).unwrap(),
+        InsertOutcome::Promoted(_)
+    ));
+
+    // Legacy Option mapping stays compatible.
+    assert_eq!(InsertOutcome::AlreadyMostRecent.into_option(), None);
+    assert_eq!(InsertOutcome::Inserted(7).into_option(), Some(7));
+    assert_eq!(InsertOutcome::Promoted(8).into_option(), Some(8));
+}
+
+#[test]
 fn test_history_auto_pruning() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("prune.db");
