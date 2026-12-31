@@ -267,14 +267,29 @@ Ensure you have Xcode Command Line Tools installed (needed to compile the bundle
 xcode-select --install
 ```
 
-#### 2. Linux (Debian / Ubuntu / Fedora)
-On Linux, `arboard` and `keyring` require X11/Wayland and DBus libraries, and the bundled `sqlcipher` build requires OpenSSL development headers:
+#### 2. Linux (Debian / Ubuntu / Linux Mint / Fedora)
+On Linux, `arboard` and `keyring` require X11/Wayland and DBus libraries, and the bundled `sqlcipher` build links the **system** OpenSSL (unlike Windows, where OpenSSL is vendored), so the OpenSSL development headers (`openssl/crypto.h`, provided by `libssl-dev` / `openssl-devel`) are required — the runtime library alone is not enough. On a fresh install, update the package index first:
 ```bash
-# Debian / Ubuntu:
-sudo apt-get install libx11-dev libxcb1-dev libdbus-1-dev libssl-dev pkg-config
+# Debian / Ubuntu / Linux Mint:
+sudo apt-get update
+sudo apt-get install -y build-essential libx11-dev libxcb1-dev libdbus-1-dev libssl-dev pkg-config
 
 # Fedora:
 sudo dnf install libX11-devel libxcb-devel dbus-devel openssl-devel pkgconf-pkg-config
+```
+
+Verify the headers are visible before building (`libssl-dev` installs `/usr/include/openssl/crypto.h`):
+
+```bash
+ls /usr/include/openssl/crypto.h
+pkg-config --modversion openssl
+```
+
+If the build still fails with `openssl/crypto.h: No such file or directory` after installing `libssl-dev`, clear the partially configured SQLCipher build cache and retry:
+
+```bash
+cargo clean -p libsqlite3-sys
+cargo build --release
 ```
 
 #### 3. Windows
