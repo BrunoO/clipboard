@@ -1401,6 +1401,7 @@ mod sni_tray {
                 settings_label: tr.settings.clone(),
                 quit_label: tr.quit.clone(),
             };
+            let watcher_ctx = ctx.clone();
             let sni = StatusNotifierItem {
                 icon_pixmap: vec![(width_i32, height_i32, argb)],
                 menu_path,
@@ -1420,7 +1421,6 @@ mod sni_tray {
 
             let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
             let watcher_conn = conn.clone();
-            let watcher_ctx = ctx.clone();
             let watcher_live = Arc::clone(&host_registered);
             let watcher_handle = thread::Builder::new()
                 .name("linux-tray-watcher".to_string())
