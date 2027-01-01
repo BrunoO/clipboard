@@ -47,7 +47,7 @@ Pre-built Linux desktop packages are not yet published. See **[Building from Sou
 ### ⚡ Native Speed & Flexible UI
 * **Pure Rust Immediate-Mode GUI:** Built with [`egui`](https://github.com/emilk/egui) / [`eframe`](https://github.com/emilk/egui) with Direct3D 12 / WGPU acceleration on Windows, native monospace fonts, live OS accent color & macOS/Win11 chrome sync, high WCAG contrast themes (Dark, Light, System), a stable 4-tab navigation bar, temporal date section dividers, floating overlay toasts with 5-second lossless **Delete Undo (`Cmd/Ctrl+Z`)**, and a searchable sidebar Preferences panel (including an embedded collapsible **Changelog** in **Settings → About** and Microsoft Store/MSIX-aware folder paths).
 * **Full Mode, Minimal Mode & Responsive Split Preview (`Space` Quick Look):** Switch between rich annotated cards (with hover/selected action bars) and a toggleable **Minimal Mode** (compact search bar + dense single-row list with floating hover/selected `⋯` actions). On wider windows (`≥ 720 px`) or on demand via **`Space`** (`Cmd/Ctrl+Space` when typing in search), inspect full syntax-highlighted code (with auto-prettified JSON **Pretty / Raw** and **Wrap** toggles), rendered TSV/CSV/Excel tables, and zoomable screenshots with selectable OCR text.
-* **Global Shortcuts & Outbound Drag-and-Drop:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration and optional auto-paste, plus **Paste Next** (`Cmd+Option+V` / `Ctrl+Alt+V`). Drag eligible text, code, links, colors, or images directly into another app or onto the Desktop/a folder to create a file (macOS & Windows; secrets cannot be dragged; Linux has no outbound drag support yet).
+* **Global Shortcuts & Outbound Drag-and-Drop:** Unified keycap-pill shortcut recorders for **Toggle Window** (`Cmd+Shift+V` / `Ctrl+Shift+V`) with single-instance restoration, optional auto-paste, and **cursor-positioned summoning** — the window appears next to your pointer, on the monitor you are working on (macOS & Windows; toggle **Open at cursor position** in **Settings → General → Behavior**; Linux keeps the remembered position because Wayland does not expose the global cursor position) — plus **Paste Next** (`Cmd+Option+V` / `Ctrl+Alt+V`). Drag eligible text, code, links, colors, or images directly into another app or onto the Desktop/a folder to create a file (macOS & Windows; secrets cannot be dragged; Linux has no outbound drag support yet).
 * **Byte-Based Storage Budget & Source App Tracking:** Configure an unpinned storage limit (`25 MB` to `1 GB`, or `Unlimited`) in **Settings → Vault & Security** with live encrypted DB disk-size tracking and windowed history rendering (pinned items are always exempt from pruning). Best-effort source app tracking records `via <app>` (macOS, Windows, X11; not available on Wayland) as searchable, encrypted metadata.
 
 ### 🔒 Zero-Knowledge Security & Privacy
@@ -213,6 +213,7 @@ cipherclipboard/
 │   │   ├── image_workers.rs
 │   │   ├── keyboard.rs
 │   │   ├── paste_stack.rs
+│   │   ├── placement.rs
 │   │   ├── search_highlight.rs
 │   │   ├── window_state.rs
 │   │   ├── workbench.rs

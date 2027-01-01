@@ -9,6 +9,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Added
 
+- **Cursor-positioned window summoning (macOS & Windows):** The history window now opens next to your pointer — on the monitor under it — when summoned with **Toggle Window** from a hidden state, instead of at its last position. Placement is clamped to the monitor's work area (never under the menu bar/Dock/taskbar, never off-screen), centers windows larger than the screen, and uses the window's current (possibly resized) dimensions. An already-visible window never jumps (tray Show and reopen-on-focus do not reposition). Turn it off in **Settings → General → Behavior → Open at cursor position** to keep the previous remembered-position behavior. Linux keeps the remembered position: Wayland does not expose the global cursor position to client apps.
+
 ### Changed
 
 ### Fixed

@@ -1,5 +1,7 @@
 # Implementation Plan: Cursor-Positioned Window (Quick Win #3, Competitive Scan 2027-01-01)
 
+> **Status:** Implemented January 2027 (PR 1–4); user-facing entry in [CHANGELOG.md](../CHANGELOG.md) under `[Unreleased]`.
+
 > **Objective:** When the history window is summoned via the global hotkey (or any hidden→visible transition), open it **at the cursor position, on the monitor under the cursor**, instead of at the last remembered position. The window appears just below/right of the pointer, fully on-screen, so the user's eyes and hands never leave their current work. This closes the ergonomics gap with yabbistir ("under the caret, never on top"), Tameo, Whisk (panel at pointer), and ClipFlow (cursor-following popup) — a big perceived-speed win for a hotkey-driven app at near-zero runtime cost.
 
 **Source:** [`docs/reviews/2027-01-01/COMPETITIVE_SCAN_CLIPBOARD_MANAGERS.md`](reviews/2027-01-01/COMPETITIVE_SCAN_CLIPBOARD_MANAGERS.md), Quick Win #3.
