@@ -9,6 +9,14 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## [1.3.0] - 2027-01-01
+
+### Added
+
 - **Cursor-positioned window summoning (macOS & Windows):** The history window now opens next to your pointer — on the monitor under it — when summoned with **Toggle Window** from a hidden state, instead of at its last position. Placement is clamped to the monitor's work area (never under the menu bar/Dock/taskbar, never off-screen), centers windows larger than the screen, and uses the window's current (possibly resized) dimensions. An already-visible window never jumps (tray Show and reopen-on-focus do not reposition). Turn it off in **Settings → General → Behavior → Open at cursor position** to keep the previous remembered-position behavior. Linux keeps the remembered position: Wayland does not expose the global cursor position to client apps.
 
 ### Changed
@@ -226,7 +234,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 ### Fixed
 - Preserved internal empty cells in single-column Excel selections, tightened Excel list detection, guarded unclosed TSV quotes, fixed NBSP cleanup counts, and improved decoded filename search and compact Minimal mode cards.
 
-[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/BrunoO/clipboard/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/BrunoO/clipboard/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/BrunoO/clipboard/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/BrunoO/clipboard/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/BrunoO/clipboard/compare/v0.9.5...v1.0.0
