@@ -15,9 +15,9 @@ The list has no dedicated "Clipboard" category — managers are scattered across
 
 | App | ★ | Stack | License | Positioning |
 |---|---|---|---|---|
-| Maccy | 22,846 | Swift | MIT | Lightweight, keyboard-first, native. The reference for "fast & native"; no OCR/encryption/snippets |
+| Maccy | 22,846 | Swift | MIT | Lightweight, keyboard-first, native. The reference for "fast & native"; text recognition in images, no encryption/snippets |
 | CopyQ | 12,920 | C++/Qt | GPL-3.0 | Cross-platform power tool: tabs, notes+tags, ignore rules (windows/text), full CLI + scripting, Vim-like editor |
-| Clipy | 9,058 | Swift | custom | Menu-bar history + snippets (⌘⇧V / ⇧⌘B); revived 2026 with Apple Silicon support; no OCR/encryption |
+| Clipy | 9,058 | Swift | MIT | Menu-bar history + snippets (⌘⇧V / ⇧⌘B); revived 2026 with Apple Silicon support; no OCR/encryption |
 | Slack Clipboard | 5,965 | C++ | GPL-3.0 | Terminal-first, CLI-driven (`cb paste69`, regex remove), works across all terminals |
 | Flycut | 2,704 | ObjC | MIT | Minimal Jumpcut fork "for developers" |
 | Yippy | 401 | Swift | MIT | Simple history; dormant since 2024 |
@@ -87,7 +87,7 @@ Bundled into all-in-one tools (mentioned for context, not compared as peers): Fe
 ### Where we trail (gaps, verified in code)
 
 - **No macOS menu-bar item** — `tray.rs` is Windows-only (`NSStatusItem`: 0 hits); every native competitor lives in the menu bar.
-- **No ⌘1–⌘9 quick paste** (0 hits) — 8+ competitors have it; the most common keyboard affordance in the field.
+- **⌘1–⌘9 shortcuts are slot-based, not pin-stable** — we already have `Cmd/Ctrl+1..9` quick-copy for the first nine visible rows (`src/app/keyboard.rs`), but unlike Maccy-style permanent pin shortcuts, an item's number changes as history reorders.
 - **Window doesn't open at the cursor/caret** (0 hits) — yabbistir, Tameo, Whisk, ClipFlow all do.
 - **No per-app exclusion list or capture pause** (0 hits) — Whisk, Tameo, Clipsa, encore, SmartClip, ClipboardRouter, Kopi, Tameo all have both. We only auto-respect password-manager concealed markers.
 - **No age-based retention** — only `auto_clear_secret_secs` (secrets) + byte budget. Whisk/Pesty/Kopi/encore/SmartClip/CoPanda all expire by age.
@@ -112,7 +112,7 @@ Bundled into all-in-one tools (mentioned for context, not compared as peers): Fe
 
 ### Tier 1 — days of work, high visibility
 
-1. **⌘1–⌘9 quick paste** on the history list. Wire into `src/app/keyboard.rs` + the selected-card index; add a hotkey setting. Every serious competitor has it (Pesty, Kurenai, Kopi, Tameo, Clipsa, Clipward, WolfClip, Clipnest).
+1. **Pin-stable ⌘1–⌘9 shortcuts** — we already have slot-based `Cmd/Ctrl+1..9` quick-copy for the first nine visible rows; upgrade pinned items to permanent shortcuts that follow the item (Maccy-style) instead of its position. Every serious competitor has some form of number-key paste (Pesty, Kurenai, Kopi, Tameo, Clipsa, Clipward, WolfClip, Clipnest).
 2. **macOS menu-bar item** (`NSStatusItem` in `src/platform/macos.rs`, mirroring `tray.rs`): recent/pinned submenu, Pause capture, Toggle window, Quit. Converts a "window app" into an ambient utility; matches ~all native competitors.
 3. **Open the toggle window at the cursor** (and on the monitor under it) in `platform/macos.rs` window placement + `window_state.rs`. yabbistir ("under the caret, never on top"), Tameo, Whisk, ClipFlow. Big perceived-speed win for a hotkey-driven app.
 4. **Per-app capture exclusion + pause capture.** We already record source-app bundle IDs (`record_source_app`) — add an exclusion list UI in `settings_view/security.rs` + a filter in `monitor.rs`, and a pause toggle in settings/menu bar. Whisk/Tameo/Clipsa/encore/SmartClip/ClipboardRouter/Kopi all ship this; it's the #1 privacy-control ask after password-manager handling.

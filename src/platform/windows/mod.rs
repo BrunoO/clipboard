@@ -281,6 +281,21 @@ pub(super) fn order_front_main_window() {
     }
 }
 
+/// Converts a screen coordinate to `i32` pixels, rounding first and falling back to
+/// `0` for non-finite or out-of-range values (fail-safe placement).
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "range-checked against i32 bounds immediately above the cast"
+)]
+fn f64_to_i32_pixel(value: f64) -> i32 {
+    let rounded = value.round();
+    if rounded.is_finite() && rounded >= f64::from(i32::MIN) && rounded <= f64::from(i32::MAX) {
+        rounded as i32
+    } else {
+        0
+    }
+}
+
 /// Cursor position in global virtual-screen coordinates (top-left origin, y increasing
 /// downward; physical pixels), or `None` when the query fails.
 pub(super) fn cursor_screen_point() -> Option<(f64, f64)> {
@@ -298,8 +313,8 @@ pub(super) fn cursor_screen_point() -> Option<(f64, f64)> {
 /// (fail-safe: callers keep remembered-position behavior).
 pub(super) fn monitor_visible_rect_at(point: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
     let pt = POINT {
-        x: i32::try_from(point.0.round()).unwrap_or(0),
-        y: i32::try_from(point.1.round()).unwrap_or(0),
+        x: f64_to_i32_pixel(point.0),
+        y: f64_to_i32_pixel(point.1),
     };
     // SAFETY: `pt` is a live, initialized `POINT`; `MonitorFromPoint` only reads it.
     let hmon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
@@ -344,8 +359,8 @@ pub(super) fn move_main_window_to_top_left(point: (f64, f64)) {
     let Some(hwnd) = find_main_window() else {
         return;
     };
-    let x = i32::try_from(point.0.round()).unwrap_or(0);
-    let y = i32::try_from(point.1.round()).unwrap_or(0);
+    let x = f64_to_i32_pixel(point.0);
+    let y = f64_to_i32_pixel(point.1);
     // SAFETY: The HWND came from our own cached/registered window (revalidated with
     // `IsWindow` in `cached_main_window`); `SetWindowPos` with `SWP_NOSIZE` preserves the
     // current size and `SWP_NOACTIVATE` leaves focus handling to `order_front_main_window`.
