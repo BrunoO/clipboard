@@ -13,7 +13,7 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Changed
 
-- **Dependencies:** Updated compatible crates in `Cargo.lock` (notably `jiff` 1.2, `rhai` 1.28.1, and the vendored `openssl-src` 4.1.1 on Windows); `rqrr` 0.12 and `zbus` 6 remain deferred pending evaluation.
+- **Dependencies:** Updated compatible crates in `Cargo.lock` (notably `jiff` 1.2, `rhai` 1.28.1, and the vendored `openssl-src` 4.1.1 on Windows) and upgraded `rqrr` to 0.12 (QR decoding; runtime QR tests pass). `zbus` 6 remains deferred: it removes the blocking API the Linux StatusNotifier tray is built on, so upgrading requires an async rewrite of that module.
 
 ### Fixed
 - **Linux AZERTY `Ctrl+ù` global hotkey:** Quote-key bindings now resolve to the physical `ù` key on X11 via the keymap-aware listener instead of `global-hotkey`'s `apostrophe` keysym (which lands on the `4` key on AZERTY), and the Settings hotkey UI displays `ù` on AZERTY layouts.
