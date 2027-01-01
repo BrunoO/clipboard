@@ -414,12 +414,10 @@ pub(in crate::platform) fn write_clipboard_text_formatted(
 /// Each `Some` entry must be an `HGLOBAL` from [`alloc_clipboard_global`] that the
 /// caller still owns and has not already freed or transferred via `SetClipboardData`.
 unsafe fn free_clipboard_blocks(blocks: &[Option<*mut std::ffi::c_void>]) {
-    for block in blocks {
-        if let Some(h) = block {
-            // SAFETY: forwarded by the caller contract above.
-            unsafe {
-                let _ = GlobalFree(*h);
-            }
+    for h in blocks.iter().flatten() {
+        // SAFETY: forwarded by the caller contract above.
+        unsafe {
+            let _ = GlobalFree(*h);
         }
     }
 }
