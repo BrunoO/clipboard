@@ -451,3 +451,63 @@ pub(crate) fn capture_active_window() {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     super::backend::capture_frontmost();
 }
+
+/// Cursor position in global screen coordinates (top-left origin, y increasing downward;
+/// the primary screen's top-left is `(0, 0)`), or `None` when unavailable (Linux, a
+/// headless session, or an FFI failure). Callers fall back to remembered-position behavior.
+#[allow(dead_code, reason = "wired into App::show_window in PR 3 — spec §9")]
+#[must_use]
+pub(crate) fn cursor_screen_point() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        super::macos::cursor_screen_point()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::windows::cursor_screen_point()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// Visible (work-area) rect of the monitor containing `point`, as
+/// `(x, y, width, height)` in the same top-left origin space, or `None` when no monitor
+/// contains the point (fail-safe: callers keep remembered-position behavior).
+#[allow(dead_code, reason = "wired into App::show_window in PR 3 — spec §9")]
+#[must_use]
+pub(crate) fn monitor_visible_rect_at(point: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        super::macos::monitor_visible_rect_at(point)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::windows::monitor_visible_rect_at(point)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = point;
+        None
+    }
+}
+
+/// Moves the main window so its top-left corner lands at `point` (same top-left origin
+/// space). No-op on platforms or sessions where cursor placement is unavailable; the
+/// window then stays at its remembered position.
+#[allow(dead_code, reason = "wired into App::show_window in PR 3 — spec §9")]
+pub(crate) fn move_main_window_to_top_left(point: (f64, f64)) {
+    #[cfg(target_os = "macos")]
+    {
+        super::macos::move_main_window_to_top_left(point);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::windows::move_main_window_to_top_left(point);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = point;
+    }
+}

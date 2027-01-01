@@ -16,8 +16,8 @@ use objc2::{
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationDidBecomeActiveNotification,
     NSApplicationDidUnhideNotification, NSDraggingItem, NSEvent, NSEventModifierFlags, NSEventType,
-    NSFilePromiseProvider, NSImage, NSPasteboard, NSPasteboardItem, NSRunningApplication, NSView,
-    NSWindow, NSWorkspace,
+    NSFilePromiseProvider, NSImage, NSPasteboard, NSPasteboardItem, NSRunningApplication, NSScreen,
+    NSView, NSWindow, NSWorkspace,
 };
 use objc2_foundation::{
     ns_string, NSArray, NSData, NSDictionary, NSError, NSNotification, NSNotificationCenter,
@@ -170,6 +170,96 @@ pub(super) fn wake_hidden_window_for_hotkey() {
             request_repaint();
         });
     }
+}
+
+/// Height (in points) of the primary screen — the y-flip reference between `AppKit`'s
+/// bottom-left-origin global screen space and the facade's top-left-origin space.
+/// The primary screen's bottom-left frame origin is `(0, 0)` in `AppKit` space.
+fn primary_screen_height(mtm: MainThreadMarker) -> Option<f64> {
+    autoreleasepool(|_| {
+        let screens = NSScreen::screens(mtm);
+        for screen in &screens {
+            let frame = screen.frame();
+            if frame.origin.x == 0.0 && frame.origin.y == 0.0 {
+                return Some(frame.size.height);
+            }
+        }
+        screens
+            .firstObject()
+            .map(|screen| screen.frame().size.height)
+    })
+}
+
+/// Cursor position in the facade's global screen space (top-left origin, y increasing
+/// downward), converted from `AppKit`'s bottom-left-origin space. `None` off the main
+/// thread or when no screen geometry is available.
+pub(super) fn cursor_screen_point() -> Option<(f64, f64)> {
+    let mtm = MainThreadMarker::new()?;
+    autoreleasepool(|_| {
+        let point = NSEvent::mouseLocation();
+        let primary_height = primary_screen_height(mtm)?;
+        Some((point.x, primary_height - point.y))
+    })
+}
+
+/// Visible (work-area) rect of the monitor containing `point`, in the facade's top-left
+/// origin space as `(x, y, width, height)`. Containment uses each screen's full frame;
+/// the returned rect excludes the menu bar / Dock (`visibleFrame`). `None` when no
+/// screen contains the point (fail-safe: callers keep remembered-position behavior).
+pub(super) fn monitor_visible_rect_at(point: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let mtm = MainThreadMarker::new()?;
+    autoreleasepool(|_| {
+        let primary_height = primary_screen_height(mtm)?;
+        let x = point.0;
+        let y = primary_height - point.1; // AppKit bottom-left space.
+        let screens = NSScreen::screens(mtm);
+        for screen in &screens {
+            let frame = screen.frame();
+            let contains = x >= frame.origin.x
+                && x < frame.origin.x + frame.size.width
+                && y >= frame.origin.y
+                && y < frame.origin.y + frame.size.height;
+            if contains {
+                let visible = screen.visibleFrame();
+                return Some((
+                    visible.origin.x,
+                    primary_height - (visible.origin.y + visible.size.height),
+                    visible.size.width,
+                    visible.size.height,
+                ));
+            }
+        }
+        None
+    })
+}
+
+/// Moves the main window so its top-left corner lands at `point` (facade top-left origin
+/// space). Called before the window is shown so it never flashes at the old position.
+/// No-op off the main thread, when no screen geometry is available, or when no main
+/// window exists.
+pub(super) fn move_main_window_to_top_left(point: (f64, f64)) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(primary_height) = primary_screen_height(mtm) else {
+        return;
+    };
+    autoreleasepool(|_| {
+        let ns_app = NSApplication::sharedApplication(mtm);
+        for window in ns_app.windows() {
+            // Same filter as `order_front_main_window`: skip AppKit's private internal
+            // windows (Touch Bar panels, tooltips, popovers, animation proxies).
+            if !window.canBecomeMainWindow() {
+                continue;
+            }
+            let window_height = window.frame().size.height;
+            // Facade top-left origin -> AppKit bottom-left window-frame origin.
+            let origin_y = primary_height - (point.1 + window_height);
+            window.setFrameOrigin(NSPoint::new(point.0, origin_y));
+            window.displayIfNeeded();
+            break;
+        }
+    });
 }
 
 define_class!(

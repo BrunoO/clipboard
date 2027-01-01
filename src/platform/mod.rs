@@ -470,10 +470,11 @@ pub(crate) use window::rgb_to_win32_colorref;
 #[allow(unused_imports)]
 pub(crate) use window::{
     activate_existing_instance, auto_paste_blocked_warning, capture_active_window,
-    configure_viewport_chrome, configure_wgpu_options, hide_application, hide_window_viewport,
-    is_app_active_state, order_front_main_window, preserve_surface_on_hide, register_main_window,
-    set_repaint_context, set_title_bar_dark_mode, setup_reopen_observer, show_panic_error_dialog,
-    show_startup_error_dialog, system_accent_color, take_reopen_requested,
+    configure_viewport_chrome, configure_wgpu_options, cursor_screen_point, hide_application,
+    hide_window_viewport, is_app_active_state, monitor_visible_rect_at,
+    move_main_window_to_top_left, order_front_main_window, preserve_surface_on_hide,
+    register_main_window, set_repaint_context, set_title_bar_dark_mode, setup_reopen_observer,
+    show_panic_error_dialog, show_startup_error_dialog, system_accent_color, take_reopen_requested,
     teardown_reopen_observer, wake_hidden_window_for_hotkey, SystemTrayBackend,
 };
 

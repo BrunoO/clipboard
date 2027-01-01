@@ -63,7 +63,7 @@ pub(crate) const fn compute_cursor_placement(input: PlacementInput) -> (f64, f64
 ```
 
 Rules:
-- Use the **current** window size (read from the native window frame; fallback `WindowFocusState::last_outer_rect`), so a user-resized window is placed correctly. Assume a positive size (the app enforces a minimum; `INITIAL_WINDOW_SIZE` is 660×580).
+- Use the **current** window size (read from the native window frame; fallback `WindowFocusState::last_outer_rect`), so a user-resized window is placed correctly. Assume a positive size (the app enforces a minimum; `INITIAL_WINDOW_SIZE` is 660×580). **Unit consistency (PR 2 review):** the size must be in the same unit as the cursor/monitor space — physical pixels on Windows, points on macOS. Prefer the native window rect (`GetWindowRect` / `NSWindow.frame`); the egui `last_outer_rect` fallback is in *logical* units, so on Windows with scaling ≠ 100% it must be multiplied by `pixels_per_point` (or placement skipped when units cannot be confirmed) — verify under the §8 scaling matrix.
 - Rule 1 centering uses the **provided `monitor_visible_rect`** (the work area passed in by the platform layer), not the monitor's full frame.
 - Clamp against the **visible/work area** (macOS `NSScreen.visibleFrame`, Windows `MONITORINFO.rcWork`), not the full frame.
 - The pure function returns **unrounded** `f64` coordinates; the platform layer owns coordinate-space conversion (macOS bottom-left flip) and any rounding.

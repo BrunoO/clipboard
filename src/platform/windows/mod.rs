@@ -27,8 +27,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::Mutex;
 use windows_sys::core::BOOL;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows_sys::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsValidSid,
     TokenIntegrityLevel, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -45,10 +50,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MessageBoxW, PeekMessageW,
-    SetForegroundWindow, ShowWindow, ShowWindowAsync, MB_ICONERROR, MB_OK, MSG, PM_NOREMOVE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetCursorPos, GetForegroundWindow,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MessageBoxW,
+    PeekMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, MB_ICONERROR,
+    MB_OK, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE,
 };
 
 #[derive(Clone, Copy)]
@@ -272,6 +278,90 @@ pub(super) fn order_front_main_window() {
         if attached {
             let _ = AttachThreadInput(cur_thread, fg_thread, 0);
         }
+    }
+}
+
+/// Cursor position in global virtual-screen coordinates (top-left origin, y increasing
+/// downward; physical pixels), or `None` when the query fails.
+pub(super) fn cursor_screen_point() -> Option<(f64, f64)> {
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: `point` is a live, initialized `POINT` out-parameter; `GetCursorPos` only writes to it.
+    let ok = unsafe { GetCursorPos(&raw mut point) };
+    if ok == 0 {
+        return None;
+    }
+    Some((f64::from(point.x), f64::from(point.y)))
+}
+
+/// Visible (work-area) rect of the monitor nearest to `point`, as `(x, y, width, height)`
+/// in virtual-screen pixels. `None` when no monitor is found or the info query fails
+/// (fail-safe: callers keep remembered-position behavior).
+pub(super) fn monitor_visible_rect_at(point: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let pt = POINT {
+        x: i32::try_from(point.0.round()).unwrap_or(0),
+        y: i32::try_from(point.1.round()).unwrap_or(0),
+    };
+    // SAFETY: `pt` is a live, initialized `POINT`; `MonitorFromPoint` only reads it.
+    let hmon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST) };
+    if hmon.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).unwrap_or(0),
+        rcMonitor: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        rcWork: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        dwFlags: 0,
+    };
+    // SAFETY: `info` is live with `cbSize` set per the API contract; `GetMonitorInfoW` only writes to it.
+    let ok = unsafe { GetMonitorInfoW(hmon, &raw mut info) };
+    if ok == 0 {
+        return None;
+    }
+    let work = info.rcWork;
+    Some((
+        f64::from(work.left),
+        f64::from(work.top),
+        f64::from(work.right - work.left),
+        f64::from(work.bottom - work.top),
+    ))
+}
+
+/// Moves the main window so its top-left corner lands at `point` (virtual-screen pixels).
+/// Called before the window is shown so it never flashes at the old position. Size,
+/// z-order, and focus are untouched (`SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE`);
+/// `order_front_main_window()` still performs activation.
+pub(super) fn move_main_window_to_top_left(point: (f64, f64)) {
+    let Some(hwnd) = find_main_window() else {
+        return;
+    };
+    let x = i32::try_from(point.0.round()).unwrap_or(0);
+    let y = i32::try_from(point.1.round()).unwrap_or(0);
+    // SAFETY: The HWND came from our own cached/registered window (revalidated with
+    // `IsWindow` in `cached_main_window`); `SetWindowPos` with `SWP_NOSIZE` preserves the
+    // current size and `SWP_NOACTIVATE` leaves focus handling to `order_front_main_window`.
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    if ok == 0 {
+        log_message("WARN", "move_main_window_to_top_left: SetWindowPos failed");
     }
 }
 
