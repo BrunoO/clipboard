@@ -10,6 +10,7 @@ mod image_index;
 mod image_workers;
 mod keyboard;
 mod paste_stack;
+mod placement;
 mod quick_look_view;
 mod search_highlight;
 mod settings_view;
