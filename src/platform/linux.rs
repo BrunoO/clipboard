@@ -285,23 +285,26 @@ pub(super) fn restore_focus() {
 /// direct children lack `_NET_WM_PID`. Falls back to a bounded `query_tree` BFS when
 /// `_NET_CLIENT_LIST` is unavailable.
 fn find_toplevel_window_for_pid(s: &X11Session, pid: u32) -> Option<Window> {
-    if s.net_client_list != 0 {
-        if let Ok(cookie) =
-            s.conn
-                .get_property(false, s.root, s.net_client_list, AtomEnum::WINDOW, 0, 4096)
-        {
-            if let Ok(reply) = cookie.reply() {
-                if let Some(windows) = reply.value32() {
-                    for win in windows {
-                        if window_pid(s, win) == Some(pid) {
-                            return Some(win);
-                        }
-                    }
-                }
-            }
-        }
-    }
+    find_window_in_client_list(s, pid).or_else(|| find_window_bfs(s, pid))
+}
 
+/// Looks up `pid`'s window in `_NET_CLIENT_LIST` (reparenting-WM-safe).
+fn find_window_in_client_list(s: &X11Session, pid: u32) -> Option<Window> {
+    if s.net_client_list == 0 {
+        return None;
+    }
+    let cookie = s
+        .conn
+        .get_property(false, s.root, s.net_client_list, AtomEnum::WINDOW, 0, 4096)
+        .ok()?;
+    let reply = cookie.reply().ok()?;
+    reply
+        .value32()?
+        .find(|&win| window_pid(s, win) == Some(pid))
+}
+
+/// Bounded breadth-first `query_tree` fallback when `_NET_CLIENT_LIST` is unavailable.
+fn find_window_bfs(s: &X11Session, pid: u32) -> Option<Window> {
     let mut queue = std::collections::VecDeque::from([(s.root, 0_u8)]);
     let mut visited = 0_usize;
     while let Some((parent, depth)) = queue.pop_front() {

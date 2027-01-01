@@ -896,44 +896,63 @@ enum ClipDecodeOutcome {
     SkippedUnsupported,
 }
 
+struct CollectedFormatRows {
+    format_rows: Vec<(DittoFormat, i64, usize)>,
+    rich_format_rows: Vec<(DittoRichFormat, i64, usize)>,
+    had_any_data_row: bool,
+}
+
+/// Reads the `Data` rows for one clip, classifying each row as a primary format,
+/// a supplementary rich format, or an unrecognized row.
+fn collect_format_rows(
+    data_meta_stmt: &mut rusqlite::Statement<'_>,
+    clip_id: i64,
+    options: DittoImportOptions,
+) -> Result<CollectedFormatRows, DittoImportError> {
+    let mut collected = CollectedFormatRows {
+        format_rows: Vec::new(),
+        rich_format_rows: Vec::new(),
+        had_any_data_row: false,
+    };
+    let mut rows = data_meta_stmt.query([clip_id]).map_err(map_sqlite_error)?;
+    while let Some(row) = rows.next().map_err(map_sqlite_error)? {
+        let rowid: i64 = row.get(0).map_err(map_sqlite_error)?;
+        let fmt_str: String = row.get(1).map_err(map_sqlite_error)?;
+        let byte_len_i64: i64 = row.get(2).map_err(map_sqlite_error)?;
+        let byte_len = usize::try_from(byte_len_i64.max(0)).unwrap_or(usize::MAX);
+        if let Some(fmt) = DittoFormat::parse(&fmt_str) {
+            collected.had_any_data_row = true;
+            if (fmt.is_text() && !options.include_text)
+                || (fmt.is_image() && !options.include_images)
+            {
+                continue;
+            }
+            if byte_len > 0 {
+                collected.format_rows.push((fmt, rowid, byte_len));
+            }
+        } else if let Some(rich) = DittoRichFormat::parse(&fmt_str) {
+            // Supplementary formats do not count as a primary payload; a clip
+            // with only rich rows still falls back to `mText` below.
+            if options.include_text && byte_len > 0 {
+                collected.rich_format_rows.push((rich, rowid, byte_len));
+            }
+        } else {
+            collected.had_any_data_row = true;
+        }
+    }
+    Ok(collected)
+}
+
 fn decode_clip_payload(
     data_meta_stmt: &mut rusqlite::Statement<'_>,
     data_blob_stmt: &mut rusqlite::Statement<'_>,
     clip: &ClipHeaderRow,
     options: DittoImportOptions,
 ) -> Result<ClipDecodeOutcome, DittoImportError> {
-    let mut format_rows: Vec<(DittoFormat, i64, usize)> = Vec::new();
-    let mut rich_format_rows: Vec<(DittoRichFormat, i64, usize)> = Vec::new();
-    let mut had_any_data_row = false;
-
-    {
-        let mut rows = data_meta_stmt.query([clip.id]).map_err(map_sqlite_error)?;
-        while let Some(row) = rows.next().map_err(map_sqlite_error)? {
-            let rowid: i64 = row.get(0).map_err(map_sqlite_error)?;
-            let fmt_str: String = row.get(1).map_err(map_sqlite_error)?;
-            let byte_len_i64: i64 = row.get(2).map_err(map_sqlite_error)?;
-            let byte_len = usize::try_from(byte_len_i64.max(0)).unwrap_or(usize::MAX);
-            if let Some(fmt) = DittoFormat::parse(&fmt_str) {
-                had_any_data_row = true;
-                if (fmt.is_text() && !options.include_text)
-                    || (fmt.is_image() && !options.include_images)
-                {
-                    continue;
-                }
-                if byte_len > 0 {
-                    format_rows.push((fmt, rowid, byte_len));
-                }
-            } else if let Some(rich) = DittoRichFormat::parse(&fmt_str) {
-                // Supplementary formats do not count as a primary payload; a clip
-                // with only rich rows still falls back to `mText` below.
-                if options.include_text && byte_len > 0 {
-                    rich_format_rows.push((rich, rowid, byte_len));
-                }
-            } else {
-                had_any_data_row = true;
-            }
-        }
-    }
+    let collected = collect_format_rows(data_meta_stmt, clip.id, options)?;
+    let mut format_rows = collected.format_rows;
+    let rich_format_rows = collected.rich_format_rows;
+    let had_any_data_row = collected.had_any_data_row;
 
     format_rows.sort_by_key(|(fmt, _, _)| fmt.priority());
 

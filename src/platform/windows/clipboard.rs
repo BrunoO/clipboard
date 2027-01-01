@@ -396,38 +396,86 @@ pub(in crate::platform) fn write_clipboard_text_formatted(
     // blocks; ownership transfers only on successful `SetClipboardData` below.
     unsafe {
         let text_hmem = alloc_clipboard_global(text_bytes)?;
-        let rtf_hmem = match &formats.rtf {
-            Some(bytes) if rtf_id != 0 => match alloc_clipboard_global(bytes) {
-                Ok(h) => Some(h),
-                Err(e) => {
-                    let _ = GlobalFree(text_hmem);
-                    return Err(e);
-                }
-            },
-            _ => None,
-        };
-        let html_hmem = match &formats.html {
-            Some(bytes) if html_id != 0 => match alloc_clipboard_global(bytes) {
-                Ok(h) => Some(h),
-                Err(e) => {
-                    let _ = GlobalFree(text_hmem);
-                    if let Some(h) = rtf_hmem {
-                        let _ = GlobalFree(h);
-                    }
-                    return Err(e);
-                }
-            },
-            _ => None,
-        };
+        let rtf_hmem = alloc_optional_clipboard_format(formats.rtf.as_ref(), rtf_id, &[text_hmem])?;
+        let mut prior_blocks = vec![text_hmem];
+        if let Some(h) = rtf_hmem {
+            prior_blocks.push(h);
+        }
+        let html_hmem =
+            alloc_optional_clipboard_format(formats.html.as_ref(), html_id, &prior_blocks)?;
 
+        publish_formatted_clipboard(text_hmem, rtf_hmem, html_hmem, rtf_id, html_id)
+    }
+}
+
+/// Frees each non-null clipboard block in `blocks`.
+///
+/// # Safety
+/// Each `Some` entry must be an `HGLOBAL` from [`alloc_clipboard_global`] that the
+/// caller still owns and has not already freed or transferred via `SetClipboardData`.
+unsafe fn free_clipboard_blocks(blocks: &[Option<*mut std::ffi::c_void>]) {
+    for block in blocks {
+        if let Some(h) = block {
+            // SAFETY: forwarded by the caller contract above.
+            unsafe {
+                let _ = GlobalFree(*h);
+            }
+        }
+    }
+}
+
+/// Allocates an optional clipboard block for `bytes` when present and `format_id` is
+/// registered; on allocation failure, frees `prior_blocks` before returning the error.
+///
+/// # Safety
+/// `prior_blocks` entries must satisfy the [`free_clipboard_blocks`] contract.
+unsafe fn alloc_optional_clipboard_format(
+    bytes: Option<&Vec<u8>>,
+    format_id: u32,
+    prior_blocks: &[*mut std::ffi::c_void],
+) -> Result<Option<*mut std::ffi::c_void>, String> {
+    let Some(bytes) = bytes.filter(|_| format_id != 0) else {
+        return Ok(None);
+    };
+    // SAFETY: forwarded by the caller contract above.
+    match unsafe { alloc_clipboard_global(bytes) } {
+        Ok(h) => Ok(Some(h)),
+        Err(e) => {
+            for h in prior_blocks {
+                if !h.is_null() {
+                    // SAFETY: forwarded by the caller contract above.
+                    unsafe {
+                        let _ = GlobalFree(*h);
+                    }
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Opens the clipboard, publishes text plus any RTF/HTML blocks, closes it, and frees
+/// every block that was not transferred to the OS.
+///
+/// # Safety
+/// Each block must be an owned `HGLOBAL` from [`alloc_clipboard_global`] (or `None`),
+/// not yet freed or transferred.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "publishes the three pre-allocated clipboard blocks with their format IDs"
+)]
+unsafe fn publish_formatted_clipboard(
+    text_hmem: *mut std::ffi::c_void,
+    rtf_hmem: Option<*mut std::ffi::c_void>,
+    html_hmem: Option<*mut std::ffi::c_void>,
+    rtf_id: u32,
+    html_id: u32,
+) -> Result<(), String> {
+    // SAFETY: forwarded by the caller contract above.
+    unsafe {
+        let all_blocks = [Some(text_hmem), rtf_hmem, html_hmem];
         if let Err(err) = open_clipboard_with_owner("write_clipboard_text_formatted") {
-            let _ = GlobalFree(text_hmem);
-            if let Some(h) = rtf_hmem {
-                let _ = GlobalFree(h);
-            }
-            if let Some(h) = html_hmem {
-                let _ = GlobalFree(h);
-            }
+            free_clipboard_blocks(&all_blocks);
             return Err(err);
         }
 
@@ -467,7 +515,7 @@ pub(in crate::platform) fn write_clipboard_text_formatted(
             }
         }
         let _ = CloseClipboard();
-        for h in [Some(text_hmem), rtf_hmem, html_hmem].into_iter().flatten() {
+        for h in all_blocks.into_iter().flatten() {
             if !transferred.contains(&h) {
                 let _ = GlobalFree(h);
             }
