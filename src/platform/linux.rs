@@ -298,10 +298,11 @@ fn find_window_in_client_list(s: &X11Session, pid: u32) -> Option<Window> {
         .get_property(false, s.root, s.net_client_list, AtomEnum::WINDOW, 0, 4096)
         .ok()?;
     let reply = cookie.reply().ok()?;
-    for win in reply.value32()? {
-        if window_pid(s, win) == Some(pid) {
-            return Some(win);
-        }
+    let found = reply
+        .value32()?
+        .find(|&win| window_pid(s, win) == Some(pid));
+    if found.is_some() {
+        return found;
     }
     None
 }
