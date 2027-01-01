@@ -13,6 +13,8 @@ and this project adheres (loosely) to [Semantic Versioning](https://semver.org/s
 
 ### Changed
 
+- **Dependencies:** Updated compatible crates in `Cargo.lock` (notably `jiff` 1.2, `rhai` 1.28.1, and the vendored `openssl-src` 4.1.1 on Windows); `rqrr` 0.12 and `zbus` 6 remain deferred pending evaluation.
+
 ### Fixed
 - **Linux AZERTY `Ctrl+ù` global hotkey:** Quote-key bindings now resolve to the physical `ù` key on X11 via the keymap-aware listener instead of `global-hotkey`'s `apostrophe` keysym (which lands on the `4` key on AZERTY), and the Settings hotkey UI displays `ù` on AZERTY layouts.
 - **Linux window recovery and Alt+Tab visibility:** The window stays visible and listed in the taskbar/window switcher on Linux. Dismiss-on-blur is disabled and hidden from Settings, dismiss actions no longer minimize or unmap the window (keeping it visible in Alt+Tab, including under XFCE), `--autostart` starts the window visible, window close quits cleanly, and hotkey summons plus second-instance launches reactivate the existing X11 window.
