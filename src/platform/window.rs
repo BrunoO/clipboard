@@ -455,7 +455,6 @@ pub(crate) fn capture_active_window() {
 /// Cursor position in global screen coordinates (top-left origin, y increasing downward;
 /// the primary screen's top-left is `(0, 0)`), or `None` when unavailable (Linux, a
 /// headless session, or an FFI failure). Callers fall back to remembered-position behavior.
-#[allow(dead_code, reason = "wired into App::show_window in PR 3 — spec §9")]
 #[must_use]
 pub(crate) fn cursor_screen_point() -> Option<(f64, f64)> {
     #[cfg(target_os = "macos")]
@@ -475,7 +474,6 @@ pub(crate) fn cursor_screen_point() -> Option<(f64, f64)> {
 /// Visible (work-area) rect of the monitor containing `point`, as
 /// `(x, y, width, height)` in the same top-left origin space, or `None` when no monitor
 /// contains the point (fail-safe: callers keep remembered-position behavior).
-#[allow(dead_code, reason = "wired into App::show_window in PR 3 — spec §9")]
 #[must_use]
 pub(crate) fn monitor_visible_rect_at(point: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
     #[cfg(target_os = "macos")]
@@ -496,7 +494,6 @@ pub(crate) fn monitor_visible_rect_at(point: (f64, f64)) -> Option<(f64, f64, f6
 /// Moves the main window so its top-left corner lands at `point` (same top-left origin
 /// space). No-op on platforms or sessions where cursor placement is unavailable; the
 /// window then stays at its remembered position.
-#[allow(dead_code, reason = "wired into App::show_window in PR 3 — spec §9")]
 pub(crate) fn move_main_window_to_top_left(point: (f64, f64)) {
     #[cfg(target_os = "macos")]
     {
@@ -510,4 +507,31 @@ pub(crate) fn move_main_window_to_top_left(point: (f64, f64)) {
     {
         let _ = point;
     }
+}
+
+/// Current size of the main window in native screen units (points on macOS, physical
+/// pixels on Windows) — the same unit space as the cursor/monitor coordinates. `None`
+/// when unavailable; cursor placement is then skipped (fail-safe).
+#[must_use]
+pub(crate) fn main_window_size() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        super::macos::main_window_size()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::windows::main_window_size()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+/// Whether cursor-positioned window summoning is supported. Linux (and other
+/// platforms) keep the remembered-position behavior — Wayland gives client apps no
+/// global cursor position (spec §4).
+#[must_use]
+pub(crate) const fn supports_cursor_window_placement() -> bool {
+    cfg!(any(target_os = "macos", target_os = "windows"))
 }

@@ -63,7 +63,7 @@ pub(crate) const fn compute_cursor_placement(input: PlacementInput) -> (f64, f64
 ```
 
 Rules:
-- Use the **current** window size (read from the native window frame; fallback `WindowFocusState::last_outer_rect`), so a user-resized window is placed correctly. Assume a positive size (the app enforces a minimum; `INITIAL_WINDOW_SIZE` is 660×580). **Unit consistency (PR 2 review):** the size must be in the same unit as the cursor/monitor space — physical pixels on Windows, points on macOS. Prefer the native window rect (`GetWindowRect` / `NSWindow.frame`); the egui `last_outer_rect` fallback is in *logical* units, so on Windows with scaling ≠ 100% it must be multiplied by `pixels_per_point` (or placement skipped when units cannot be confirmed) — verify under the §8 scaling matrix.
+- Use the **current** window size in the same unit as the cursor/monitor space (physical pixels on Windows, points on macOS), read from the native window rect via the `main_window_size()` facade (`GetWindowRect` / `NSWindow.frame`) — PR 2 review + PR 3 implementation. The egui `last_outer_rect` fallback was dropped: its logical units are ambiguous under Windows scaling, so placement is skipped when the native size is unavailable (fail-safe: remembered position). Assume a positive size (the app enforces a minimum; `INITIAL_WINDOW_SIZE` is 660×580).
 - Rule 1 centering uses the **provided `monitor_visible_rect`** (the work area passed in by the platform layer), not the monitor's full frame.
 - Clamp against the **visible/work area** (macOS `NSScreen.visibleFrame`, Windows `MONITORINFO.rcWork`), not the full frame.
 - The pure function returns **unrounded** `f64` coordinates; the platform layer owns coordinate-space conversion (macOS bottom-left flip) and any rounding.
@@ -181,11 +181,11 @@ pub(crate) open_window_at_cursor: bool,
 
 **Settings (lands with PR 3):** `open_window_at_cursor` defaults to `true`, explicit `false` round-trips (mirror the `auto_clear_secret_secs` reload test).
 
-**Manual — macOS:** single display; dual displays with different resolutions; cursor on second display → window opens there; near menu bar and Dock (no overlap); window resized larger than default; Space switch while hidden; Retina (points) sanity.
+**Manual — macOS:** single display; dual displays with different resolutions; cursor on second display → window opens there; near menu bar and Dock (no overlap); window resized larger than default; Space switch while hidden; Retina (points) sanity; **window already visible (tray Show, reopen-on-focus) → does not move** (hidden→shown-only guard, PR 3 review).
 
-**Manual — Windows (AGENTS.md scaling rule):** 100% / 125% / 150% scaling; dual monitors with *different* scaling; taskbar auto-hide; `minimize_to_taskbar` mode; elevated-target flows unaffected (auto-paste path untouched).
+**Manual — Windows (AGENTS.md scaling rule):** 100% / 125% / 150% scaling; dual monitors with *different* scaling; taskbar auto-hide; `minimize_to_taskbar` mode; elevated-target flows unaffected (auto-paste path untouched); **hotkey wake path (`wake_hidden_window_for_hotkey`) — no perceptible flash at the old position** (pre-existing wake ordering runs before `show_window` positions; PR 3 review).
 
-**Regression:** setting off → remembered-position behavior byte-identical; hide-on-blur, reopen-on-focus, toast/scroll-snap on summon all unchanged.
+**Regression:** setting off → remembered-position behavior byte-identical; hide-on-blur, reopen-on-focus, toast/scroll-snap on summon all unchanged; already-visible window never jumps on tray Show / reopen-on-focus.
 
 **Verification gate:** `cargo fmt -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all-targets` (AGENTS.md), plus native visual inspection on macOS and Windows per the egui UI quality rules.
 

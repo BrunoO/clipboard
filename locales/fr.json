@@ -333,6 +333,8 @@
     "auto_paste_desc": "Coller directement l'entrée sélectionnée dans la fenêtre précédente",
     "preserve_formatting_label": "Conserver la mise en forme à la copie",
     "preserve_formatting_desc": "Coller les entrées avec leur mise en forme RTF/HTML d'origine dans les applications de texte riche (la copie brute colle toujours en texte brut)",
+    "open_at_cursor_label": "Ouvrir à la position du curseur",
+    "open_at_cursor_desc": "Afficher la fenêtre de l'historique à côté du pointeur, sur l'écran où vous travaillez, plutôt qu'à sa dernière position",
     "autostart_label": "Lancer au démarrage",
     "autostart_desc": "Démarrer CipherClipboard discrètement en arrière-plan à l'ouverture de session",
     "shortcuts_title": "Raccourcis globaux",

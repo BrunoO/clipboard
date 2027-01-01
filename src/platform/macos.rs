@@ -262,6 +262,22 @@ pub(super) fn move_main_window_to_top_left(point: (f64, f64)) {
     });
 }
 
+/// Current main-window size in points (the facade's macOS screen unit).
+pub(super) fn main_window_size() -> Option<(f64, f64)> {
+    let mtm = MainThreadMarker::new()?;
+    autoreleasepool(|_| {
+        let ns_app = NSApplication::sharedApplication(mtm);
+        for window in ns_app.windows() {
+            // Same filter as `order_front_main_window`: skip AppKit's private windows.
+            if window.canBecomeMainWindow() {
+                let frame = window.frame();
+                return Some((frame.size.width, frame.size.height));
+            }
+        }
+        None
+    })
+}
+
 define_class!(
     // SAFETY:
     // - `NSObject` has no subclassing requirements.

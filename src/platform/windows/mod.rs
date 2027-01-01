@@ -51,10 +51,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetCursorPos, GetForegroundWindow,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MessageBoxW,
-    PeekMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, MB_ICONERROR,
-    MB_OK, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    MessageBoxW, PeekMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync,
+    MB_ICONERROR, MB_OK, MSG, PM_NOREMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE,
 };
 
 #[derive(Clone, Copy)]
@@ -363,6 +363,26 @@ pub(super) fn move_main_window_to_top_left(point: (f64, f64)) {
     if ok == 0 {
         log_message("WARN", "move_main_window_to_top_left: SetWindowPos failed");
     }
+}
+
+/// Current main-window size in virtual-screen pixels (the facade's Windows unit).
+pub(super) fn main_window_size() -> Option<(f64, f64)> {
+    let hwnd = find_main_window()?;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `rect` is a live, initialized `RECT` out-parameter; `GetWindowRect` only writes to it.
+    let ok = unsafe { GetWindowRect(hwnd, &raw mut rect) };
+    if ok == 0 {
+        return None;
+    }
+    Some((
+        f64::from(rect.right - rect.left),
+        f64::from(rect.bottom - rect.top),
+    ))
 }
 
 /// Makes the main window visible at the OS level as soon as the Toggle Window hotkey fires,

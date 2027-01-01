@@ -18,7 +18,10 @@ and reuse them later. Your history is stored in an encrypted local vault.
    text (you can turn formatting off in **Settings → General → Behavior**).
 
 CipherClipboard runs in the background. Use the **Toggle Window** shortcut to
-show or hide it: `⌘⇧V` on macOS, or `Ctrl+Shift+V` on Windows/Linux. You can
+show or hide it: `⌘⇧V` on macOS, or `Ctrl+Shift+V` on Windows/Linux. By
+default the window appears next to your pointer, on the monitor you are working
+on — turn **Open at cursor position** off in **Settings → General → Behavior**
+to keep its last position instead. You can
 change or disable shortcuts in **Settings → Global Shortcuts**, and enable
 **Start at logon** in **Settings → General** to launch quietly in the background
 when you sign in. See the pinned **Keyboard Shortcuts** card for the full

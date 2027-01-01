@@ -855,6 +855,10 @@ pub(crate) struct AppSettings {
     /// Re-publish captured RTF/HTML representations when copying an item.
     #[serde(default = "default_preserve_formatting")]
     pub(crate) preserve_formatting: bool,
+    /// Open the history window at the cursor position on summon (macOS/Windows);
+    /// when false the window keeps its remembered position.
+    #[serde(default = "default_open_window_at_cursor")]
+    pub(crate) open_window_at_cursor: bool,
     #[serde(default = "default_ignore_concealed")]
     pub(crate) ignore_concealed: bool,
     /// Allow capturing clipboard items from Remote Desktop / VDI clients even when
@@ -926,6 +930,10 @@ const fn default_auto_paste() -> bool {
 }
 
 const fn default_preserve_formatting() -> bool {
+    true
+}
+
+const fn default_open_window_at_cursor() -> bool {
     true
 }
 
@@ -1014,6 +1022,7 @@ impl Default for AppSettings {
             restore_focus: true,
             auto_paste: true,
             preserve_formatting: true,
+            open_window_at_cursor: default_open_window_at_cursor(),
             auto_paste_delay_ms: 120,
             ignore_concealed: true,
             allow_rdp_concealed: true,
@@ -1290,6 +1299,7 @@ mod tests {
         modified.hide_on_blur = false;
         modified.restore_focus = false;
         modified.auto_paste = false;
+        modified.open_window_at_cursor = false;
         modified.auto_clear_secret_secs = 45;
         modified.max_db_size_mb = 250;
         modified.ui_mode = UiMode::Minimal;
@@ -1312,6 +1322,7 @@ mod tests {
         assert!(!reloaded.hide_on_blur);
         assert!(!reloaded.restore_focus);
         assert!(!reloaded.auto_paste);
+        assert!(!reloaded.open_window_at_cursor);
         assert_eq!(reloaded.auto_clear_secret_secs, 45);
         assert_eq!(reloaded.max_db_size_mb, 250);
         assert_eq!(reloaded.ui_mode, UiMode::Minimal);

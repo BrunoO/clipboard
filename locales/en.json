@@ -333,6 +333,8 @@
     "auto_paste_desc": "Paste the selected entry directly into the previous window",
     "preserve_formatting_label": "Preserve formatting when copying",
     "preserve_formatting_desc": "Paste entries with their original RTF/HTML formatting in rich-text apps (Copy Raw always pastes plain text)",
+    "open_at_cursor_label": "Open at cursor position",
+    "open_at_cursor_desc": "Summon the history window next to your pointer, on the monitor you are working on, instead of at its last position",
     "autostart_label": "Start at logon",
     "autostart_desc": "Launch CipherClipboard quietly in the background when you sign in",
     "shortcuts_title": "Global Shortcuts",

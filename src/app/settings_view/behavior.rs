@@ -76,6 +76,18 @@ impl ClipboardApp {
                 reduce_motion_val,
             );
 
+            if crate::platform::supports_cursor_window_placement() {
+                ui.separator();
+                changed |= Self::settings_toggle_row(
+                    ui,
+                    is_dark,
+                    &s.open_at_cursor_label,
+                    &s.open_at_cursor_desc,
+                    &mut self.settings.open_window_at_cursor,
+                    reduce_motion_val,
+                );
+            }
+
             ui.separator();
             let reduce_motion_for_anim = reduce_motion_val;
             changed |= Self::settings_toggle_row(

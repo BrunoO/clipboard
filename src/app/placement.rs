@@ -7,10 +7,10 @@
 //! are the platform layer's responsibility.
 //!
 //! Spec: `docs/IMPLEMENTATION_PLAN_CURSOR_POSITIONED_WINDOW.md` §3.
-#![allow(
-    dead_code,
-    reason = "PR 1 lands the pure placement core ahead of its consumers (platform facade in PR 2, show_window wiring in PR 3); remove this suppression once wired — see spec §9"
-)]
+
+/// Default gap between the cursor and the summoned window's top-left corner, in the
+/// facade's screen units (points on macOS, pixels on Windows) — spec §10 decision 2.
+pub(crate) const SUMMON_OFFSET: (f64, f64) = (12.0, 20.0);
 
 /// Input for cursor placement, in a top-left-origin screen coordinate space
 /// (points on macOS, physical pixels on Windows).

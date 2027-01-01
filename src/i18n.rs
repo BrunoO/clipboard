@@ -479,6 +479,8 @@ pub(crate) struct SettingsStrings {
     pub(crate) auto_paste_desc: String,
     pub(crate) preserve_formatting_label: String,
     pub(crate) preserve_formatting_desc: String,
+    pub(crate) open_at_cursor_label: String,
+    pub(crate) open_at_cursor_desc: String,
     pub(crate) autostart_label: String,
     pub(crate) autostart_desc: String,
     pub(crate) shortcuts_title: String,

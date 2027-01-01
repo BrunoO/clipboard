@@ -1124,12 +1124,22 @@ impl ClipboardApp {
     fn show_window(&mut self, ctx: &egui::Context) {
         #[cfg(debug_assertions)]
         crate::logging::log_message("INFO", "show_window called");
+        // Capture the transition state before flipping: cursor placement applies only
+        // to hidden->shown summons, never to a window that is already visible (tray
+        // Show, reopen-on-focus) — spec §2/§7.
+        let was_hidden = !self.window_state.is_visible;
         self.window_state.is_visible = true;
         self.window_state.has_been_focused = false;
         self.window_state.was_inactive_since_hidden = false;
         self.window_state.last_show_instant = Some(Instant::now());
         self.selected_index = 0;
         self.dialogs.show_clear_confirm_dialog = false;
+        if was_hidden {
+            // Position at the cursor (and its monitor) before showing so the window
+            // never flashes at the remembered position; fails safe to the remembered
+            // position.
+            self.position_window_at_cursor();
+        }
         // Restore at the OS level first (important on Windows, where a minimized
         // window may otherwise stay minimized even after Visible(true)).
         crate::platform::order_front_main_window();
@@ -1146,6 +1156,36 @@ impl ClipboardApp {
         }
         self.focus_search_input = true;
         ctx.request_repaint();
+    }
+
+    /// Moves the main window to the cursor position on the monitor under the cursor
+    /// when `open_window_at_cursor` is enabled (macOS/Windows). Fails safe: any
+    /// missing platform input leaves the window at its remembered position.
+    /// Spec: `docs/IMPLEMENTATION_PLAN_CURSOR_POSITIONED_WINDOW.md`.
+    fn position_window_at_cursor(&self) {
+        if !self.settings.open_window_at_cursor
+            || !crate::platform::supports_cursor_window_placement()
+        {
+            return;
+        }
+        let Some(cursor) = crate::platform::cursor_screen_point() else {
+            return;
+        };
+        let Some(monitor_rect) = crate::platform::monitor_visible_rect_at(cursor) else {
+            return;
+        };
+        let Some(window_size) = crate::platform::main_window_size() else {
+            return;
+        };
+        // Window dimensions are small whole screen-unit values; f32 represents them exactly.
+        #[allow(clippy::cast_possible_truncation)]
+        let target = placement::compute_cursor_placement(placement::PlacementInput {
+            cursor,
+            window_size: (window_size.0 as f32, window_size.1 as f32),
+            monitor_visible_rect: monitor_rect,
+            offset: placement::SUMMON_OFFSET,
+        });
+        crate::platform::move_main_window_to_top_left(target);
     }
 
     pub(super) fn has_live_tray(&self) -> bool {
